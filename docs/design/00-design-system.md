@@ -1,6 +1,6 @@
 # Design System & Mobile UX Standards
 
-Shared visual language and mobile ergonomics for `personal-tracker`. This document stays strictly at the **UI/UX design level**—framework and library choices (NativeWind, component primitives, form validation) live in `apps/mobile/AGENTS.md` and `ADR-0002`.
+Shared visual language and mobile ergonomics for `personal-tracker`. This document stays strictly at the **UI/UX design level**—framework and library choices live in `ADR-0002`, and the token → CSS variable → Tailwind class mapping lives in [apps/mobile/docs/arch/00-mobile-architecture.md §5](../../apps/mobile/docs/arch/00-mobile-architecture.md).
 
 ---
 

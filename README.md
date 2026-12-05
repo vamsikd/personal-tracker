@@ -16,12 +16,12 @@ A private, production-grade personal productivity suite built on a zero-cost sta
 
 | App           | Stack                                    | Purpose                                                                    |
 | :------------ | :--------------------------------------- | :------------------------------------------------------------------------- |
-| `apps/mobile` | React Native, Expo, TypeScript, Firebase | Personal Android client (Expense Tracker, future Gmail & Calendar modules) |
+| `apps/mobile` | React Native, Expo, TypeScript, React Native Firebase | Personal Android client (Expense Tracker, future Gmail & Calendar modules) |
 | `apps/api`    | .NET Web API _(Planned)_                 | Clean Architecture backend for heavy integrations & AI orchestration       |
 
 ## Quickstart
 
-1. Install Node.js LTS, `pnpm`, `gh`, `eas-cli`, `firebase-tools`, and Android Platform-Tools (`adb`).
-2. Copy `.env.example` to `apps/mobile/.env` and fill in local credentials.
-3. Run `pnpm install` at the repository root.
+1. Install Node.js LTS, `pnpm`, `gh`, `gitleaks`, `eas-cli`, `firebase-tools` (emulator), a JDK (for the Firestore emulator), and Android Platform-Tools (`adb`).
+2. Copy `apps/mobile/.env.example` to `apps/mobile/.env` and fill in local credentials; place `google-services.json` in `apps/mobile/` (both git-ignored).
+3. Run `pnpm install` at the repository root, then `pnpm verify`.
 4. See [docs/runbooks/apk-build-sideload.md](docs/runbooks/apk-build-sideload.md) to generate and install the APK.

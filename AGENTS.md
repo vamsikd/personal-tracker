@@ -2,7 +2,7 @@
 
 ## 1. Core Mandate
 
-This is a **public GitHub polyglot monorepo** hosting a personal, single-user production-grade app on a **₹0 infrastructure budget**.
+This is a **public GitHub polyglot monorepo** hosting a private, invite-only personal & family production-grade app on a **₹0 infrastructure budget**.
 
 - Never introduce paid-tier infrastructure (e.g., Firebase Blaze / Cloud Functions, paid SaaS APIs) without explicit approval and a corresponding ADR.
 
@@ -17,7 +17,8 @@ This is a **public GitHub polyglot monorepo** hosting a personal, single-user pr
 
 - NEVER commit `.env`, `.env.*` (except `.env.example`), `google-services.json`, `*.keystore`, `*.jks`, service account JSONs, or personal email addresses in tracked source files.
 - Before finishing any phase, run `git status` and verify no sensitive files are staged or untracked outside `.gitignore`.
-- Every Firestore rule must deny by default and restrict access strictly to the owner's authenticated Firebase Auth UID (never hardcode a personal email address in tracked rule files).
+- Commit only with a GitHub `noreply` author email; commit metadata in this public repo is as visible as tracked files.
+- Every Firestore rule must deny by default, enforce invite-only onboarding, and restrict module access strictly to the owner (`OWNER_UID`) or explicitly granted `viewer`/`editor` members (never hardcode personal email addresses in tracked rule files; see `docs/arch/01-security-model.md`).
 
 ## 4. Tooling & Shell Conventions
 
@@ -27,9 +28,18 @@ This is a **public GitHub polyglot monorepo** hosting a personal, single-user pr
 ## 5. Execution & Verification Discipline
 
 - Work in Plan Mode for multi-file or structural changes and wait for approval before modifying code.
-- Do not mark a phase complete until type-checking, linting, and boundary checks pass cleanly.
+- Do not mark a phase complete until `pnpm verify` (type-check, lint + boundary rules, tests, `gitleaks`) passes cleanly. Until it exists (BOW-01 Phase 2), run the equivalent checks manually.
+- Prefer mechanical enforcement: when a rule here can be expressed as a lint rule, test, or CI check, add the check rather than more prose.
+- **Single source of truth:** state a rule or fact in one doc and link to it elsewhere (security → `docs/arch/01-security-model.md`, status → `docs/book-of-work.md`, mobile layering → `apps/mobile/docs/arch/`).
 
 ## 6. Architecture Decision Records & Books of Work
 
 - Any significant stack, dependency, budget, or structural change requires a new numbered ADR (`NNNN-kebab-case.md`) in `docs/adr/`.
 - For ADR and Book of Work template requirements and index maintenance, follow `.agents/rules/docs-templates.md` and the `new-adr` / `new-bow` skills in `.agents/skills/`.
+- New feature modules follow the `new-module` skill (PRD from `docs/templates/spec-template.md` → BoW → code).
+
+## 7. Commands & Git Conventions
+
+- **Commands:** `pnpm install` (root), `pnpm verify` (full gate). App-specific commands live in each `apps/<app-name>/AGENTS.md`.
+- **Commits:** Conventional Commits (`feat(mobile): ...`, `docs(adr): ...`, `chore: ...`), at least one commit per completed BoW phase, referencing the BoW ID in the body (e.g., `Refs: BOW-01`).
+- **Branching:** Trunk-based on `main` with short-lived branches/PRs per BoW phase; CI must be green before merging.

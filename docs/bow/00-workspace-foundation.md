@@ -1,8 +1,7 @@
 # BOW-00: Workspace & AI-Driven Docs Setup
 
 - **Scope:** Repo-wide
-- **Priority:** P0
-- **Status:** Done
+- **Status & Priority:** Tracked in [book-of-work.md](../book-of-work.md)
 - **Spec:** N/A
 - **Related ADRs:** [ADR-0001](../adr/0001-phased-zero-cost-architecture.md)
 - **Created:** 2026-12-04

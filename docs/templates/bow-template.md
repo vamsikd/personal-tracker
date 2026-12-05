@@ -1,8 +1,7 @@
 # BOW-NN: [Initiative or Feature Name]
 
 - **Scope:** Repo-wide | apps/mobile | apps/api
-- **Priority:** P0 | P1 | P2
-- **Status:** Planned | In Progress | Blocked | Done
+- **Status & Priority:** Tracked in [book-of-work.md](../book-of-work.md) <!-- Adjust path for app-level BoWs: ../../../../docs/book-of-work.md -->
 - **Spec:** <!-- Relative link to PRD (e.g., ../specs/01-expense-tracker.md), or N/A -->
 - **Related ADRs:** <!-- Relative links to ADRs (e.g., ADR-0001), or None -->
 - **Created:** YYYY-MM-DD
@@ -20,7 +19,7 @@
 
 <!-- 1–2 sentences describing the outcome, followed by measurable exit criteria. -->
 
-- [ ] Code/docs pass all phase verification checks (`tsc`, `lint`, boundary checks)
+- [ ] `pnpm verify` passes (type-check, lint + boundaries, tests, gitleaks)
 - [ ] `git status` verified clean with zero exposed secrets
 - [ ] Tested end-to-end (including physical device verification for mobile features)
 
@@ -40,7 +39,7 @@
 
 | Date       | Check / Command                                       | Result      | Notes               |
 | :--------- | :---------------------------------------------------- | :---------- | :------------------ |
-| YYYY-MM-DD | <!-- e.g., pnpm --filter mobile exec tsc --noEmit --> | Pass / Fail | <!-- Brief note --> |
+| YYYY-MM-DD | <!-- e.g., pnpm verify -->                            | Pass / Fail | <!-- Brief note --> |
 
 ## Key Decisions & Notes
 
