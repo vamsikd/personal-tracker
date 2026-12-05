@@ -19,6 +19,8 @@ Shared visual language and mobile ergonomics for `personal-tracker`. This docume
 | `text.primary` | `#F8FAFC` | `#0F172A` | Headings, primary values, body copy |
 | `text.muted` | `#94A3B8` | `#475569` | Captions, metadata, placeholders |
 | `accent.primary` | `#3B82F6` | `#2563EB` | Primary actions, active tab, focus ring |
+| `accent.soft` | `#1D3354` | `#DBEAFE` | Active pill/chip overlay (distinct from solid CTA fill) |
+| `accent.softBorder` | `#3B66A8` | `#93C5FD` | Active pill/chip border |
 | `status.positive` | `#22C55E` | `#16A34A` | Income, gains, success feedback |
 | `status.negative` | `#EF4444` | `#DC2626` | Expenses, losses, destructive actions, errors |
 | `status.warning` | `#F59E0B` | `#D97706` | Pending states, budget warnings, offline banner |
@@ -63,3 +65,18 @@ Every module screen must consistently implement four core states:
 - **Empty:** Clear icon + 1-line explanation + single primary CTA button.
 - **Error / Offline:** Non-blocking inline banner with a clear **Retry** action (cached read data stays visible underneath).
 - **Forms & Destructive Actions:** Inline field validation errors directly below the input; destructive actions (delete, sign-out reset) require an explicit confirmation dialog.
+
+---
+
+## 6. Reusable Component Language (`@/components/ui`)
+
+All screens and feature modules must compose from the shared primitives in `apps/mobile/src/components/ui/` rather than hand-styling ad-hoc layouts, pills, or inputs:
+
+- **`SegmentedControl`:** Use for 2–4 mutually exclusive options (e.g., Appearance `System | Dark | Light`, Role `None | Viewer | Editor`, future filter ranges). Recessed `bg-background` pill track + lighter tinted `bg-primary-soft` / `border-primary-soft-border` active pill + leading icon per option. Never use solid `bg-primary` CTA fill on selectors.
+- **`Button`:** Reserved for primary, secondary (e.g., bottom-anchored Sign Out), and destructive actions—never option pickers. Supports optional `leftIcon` / `rightIcon` for directional or semantic cues (e.g., `Mail` + `ArrowRight` on `Send Invite`, `LogOut` on `Sign Out`).
+- **`SectionCard` & `GroupedSection`:** Use `SectionCard` for cards with an inline icon header + optional count badge (`compact` for directory lists). Use `GroupedSection` for Settings-style grouped lists with a quiet uppercase section label (`11px`, muted) above a `Card` container.
+- **`ScreenHeader`:** Standard top bar for both tab and stack screens (`title`, optional `subtitle`, optional 48dp back button, optional `rightSlot` status badge/action).
+- **`ListRow`:** Standard 48dp-tall row (`icon`, optional circular `iconContainer`, `title`, `subtitle`, optional `rightSlot` / `showChevron`) inside cards and lists.
+- **`TextField`:** Standard labeled form input (`48dp` height, `rounded-lg`, inline error text directly below).
+- **`Avatar` & `ProfileRow`:** Circular monogram badge (`sm`/`md`/`lg`) displaying the user's first initial inside `bg-primary-soft` / `border-primary-soft-border`, composed into `ProfileRow` (`Avatar` + single-line name & email + optional role/status `Badge`) for Settings, Drawer, and Member lists with zero duplication.
+- **`BrandMark` + App Shell (`@/components/shell`):** Compact **`PT`** emblem paired with **`ModuleShell`** (declaratively composes `AppTopBar`, slide-out `AppDrawer`, and module-specific bottom tabs using `tabActive` / `tabInactive` tokens with no pill overlay). See [01-react-component-guidelines.md](../../apps/mobile/docs/arch/01-react-component-guidelines.md) for composition rules.

@@ -1,20 +1,35 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, MailPlus, Trash2, UserCheck } from 'lucide-react-native';
-import React, { useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  TextInput,
-  View,
-} from 'react-native';
+  ArrowRight,
+  Ban,
+  Clock,
+  Eye,
+  Mail,
+  MailPlus,
+  Pencil,
+  Trash2,
+  Users,
+} from 'lucide-react-native';
+import React, { useState } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { z } from 'zod';
 
 import { CardSkeleton, ConfirmDialog, EmptyState, ErrorBanner } from '@/components/feedback';
-import { Badge, Button, Card, Separator, Text } from '@/components/ui';
+import { getRegisteredModule } from '@/components/shell';
+import {
+  Badge,
+  Button,
+  ListRow,
+  ProfileRow,
+  ScreenHeader,
+  SectionCard,
+  SegmentedControl,
+  Separator,
+  Text,
+  TextField,
+} from '@/components/ui';
 import {
   accessRepository,
   KNOWN_MODULES,
@@ -27,14 +42,17 @@ import {
   useAccess,
 } from '@/core/access';
 import { useTheme } from '@/core/theme';
-import { cn } from '@/core/utils';
 
 const emailSchema = z.string().trim().email('Enter a valid Gmail / email address');
 
-const ROLE_OPTIONS: readonly { value: ShareRole | 'none'; label: string }[] = [
-  { value: 'none', label: 'None' },
-  { value: 'viewer', label: 'Viewer' },
-  { value: 'editor', label: 'Editor' },
+const ROLE_OPTIONS: readonly {
+  value: ShareRole | 'none';
+  label: string;
+  Icon: typeof Eye;
+}[] = [
+  { value: 'none', label: 'None', Icon: Ban },
+  { value: 'viewer', label: 'Viewer', Icon: Eye },
+  { value: 'editor', label: 'Editor', Icon: Pencil },
 ];
 
 export default function AccessFamilyScreen() {
@@ -88,7 +106,11 @@ export default function AccessFamilyScreen() {
   });
 
   const updateMemberRoleMutation = useMutation({
-    mutationFn: async (params: { member: MemberDoc; moduleKey: ModuleKey; role: ShareRole | 'none' }) => {
+    mutationFn: async (params: {
+      member: MemberDoc;
+      moduleKey: ModuleKey;
+      role: ShareRole | 'none';
+    }) => {
       if (!ownerUid) {
         throw new Error('Missing owner UID.');
       }
@@ -130,7 +152,7 @@ export default function AccessFamilyScreen() {
       <SafeAreaView className="flex-1 bg-background px-4 py-6">
         <EmptyState
           title="Owner Access Required"
-          description="Only the app Owner can manage invites and family module sharing."
+          description="Only the workspace owner can manage family access."
           actionLabel="Go Back"
           onAction={() => router.back()}
         />
@@ -155,30 +177,31 @@ export default function AccessFamilyScreen() {
     updateMemberRoleMutation.error ??
     revokeMemberMutation.error;
 
+  const roleOptions = ROLE_OPTIONS.map(({ value, label, Icon }) => ({
+    value,
+    label,
+    renderIcon: (selected: boolean) => (
+      <Icon size={14} color={selected ? palette.primary : palette.mutedForeground} />
+    ),
+  }));
+
   return (
     <SafeAreaView className="flex-1 bg-background">
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         className="flex-1"
       >
-        <View className="flex-row items-center gap-3 border-b border-border px-4 py-3">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Back to settings"
-            onPress={() => router.back()}
-            className="h-12 w-12 items-center justify-center rounded-xl bg-muted"
-          >
-            <ArrowLeft size={20} color={palette.foreground} />
-          </Pressable>
-          <View className="flex-1">
-            <Text variant="title">Access & Family</Text>
-            <Text variant="caption">Invite accounts and control module roles.</Text>
-          </View>
-        </View>
+        <ScreenHeader
+          title="Family & Access"
+          subtitle="Manage members and permissions"
+          onBack={() => router.back()}
+          backLabel="Back to settings"
+          bordered
+        />
 
         <ScrollView
           keyboardShouldPersistTaps="handled"
-          contentContainerClassName="gap-4 px-4 pb-10 pt-4"
+          contentContainerClassName="gap-3 px-4 pb-8 pt-3"
         >
           {mutationError ? (
             <ErrorBanner
@@ -188,77 +211,65 @@ export default function AccessFamilyScreen() {
             />
           ) : null}
 
-          <Card className="gap-3">
-            <View className="flex-row items-center gap-2">
-              <MailPlus size={18} color={palette.primary} />
-              <Text variant="heading">Invite Family Member</Text>
-            </View>
+          <SectionCard
+            title="Invite Member"
+            icon={<MailPlus size={18} color={palette.primary} />}
+          >
+            <TextField
+              label="Email address"
+              value={emailInput}
+              onChangeText={setEmailInput}
+              placeholder="name@gmail.com"
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              error={emailError}
+            />
 
-            <View className="gap-1.5">
-              <Text variant="caption">Google Account Email</Text>
-              <TextInput
-                value={emailInput}
-                onChangeText={setEmailInput}
-                placeholder="name@gmail.com"
-                placeholderTextColor={palette.mutedForeground}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="email-address"
-                className="min-h-[48px] rounded-lg border border-input bg-muted px-3 text-[15px] text-foreground"
-              />
-              {emailError ? (
-                <Text variant="caption" className="text-destructive">
-                  {emailError}
-                </Text>
-              ) : null}
-            </View>
-
-            {KNOWN_MODULES.map((moduleKey) => {
-              const currentRole = inviteModules[moduleKey] ?? 'none';
-              return (
-                <View key={moduleKey} className="gap-2">
-                  <Text variant="caption">{MODULE_LABELS[moduleKey]} access</Text>
-                  <View className="flex-row gap-2">
-                    {ROLE_OPTIONS.map((opt) => {
-                      const active = currentRole === opt.value;
-                      return (
-                        <Pressable
-                          key={opt.value}
-                          accessibilityRole="radio"
-                          accessibilityState={{ checked: active }}
-                          onPress={() =>
-                            setInviteModules((prev) => setModuleRole(prev, moduleKey, opt.value))
-                          }
-                          className={cn(
-                            'min-h-[48px] flex-1 items-center justify-center rounded-xl border px-3',
-                            active ? 'border-primary bg-primary' : 'border-border bg-muted',
-                          )}
-                        >
-                          <Text
-                            className={cn(
-                              'text-[14px] font-medium',
-                              active ? 'text-primary-foreground' : 'text-foreground',
-                            )}
-                          >
-                            {opt.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
+            <View className="gap-2">
+              <Text variant="caption" className="font-medium">
+                Module Access
+              </Text>
+              {KNOWN_MODULES.map((moduleKey) => {
+                const currentRole = inviteModules[moduleKey] ?? 'none';
+                const modMeta = getRegisteredModule(moduleKey);
+                const ModIcon = modMeta?.Icon;
+                return (
+                  <View key={moduleKey} className="gap-2">
+                    <View className="flex-row items-center gap-2">
+                      {ModIcon ? <ModIcon size={15} color={palette.primary} /> : null}
+                      <Text variant="body" className="font-medium">
+                        {modMeta?.title ?? MODULE_LABELS[moduleKey]}
+                      </Text>
+                    </View>
+                    <SegmentedControl
+                      accessibilityLabel={`${MODULE_LABELS[moduleKey]} invite role`}
+                      value={currentRole}
+                      onChange={(role) =>
+                        setInviteModules((prev) => setModuleRole(prev, moduleKey, role))
+                      }
+                      options={roleOptions}
+                    />
                   </View>
-                </View>
-              );
-            })}
+                );
+              })}
+            </View>
 
             <Button
-              label={upsertInviteMutation.isPending ? 'Saving invite...' : 'Save Invite'}
+              label={upsertInviteMutation.isPending ? 'Sending invite...' : 'Send Invite'}
               disabled={upsertInviteMutation.isPending}
+              leftIcon={<Mail size={17} color={palette.primaryForeground} />}
+              rightIcon={<ArrowRight size={17} color={palette.primaryForeground} />}
               onPress={handleAddInvite}
             />
-          </Card>
+          </SectionCard>
 
-          <View className="gap-2">
-            <Text variant="heading">Pending Invites</Text>
+          <SectionCard
+            title="Pending Invites"
+            icon={<Clock size={16} color={palette.primary} />}
+            count={invitesQuery.data?.length ?? 0}
+            compact
+          >
             {invitesQuery.isLoading ? (
               <CardSkeleton />
             ) : invitesQuery.error ? (
@@ -267,44 +278,52 @@ export default function AccessFamilyScreen() {
                 onRetry={() => void invitesQuery.refetch()}
               />
             ) : (invitesQuery.data?.length ?? 0) === 0 ? (
-              <Card>
-                <Text variant="caption">No pending invites.</Text>
-              </Card>
+              <Text variant="caption">No pending invites.</Text>
             ) : (
-              invitesQuery.data?.map((invite) => (
-                <Card key={invite.emailLower} className="flex-row items-center gap-3">
-                  <View className="flex-1 gap-1">
-                    <Text variant="body" className="font-medium">
-                      {invite.emailLower}
-                    </Text>
-                    <View className="flex-row flex-wrap gap-1.5">
-                      {KNOWN_MODULES.map((key) => {
-                        const role = invite.modules[key];
-                        return role ? (
-                          <Badge
-                            key={key}
-                            label={`${MODULE_LABELS[key]}: ${role}`}
-                            variant="default"
-                          />
-                        ) : null;
-                      })}
-                    </View>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove invite for ${invite.emailLower}`}
-                    onPress={() => setInviteToDelete(invite.emailLower)}
-                    className="h-12 w-12 items-center justify-center rounded-xl bg-muted"
-                  >
-                    <Trash2 size={18} color={palette.destructive} />
-                  </Pressable>
-                </Card>
-              ))
+              <View className="gap-2.5 pt-1">
+                {invitesQuery.data?.map((invite) => (
+                  <React.Fragment key={invite.emailLower}>
+                    <Separator />
+                    <ListRow
+                      icon={<Mail size={15} color={palette.primary} />}
+                      iconContainer
+                      title={invite.emailLower}
+                      rightSlot={
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove invite for ${invite.emailLower}`}
+                          onPress={() => setInviteToDelete(invite.emailLower)}
+                          className="h-9 w-9 items-center justify-center rounded-full bg-muted active:opacity-80"
+                        >
+                          <Trash2 size={15} color={palette.destructive} />
+                        </Pressable>
+                      }
+                    >
+                      <View className="flex-row flex-wrap gap-1.5 pt-1">
+                        {KNOWN_MODULES.map((key) => {
+                          const role = invite.modules[key];
+                          return role ? (
+                            <Badge
+                              key={key}
+                              label={`${MODULE_LABELS[key]}: ${role}`}
+                              variant="default"
+                            />
+                          ) : null;
+                        })}
+                      </View>
+                    </ListRow>
+                  </React.Fragment>
+                ))}
+              </View>
             )}
-          </View>
+          </SectionCard>
 
-          <View className="gap-2">
-            <Text variant="heading">Onboarded Members</Text>
+          <SectionCard
+            title="Onboarded Members"
+            icon={<Users size={16} color={palette.primary} />}
+            count={nonOwnerMembers.length}
+            compact
+          >
             {membersQuery.isLoading ? (
               <CardSkeleton />
             ) : membersQuery.error ? (
@@ -313,83 +332,56 @@ export default function AccessFamilyScreen() {
                 onRetry={() => void membersQuery.refetch()}
               />
             ) : nonOwnerMembers.length === 0 ? (
-              <Card className="flex-row items-center gap-3">
-                <UserCheck size={18} color={palette.mutedForeground} />
-                <Text variant="caption" className="flex-1">
-                  Only you (Owner) are onboarded so far.
-                </Text>
-              </Card>
+              <Text variant="caption">No other members yet.</Text>
             ) : (
-              nonOwnerMembers.map((member) => (
-                <Card key={member.uid} className="gap-3">
-                  <View className="flex-row items-center justify-between gap-2">
-                    <View className="flex-1">
-                      <Text variant="body" className="font-medium">
-                        {member.displayName ?? member.email}
-                      </Text>
-                      <Text variant="caption">{member.email}</Text>
+              <View className="gap-3 pt-1">
+                {nonOwnerMembers.map((member) => (
+                  <React.Fragment key={member.uid}>
+                    <Separator />
+                    <View className="gap-2.5">
+                      <ProfileRow
+                        name={member.displayName}
+                        email={member.email}
+                        badgeLabel={member.status === 'active' ? 'Active' : 'Revoked'}
+                        badgeVariant={member.status === 'active' ? 'success' : 'destructive'}
+                        avatarSize="sm"
+                      />
+
+                      {KNOWN_MODULES.map((moduleKey) => {
+                        const currentRole = member.sharedModules[moduleKey]?.role ?? 'none';
+                        return (
+                          <View key={moduleKey} className="gap-1.5">
+                            <Text variant="caption">{MODULE_LABELS[moduleKey]}</Text>
+                            <SegmentedControl
+                              accessibilityLabel={`${MODULE_LABELS[moduleKey]} role for ${member.email}`}
+                              value={member.status === 'active' ? currentRole : null}
+                              disabled={updateMemberRoleMutation.isPending}
+                              onChange={(role) =>
+                                updateMemberRoleMutation.mutate({
+                                  member,
+                                  moduleKey,
+                                  role,
+                                })
+                              }
+                              options={roleOptions}
+                            />
+                          </View>
+                        );
+                      })}
+
+                      {member.status === 'active' ? (
+                        <Button
+                          label="Revoke Access"
+                          variant="destructive"
+                          onPress={() => setMemberToRevoke(member)}
+                        />
+                      ) : null}
                     </View>
-                    <Badge
-                      label={member.status === 'active' ? 'Active' : 'Revoked'}
-                      variant={member.status === 'active' ? 'success' : 'destructive'}
-                    />
-                  </View>
-
-                  <Separator />
-
-                  {KNOWN_MODULES.map((moduleKey) => {
-                    const currentRole = member.sharedModules[moduleKey]?.role ?? 'none';
-                    return (
-                      <View key={moduleKey} className="gap-2">
-                        <Text variant="caption">{MODULE_LABELS[moduleKey]}</Text>
-                        <View className="flex-row gap-2">
-                          {ROLE_OPTIONS.map((opt) => {
-                            const active = currentRole === opt.value && member.status === 'active';
-                            return (
-                              <Pressable
-                                key={opt.value}
-                                accessibilityRole="radio"
-                                accessibilityState={{ checked: active }}
-                                disabled={updateMemberRoleMutation.isPending}
-                                onPress={() =>
-                                  updateMemberRoleMutation.mutate({
-                                    member,
-                                    moduleKey,
-                                    role: opt.value,
-                                  })
-                                }
-                                className={cn(
-                                  'min-h-[48px] flex-1 items-center justify-center rounded-xl border px-3',
-                                  active ? 'border-primary bg-primary' : 'border-border bg-muted',
-                                )}
-                              >
-                                <Text
-                                  className={cn(
-                                    'text-[14px] font-medium',
-                                    active ? 'text-primary-foreground' : 'text-foreground',
-                                  )}
-                                >
-                                  {opt.label}
-                                </Text>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                      </View>
-                    );
-                  })}
-
-                  {member.status === 'active' ? (
-                    <Button
-                      label="Revoke Access"
-                      variant="destructive"
-                      onPress={() => setMemberToRevoke(member)}
-                    />
-                  ) : null}
-                </Card>
-              ))
+                  </React.Fragment>
+                ))}
+              </View>
             )}
-          </View>
+          </SectionCard>
         </ScrollView>
       </KeyboardAvoidingView>
 

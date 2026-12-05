@@ -1,0 +1,130 @@
+import Constants from 'expo-constants';
+import { useRouter } from 'expo-router';
+import { CircleHelp, Download, LogOut, Palette, Users } from 'lucide-react-native';
+import React, { useState } from 'react';
+import { ScrollView, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { ConfirmDialog } from '@/components/feedback';
+import {
+  Button,
+  Card,
+  GroupedSection,
+  ListRow,
+  ProfileRow,
+  ScreenHeader,
+  Separator,
+  Text,
+} from '@/components/ui';
+import { useAccess } from '@/core/access';
+import { useAuth } from '@/core/auth';
+import { useTheme } from '@/core/theme';
+
+export default function SettingsScreen() {
+  const router = useRouter();
+  const { preference, resolvedTheme, palette } = useTheme();
+  const { user, signOut } = useAuth();
+  const { isOwner } = useAccess();
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+
+  const appVersion = Constants.expoConfig?.version ?? '0.1.0';
+  const themeSummary =
+    preference === 'system'
+      ? `System (${resolvedTheme === 'dark' ? 'Dark' : 'Light'})`
+      : resolvedTheme === 'dark'
+        ? 'Dark'
+        : 'Light';
+
+  return (
+    <SafeAreaView className="flex-1 bg-background">
+      <ScreenHeader
+        title="Settings"
+        subtitle="Preferences and account"
+        onBack={() => router.back()}
+        backLabel="Back"
+        bordered
+      />
+
+      <ScrollView contentContainerClassName="gap-4 px-4 pb-8 pt-3">
+        <Card className="p-3.5">
+          <ProfileRow
+            name={user?.displayName}
+            email={user?.email}
+            badgeLabel={isOwner ? 'Owner' : 'Member'}
+            badgeVariant={isOwner ? 'primary' : 'default'}
+            avatarSize="md"
+          />
+        </Card>
+
+        <GroupedSection title="Preferences">
+          <ListRow
+            icon={<Palette size={20} color={palette.primary} />}
+            title="Appearance"
+            subtitle={`Theme: ${themeSummary}`}
+            showChevron
+            onPress={() => router.push('/appearance')}
+          />
+        </GroupedSection>
+
+        <GroupedSection title="Family & Data">
+          {isOwner ? (
+            <>
+              <ListRow
+                icon={<Users size={20} color={palette.primary} />}
+                title="Family & Access"
+                subtitle="Invite family members"
+                showChevron
+                onPress={() => router.push('/access-family')}
+              />
+              <Separator />
+            </>
+          ) : null}
+
+          <ListRow
+            icon={<Download size={20} color={palette.mutedForeground} />}
+            title="Data Export"
+            subtitle="Back up your data · Coming soon"
+          />
+        </GroupedSection>
+
+        <GroupedSection title="Help">
+          <ListRow
+            icon={<CircleHelp size={20} color={palette.mutedForeground} />}
+            title="FAQs"
+            subtitle="Common questions · Coming soon"
+          />
+        </GroupedSection>
+
+        <View className="gap-3 pt-1">
+          <Button
+            label="Sign Out"
+            variant="secondary"
+            leftIcon={
+              <View style={{ transform: [{ scaleX: -1 }] }}>
+                <LogOut size={17} color={palette.secondaryForeground} />
+              </View>
+            }
+            onPress={() => setConfirmSignOut(true)}
+          />
+
+          <View className="items-center">
+            <Text variant="caption">Personal Tracker · v{appVersion}</Text>
+          </View>
+        </View>
+      </ScrollView>
+
+      <ConfirmDialog
+        visible={confirmSignOut}
+        title="Sign out?"
+        description="You can sign back in with your Google account at any time."
+        confirmLabel="Sign Out"
+        destructive
+        onCancel={() => setConfirmSignOut(false)}
+        onConfirm={() => {
+          setConfirmSignOut(false);
+          void signOut();
+        }}
+      />
+    </SafeAreaView>
+  );
+}

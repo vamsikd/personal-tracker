@@ -21,9 +21,10 @@ Full contract, folder tree, and diagrams: [docs/arch/00-mobile-architecture.md](
 - Respect `ModulePermission` (`owner` | `editor` | `viewer` | `none`) from `src/core/access/`: hide write actions (`+ Add`, `Edit`, `Delete`) for `'viewer'` and omit `'none'` modules from navigation (enforcement is always backed by `firestore.rules` / `.NET` policies).
 - Obtain Firebase ID tokens only via `src/core/auth/` (`getIdToken()`); never persist raw JWTs.
 
-## 3. UI/UX & Design System
+## 3. UI/UX, Design System & Component Composition
 
-- Follow [docs/design/00-design-system.md](../../docs/design/00-design-system.md) and use only the semantic Tailwind classes from the token mapping table in the mobile architecture doc—never hardcode hex colors.
+- Follow [docs/design/00-design-system.md](../../docs/design/00-design-system.md) (visual tokens & UX) and [docs/arch/01-react-component-guidelines.md](docs/arch/01-react-component-guidelines.md) (component hierarchy, `ModuleShell`, composition over duplication, React 19 hooks).
+- Compose screens from `@/components/ui` and `@/components/shell` using only semantic tokens—never hardcode hex/rgba colors or duplicate shell, pill, row, or input layouts.
 - Every data-driven screen handles Loading (skeleton), Empty, Error/Offline (banner + Retry), and confirm dialogs for destructive actions.
 
 ## 4. Testing & Verification

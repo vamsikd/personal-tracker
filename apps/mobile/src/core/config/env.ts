@@ -3,11 +3,13 @@ import { z } from 'zod';
 const envSchema = z.object({
   EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: z.string().trim().min(1, 'Missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID'),
   EXPO_PUBLIC_OWNER_UID: z.string().trim().min(1, 'Missing EXPO_PUBLIC_OWNER_UID'),
+  EXPO_PUBLIC_OWNER_CONTACT_EMAIL: z.string().trim().optional(),
 });
 
 export interface AppEnvConfig {
   googleWebClientId: string;
   ownerUid: string;
+  ownerContactEmail?: string;
 }
 
 export type EnvParseResult =
@@ -18,6 +20,7 @@ export function parseEnvConfig(raw: Record<string, string | undefined>): EnvPars
   const parsed = envSchema.safeParse({
     EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: raw.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '',
     EXPO_PUBLIC_OWNER_UID: raw.EXPO_PUBLIC_OWNER_UID ?? '',
+    EXPO_PUBLIC_OWNER_CONTACT_EMAIL: raw.EXPO_PUBLIC_OWNER_CONTACT_EMAIL,
   });
 
   if (!parsed.success) {
@@ -31,12 +34,16 @@ export function parseEnvConfig(raw: Record<string, string | undefined>): EnvPars
     };
   }
 
+  const contactEmail = parsed.data.EXPO_PUBLIC_OWNER_CONTACT_EMAIL;
+  const config: AppEnvConfig = {
+    googleWebClientId: parsed.data.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+    ownerUid: parsed.data.EXPO_PUBLIC_OWNER_UID,
+    ...(contactEmail ? { ownerContactEmail: contactEmail } : {}),
+  };
+
   return {
     ok: true,
-    config: {
-      googleWebClientId: parsed.data.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
-      ownerUid: parsed.data.EXPO_PUBLIC_OWNER_UID,
-    },
+    config,
   };
 }
 
@@ -44,6 +51,7 @@ export function getEnvConfigResult(): EnvParseResult {
   return parseEnvConfig({
     EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
     EXPO_PUBLIC_OWNER_UID: process.env.EXPO_PUBLIC_OWNER_UID,
+    EXPO_PUBLIC_OWNER_CONTACT_EMAIL: process.env.EXPO_PUBLIC_OWNER_CONTACT_EMAIL,
   });
 }
 
