@@ -15,16 +15,23 @@ export default [
   },
   ...expoConfig,
   {
-    files: ['**/*.{ts,tsx,js,jsx}'],
+    files: ['app/**/*.{ts,tsx,js,jsx}', 'src/**/*.{ts,tsx,js,jsx}'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
+          paths: [
+            {
+              name: 'firebase',
+              message:
+                'ADR-0002 forbids the Firebase JS SDK (`firebase`) in mobile app code. Use `@react-native-firebase/*` inside `src/core/` or `modules/*/repositories/` only.',
+            },
+          ],
           patterns: [
             {
-              group: ['firebase', 'firebase/*'],
+              regex: '^firebase/',
               message:
-                'ADR-0002 forbids the Firebase JS SDK (`firebase`). Use `@react-native-firebase/*` inside `src/core/` or `modules/*/repositories/` only.',
+                'ADR-0002 forbids the Firebase JS SDK (`firebase/*`) in mobile app code. Use `@react-native-firebase/*` inside `src/core/` or `modules/*/repositories/` only.',
             },
           ],
         },
@@ -43,14 +50,26 @@ export default [
       'no-restricted-imports': [
         'error',
         {
-          patterns: [
+          paths: [
             {
-              group: ['firebase', 'firebase/*'],
+              name: 'firebase',
               message:
-                'ADR-0002 forbids the Firebase JS SDK (`firebase`). Use `@react-native-firebase/*` inside `src/core/` or `modules/*/repositories/` only.',
+                'ADR-0002 forbids the Firebase JS SDK (`firebase`) in mobile app code. Use `@react-native-firebase/*` inside `src/core/` or `modules/*/repositories/` only.',
             },
             {
-              group: ['@react-native-firebase/*', 'axios', 'axios/*'],
+              name: 'axios',
+              message:
+                'Layer boundary violation: routes, components, module UI, hooks, and domain must not import `@react-native-firebase/*` or `axios`. Go through repository interfaces.',
+            },
+          ],
+          patterns: [
+            {
+              regex: '^firebase/',
+              message:
+                'ADR-0002 forbids the Firebase JS SDK (`firebase/*`) in mobile app code. Use `@react-native-firebase/*` inside `src/core/` or `modules/*/repositories/` only.',
+            },
+            {
+              regex: '^(@react-native-firebase/|axios/)',
               message:
                 'Layer boundary violation: routes, components, module UI, hooks, and domain must not import `@react-native-firebase/*` or `axios`. Go through repository interfaces.',
             },

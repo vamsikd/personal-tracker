@@ -42,5 +42,5 @@ Full contract, folder tree, and diagrams: [docs/arch/00-mobile-architecture.md](
 | Lint (incl. boundaries) | `pnpm --filter mobile lint` |
 | Unit + contract tests | `pnpm --filter mobile test` |
 | Secret scan (`gitleaks`) | `pnpm secrets:scan` |
-| Firestore emulator + rules tests | `pnpm --filter mobile test:rules` *(added in `BOW-01` Phase 3)* |
+| Firestore emulator + rules tests | `pnpm --filter mobile test:rules` |
 | Build preview APK | see [apk-build-sideload.md](../../docs/runbooks/apk-build-sideload.md) |

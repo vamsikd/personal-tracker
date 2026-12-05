@@ -1,0 +1,165 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Opaque Firebase Auth UID of the Owner (Admin). Never place personal email addresses here.
+    function ownerUid() {
+      return 'REPLACE_WITH_OWNER_UID';
+    }
+
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function callerEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isOwner() {
+      return isSignedIn() && request.auth.uid == ownerUid();
+    }
+
+    function isActiveMember(uid) {
+      return exists(/databases/$(database)/documents/members/$(uid))
+        && get(/databases/$(database)/documents/members/$(uid)).data.status == 'active';
+    }
+
+    function hasValidInvite() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/invites/$(callerEmailLower()));
+    }
+
+    function callerInvite() {
+      return get(/databases/$(database)/documents/invites/$(callerEmailLower())).data;
+    }
+
+    function validSharedModulesForInvite(sharedModules, invite) {
+      return (invite.targetOwnerUid == null && sharedModules.keys().size() == 0)
+        || (
+          invite.targetOwnerUid is string
+          && sharedModules.keys().hasOnly(invite.modules.keys())
+          && sharedModules.keys().hasAll(invite.modules.keys())
+          && (
+            !('expenses' in invite.modules)
+            || (
+              sharedModules.expenses.ownerUid == invite.targetOwnerUid
+              && sharedModules.expenses.role == invite.modules.expenses
+            )
+          )
+        );
+    }
+
+    function validMemberActivation(uid) {
+      return isSignedIn()
+        && request.auth.uid == uid
+        && hasValidInvite()
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'email',
+          'status',
+          'isolatedSpace',
+          'sharedModules',
+          'onboardedAt',
+          'updatedAt'
+        ])
+        && request.resource.data.uid == uid
+        && request.resource.data.email == callerEmailLower()
+        && request.resource.data.status == 'active'
+        && request.resource.data.isolatedSpace == (callerInvite().targetOwnerUid == null)
+        && validSharedModulesForInvite(request.resource.data.sharedModules, callerInvite());
+    }
+
+    function validGrantActivation(targetOwnerUid, granteeUid) {
+      return isSignedIn()
+        && request.auth.uid == granteeUid
+        && hasValidInvite()
+        && callerInvite().targetOwnerUid == targetOwnerUid
+        && request.resource.data.granteeUid == granteeUid
+        && request.resource.data.email == callerEmailLower()
+        && request.resource.data.grantedByUid == callerInvite().invitedByUid
+        && request.resource.data.modules == callerInvite().modules;
+    }
+
+    function hasModuleRead(targetOwnerUid, moduleKey) {
+      return isSignedIn() && (
+        (isOwner() && targetOwnerUid == ownerUid())
+        || (request.auth.uid == targetOwnerUid && isActiveMember(targetOwnerUid))
+        || (
+          isActiveMember(request.auth.uid)
+          && exists(/databases/$(database)/documents/users/$(targetOwnerUid)/moduleGrants/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(targetOwnerUid)/moduleGrants/$(request.auth.uid)).data.modules[moduleKey] in ['viewer', 'editor']
+        )
+      );
+    }
+
+    function hasModuleWrite(targetOwnerUid, moduleKey) {
+      return isSignedIn() && (
+        (isOwner() && targetOwnerUid == ownerUid())
+        || (request.auth.uid == targetOwnerUid && isActiveMember(targetOwnerUid))
+        || (
+          isActiveMember(request.auth.uid)
+          && exists(/databases/$(database)/documents/users/$(targetOwnerUid)/moduleGrants/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(targetOwnerUid)/moduleGrants/$(request.auth.uid)).data.modules[moduleKey] == 'editor'
+        )
+      );
+    }
+
+    function validBaseEntityCreate(docId) {
+      return request.resource.data.id == docId
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.createdAt is string
+        && request.resource.data.updatedAt is string
+        && request.resource.data.deletedAt == null
+        && request.resource.data.schemaVersion is int
+        && request.resource.data.schemaVersion >= 1;
+    }
+
+    function validBaseEntityUpdate() {
+      return request.resource.data.id == resource.data.id
+        && request.resource.data.createdByUid == resource.data.createdByUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt is string
+        && (request.resource.data.deletedAt == null || request.resource.data.deletedAt is string)
+        && request.resource.data.schemaVersion is int
+        && request.resource.data.schemaVersion >= resource.data.schemaVersion;
+    }
+
+    // Invite allowlist (runtime-only; listing/enumeration is strictly Owner-only)
+    match /invites/{emailLower} {
+      allow read, write: if isOwner();
+      allow get: if isSignedIn() && emailLower == callerEmailLower();
+    }
+
+    // Active / revoked members directory
+    match /members/{uid} {
+      allow read, write: if isOwner();
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow create: if validMemberActivation(uid);
+    }
+
+    // Per-owner module grants & module collections
+    match /users/{targetOwnerUid} {
+      allow read, write: if false;
+
+      match /moduleGrants/{granteeUid} {
+        allow read, write: if isOwner() && targetOwnerUid == ownerUid();
+        allow get: if isSignedIn() && request.auth.uid == granteeUid;
+        allow create: if validGrantActivation(targetOwnerUid, granteeUid);
+      }
+
+      match /expenses/{docId} {
+        allow read: if hasModuleRead(targetOwnerUid, 'expenses');
+        allow create: if hasModuleWrite(targetOwnerUid, 'expenses') && validBaseEntityCreate(docId);
+        allow update: if hasModuleWrite(targetOwnerUid, 'expenses') && validBaseEntityUpdate();
+        allow delete: if isOwner() && targetOwnerUid == ownerUid();
+      }
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
