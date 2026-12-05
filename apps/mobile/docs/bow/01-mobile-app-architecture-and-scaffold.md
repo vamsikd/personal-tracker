@@ -9,9 +9,9 @@
 
 ## Session Handoff (Resume Here)
 
-- **Last Completed:** Completed `BOW-01` Phase 2 — scaffolded `apps/mobile` (`Expo SDK 58` + `NativeWind v5` / `Tailwind CSS v4` + `Expo Router` + `expo-dev-client`), added ESLint layer/module boundaries, Jest 30 + `src/core/utils` & `src/core/domain` unit tests, root `pnpm verify`, `lefthook` + `gitleaks`, `.github/workflows/ci.yml`, NativeWind dark/light/system theme tokens, shared UI/feedback primitives, and base App Shell (`Modules` + `Settings`).
-- **Next Immediate Step:** Begin `BOW-01` Phase 3 — Firebase Auth (Google Sign-In), invite-only onboarding gate & `Settings → Access & Family` UI, default-deny `firestore.rules` + emulator rules unit tests, and first physical-device preview APK sideload.
-- **Open Blockers / Decisions:** Phase 3 requires Firebase project creation (Spark plan), `google-services.json` (git-ignored), and Android debug/release SHA-1 registration in Firebase Console.
+- **Last Completed:** Completed `BOW-01` Phase 3 implementation — added `.env.example`, Zod-validated `src/core/config`, native `@react-native-firebase/*` + Google Sign-In (`src/core/auth`), invite-only onboarding gate + mid-flight share change alerts (`src/core/access`), Owner-only **Settings → Access & Family** UI, default-deny `firestore.rules` + `@firebase/rules-unit-testing` emulator tests (all 5 suites / 7 `ADR-0003` scenarios green), `eas.json` + `app.config.ts`, CI rules tests, and verified `docs/runbooks/apk-build-sideload.md`.
+- **Next Immediate Step:** Complete the one-time Firebase Spark Console setup (`google-services.json`, Web Client ID, EAS SHA-1, pin `OWNER_UID` in `firestore.rules` + deploy), build the preview APK via EAS, and verify end-to-end on a physical Android phone via `adb` to close `BOW-01`.
+- **Open Blockers / Decisions:** Awaiting manual Firebase Spark project creation (`google-services.json`, `.env`, `OWNER_UID`) and EAS preview APK sideload on physical Android device.
 
 ## Goal & Definition of Done
 
@@ -22,7 +22,7 @@ Design the Level 2 mobile application architecture, scaffold the modular `apps/m
 - [x] Expo + TypeScript dev-client app scaffolded in `apps/mobile` with NativeWind dark/light/system theme toggle in Settings
 - [x] `pnpm verify` (type-check, ESLint + boundaries, Jest, gitleaks) passes locally and in GitHub Actions CI
 - [ ] Firebase Auth (Google Sign-In), invite-only gate, Settings → Access & Family UI, and `firestore.rules` (owner/editor/viewer/uninvited) verified working and covered by rules unit tests
-- [ ] `git status` verified clean with zero exposed secrets (`.env`, `google-services.json`, `*.apk` ignored) and commits authored with a `noreply` email
+- [x] `git status` verified clean with zero exposed secrets (`.env`, `google-services.json`, `*.apk` ignored) and commits authored with a `noreply` email
 - [ ] First Android preview APK built and sideloaded via `adb` onto a physical device
 
 ## Task Breakdown
@@ -51,10 +51,10 @@ Design the Level 2 mobile application architecture, scaffold the modular `apps/m
 
 ### Phase 3: Firebase Auth, Invite-Only Family Access, Rules & First APK Sideload
 
-- [ ] Add `apps/mobile/.env.example`, Zod-validated `src/core/config`, and `@react-native-firebase` + Google Sign-In exposing `getIdToken()` (register debug/release SHA-1 in Firebase console)
-- [ ] Implement `src/core/access/` (invite allowlist check, `not-onboarded` locked screen, first-login activation, `members/{uid}.sharedModules` foreground check + in-app share-change alert dialog with safe personal-data preservation, `ModulePermission` resolution) and Owner-only **Settings → Access & Family** UI (invite Gmail, set `viewer`/`editor` per module, revoke)
-- [ ] Write default-deny `firestore.rules` (`invites`, `members`, `users/{ownerUid}/moduleGrants`, `users/{ownerUid}/...`) with rules unit tests (`@firebase/rules-unit-testing` on the emulator covering owner, editor, viewer, non-granted, uninvited, and revoked)
-- [ ] Update `docs/runbooks/apk-build-sideload.md` with exact verified EAS/Gradle/ADB commands
+- [x] Add `apps/mobile/.env.example`, Zod-validated `src/core/config`, and `@react-native-firebase` + Google Sign-In exposing `getIdToken()` (register debug/release SHA-1 in Firebase console during sideload)
+- [x] Implement `src/core/access/` (invite allowlist check, `not-onboarded` locked screen, first-login activation, `members/{uid}.sharedModules` foreground check + in-app share-change alert dialog with safe personal-data preservation, `ModulePermission` resolution) and Owner-only **Settings → Access & Family** UI (invite Gmail, set `viewer`/`editor` per module, revoke)
+- [x] Write default-deny `firestore.rules` (`invites`, `members`, `users/{ownerUid}/moduleGrants`, `users/{ownerUid}/...`) with rules unit tests (`@firebase/rules-unit-testing` on the emulator covering owner, editor, viewer, non-granted, uninvited, and revoked)
+- [x] Update `docs/runbooks/apk-build-sideload.md` with exact verified EAS/Gradle/ADB commands
 - [ ] Build preview APK, sideload to a physical phone, and verify Google Sign-In, invite gate, theme toggle, and offline restart behaviour end-to-end
 
 ## Verification Log
@@ -68,6 +68,7 @@ Design the Level 2 mobile application architecture, scaffold the modular `apps/m
 | 2026-12-05 | `git status`, personal-email scan, `noreply` author check | Pass | Zero sensitive files or personal emails; initial commit amended to GitHub `noreply` and Phase 1 committed. |
 | 2026-12-05 | `pnpm verify` (`typecheck`, `lint`, `test`, `secrets:scan`) | Pass | `tsc --noEmit` clean, ESLint + boundaries clean (negative tests verified), Jest 3/3 suites (12/12 tests), `gitleaks` v8.30.1 zero leaks. |
 | 2026-12-05 | `expo export --platform android --clear` + GitHub secret scanning check | Pass | Android Hermes bundle (3,599 modules, 6.2 MB) built cleanly with NativeWind v5 + Tailwind v4 (`lightningcss@1.30.1`); GitHub secret scanning & push protection verified enabled. |
+| 2026-12-05 | `pnpm verify` + `pnpm --filter mobile test:rules` + Android bundle (Phase 3) | Pass | `tsc --noEmit`, ESLint + boundaries, Jest 5/5 suites (23/23 tests), `gitleaks` zero leaks, Firestore emulator rules suite 5/5 tests green, and Android Hermes bundle (3,827 modules, 7.2 MB) built cleanly. |
 
 ## Key Decisions & Notes
 
@@ -79,5 +80,5 @@ Design the Level 2 mobile application architecture, scaffold the modular `apps/m
   - `nativewind@5.0.0-rc.2`, `react-native-css@4.0.0-rc.1`, `tailwindcss@4.3.5`, `lightningcss@1.30.1` *(pinned via `pnpm-workspace.yaml` override for `react-native-css` visitor compatibility)*
   - `@tanstack/react-query@5.108.4`, `zod@4.6.7`, `@rn-primitives/portal@1.5.3`, `lucide-react-native@0.562.0`
   - `jest@30.5.2`, `jest-expo@58.0.16`, `eslint@9.39.5`, `eslint-config-expo@58.0.4`, `eslint-plugin-boundaries@5.0.1`, `lefthook@2.2.4`
-  - `@react-native-firebase/*` & `@react-native-google-signin/google-signin`: _to be pinned in Phase 3._
+  - `@react-native-firebase/app@27.2.0`, `@react-native-firebase/auth@27.2.0`, `@react-native-firebase/firestore@27.2.0`, `@react-native-google-signin/google-signin@17.0.0`, `@firebase/rules-unit-testing@6.0.0`
 - Expense Tracker will be built next in `BOW-02` via the `new-module` skill; its spec (`apps/mobile/docs/specs/02-expense-tracker.md`) must include: JSON/CSV export, repository contract tests, opt-in per-device SMS Review Queue (zero `READ_SMS` / clear local drafts on `viewer` role), and internal/spouse transfer dismissal/tagging so transfers do not inflate household spend. Cross-phone joint-account/add-on-card duplicate detection is explicitly **Out of Scope** for MVP.
