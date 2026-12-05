@@ -6,5 +6,16 @@
   "engines": {
     "node": ">=26.0.0",
     "pnpm": ">=11.0.0"
+  },
+  "scripts": {
+    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm secrets:scan",
+    "typecheck": "pnpm --filter mobile typecheck",
+    "lint": "pnpm --filter mobile lint",
+    "test": "pnpm --filter mobile test",
+    "secrets:scan": "node scripts/gitleaks.mjs detect",
+    "prepare": "lefthook install"
+  },
+  "devDependencies": {
+    "lefthook": "^2.1.0"
   }
 }

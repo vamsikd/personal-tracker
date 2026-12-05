@@ -1,0 +1,11 @@
+pre-commit:
+  parallel: true
+  commands:
+    gitleaks:
+      run: node scripts/gitleaks.mjs staged
+    mobile-lint:
+      glob: "apps/mobile/**/*.{ts,tsx,js,jsx,mjs,cjs}"
+      run: pnpm --filter mobile lint
+    mobile-typecheck:
+      glob: "apps/mobile/**/*.{ts,tsx}"
+      run: pnpm --filter mobile typecheck

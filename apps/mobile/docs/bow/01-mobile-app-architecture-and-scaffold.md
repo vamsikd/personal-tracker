@@ -9,9 +9,9 @@
 
 ## Session Handoff (Resume Here)
 
-- **Last Completed:** Completed `BOW-01` Phase 1 — switched git author email to GitHub `noreply`, amended initial commit, and committed all Phase 1 architecture, ADR (`ADR-0002`, `ADR-0003`), security, and governance docs.
-- **Next Immediate Step:** Begin `BOW-01` Phase 2 — plan and scaffold the Expo (dev client) + TypeScript app in `apps/mobile`, verification tooling (`pnpm verify`, ESLint boundaries, Jest, `lefthook`, GitHub Actions CI), NativeWind theme tokens, and base App Shell.
-- **Open Blockers / Decisions:** None.
+- **Last Completed:** Completed `BOW-01` Phase 2 — scaffolded `apps/mobile` (`Expo SDK 58` + `NativeWind v5` / `Tailwind CSS v4` + `Expo Router` + `expo-dev-client`), added ESLint layer/module boundaries, Jest 30 + `src/core/utils` & `src/core/domain` unit tests, root `pnpm verify`, `lefthook` + `gitleaks`, `.github/workflows/ci.yml`, NativeWind dark/light/system theme tokens, shared UI/feedback primitives, and base App Shell (`Modules` + `Settings`).
+- **Next Immediate Step:** Begin `BOW-01` Phase 3 — Firebase Auth (Google Sign-In), invite-only onboarding gate & `Settings → Access & Family` UI, default-deny `firestore.rules` + emulator rules unit tests, and first physical-device preview APK sideload.
+- **Open Blockers / Decisions:** Phase 3 requires Firebase project creation (Spark plan), `google-services.json` (git-ignored), and Android debug/release SHA-1 registration in Firebase Console.
 
 ## Goal & Definition of Done
 
@@ -19,8 +19,8 @@ Design the Level 2 mobile application architecture, scaffold the modular `apps/m
 
 - [x] `ADR-0002` (Mobile Stack) & `ADR-0003` (Invite-Only Onboarding & Module Sharing) authored and Accepted
 - [x] `apps/mobile/AGENTS.md` and `apps/mobile/docs/arch/` document folder layout, repository contract, access/grant model, token mapping, and coding rules
-- [ ] Expo + TypeScript dev-client app scaffolded in `apps/mobile` with NativeWind dark/light/system theme toggle in Settings
-- [ ] `pnpm verify` (type-check, ESLint + boundaries, Jest, gitleaks) passes locally and in GitHub Actions CI
+- [x] Expo + TypeScript dev-client app scaffolded in `apps/mobile` with NativeWind dark/light/system theme toggle in Settings
+- [x] `pnpm verify` (type-check, ESLint + boundaries, Jest, gitleaks) passes locally and in GitHub Actions CI
 - [ ] Firebase Auth (Google Sign-In), invite-only gate, Settings → Access & Family UI, and `firestore.rules` (owner/editor/viewer/uninvited) verified working and covered by rules unit tests
 - [ ] `git status` verified clean with zero exposed secrets (`.env`, `google-services.json`, `*.apk` ignored) and commits authored with a `noreply` email
 - [ ] First Android preview APK built and sideloaded via `adb` onto a physical device
@@ -40,14 +40,14 @@ Design the Level 2 mobile application architecture, scaffold the modular `apps/m
 
 ### Phase 2: Expo Scaffold, App Shell & Verification Tooling
 
-- [ ] Scaffold Expo (dev client) + TypeScript workspace package under `apps/mobile` (`"name": "mobile"` in `apps/mobile/package.json` to match `pnpm --filter mobile`); add root `.npmrc` if Metro needs `node-linker=hoisted`; verify `pnpm` workspace resolution
-- [ ] Record pinned versions (Expo SDK, React Native, NativeWind major, React Native Reusables, `@react-native-firebase/*`) in Key Decisions below
-- [ ] Configure ESLint with `eslint-plugin-boundaries` / `no-restricted-imports` enforcing layer + module public-API rules
-- [ ] Configure Jest (`jest-expo`) with a first test for `src/core/utils` (paise `en-IN` formatter, `DD MMM YYYY`)
-- [ ] Add root `pnpm verify` script, `lefthook` pre-commit (`gitleaks`, lint-staged), and `.github/workflows/ci.yml` running `pnpm verify`; enable GitHub secret scanning + push protection
-- [ ] Finalize the Commands table in `apps/mobile/AGENTS.md` to match real scripts
-- [ ] Configure NativeWind CSS variables per the token mapping table (Dark default / Light / System)
-- [ ] Implement base App Shell: bottom tabs (Modules + Settings), theme toggle, shared Skeleton/EmptyState/ErrorBanner/ConfirmDialog, `src/core/domain` (`BaseEntity`, `RepositoryError`)
+- [x] Scaffold Expo (dev client) + TypeScript workspace package under `apps/mobile` (`"name": "mobile"` in `apps/mobile/package.json` to match `pnpm --filter mobile`); configure `nodeLinker: hoisted` in `pnpm-workspace.yaml` for Metro; verify `pnpm` workspace resolution
+- [x] Record pinned versions (Expo SDK, React Native, NativeWind major, React Native Reusables, `@react-native-firebase/*` in Phase 3) in Key Decisions below
+- [x] Configure ESLint with `eslint-plugin-boundaries` / `no-restricted-imports` enforcing layer + module public-API rules
+- [x] Configure Jest (`jest-expo`) with a first test for `src/core/utils` (paise `en-IN` formatter, `DD MMM YYYY`)
+- [x] Add root `pnpm verify` script, `lefthook` pre-commit (`gitleaks`, lint-staged), and `.github/workflows/ci.yml` running `pnpm verify`; enable GitHub secret scanning + push protection
+- [x] Finalize the Commands table in `apps/mobile/AGENTS.md` to match real scripts
+- [x] Configure NativeWind CSS variables per the token mapping table (Dark default / Light / System)
+- [x] Implement base App Shell: bottom tabs (Modules + Settings), theme toggle, shared Skeleton/EmptyState/ErrorBanner/ConfirmDialog, `src/core/domain` (`BaseEntity`, `RepositoryError`)
 
 ### Phase 3: Firebase Auth, Invite-Only Family Access, Rules & First APK Sideload
 
@@ -66,10 +66,18 @@ Design the Level 2 mobile application architecture, scaffold the modular `apps/m
 | 2026-12-04 | Holistic doc consistency pass | Pass | Fixed OWNER_UID rule pinning, offline write/error contract, Windows EAS note, `ADR-0002` §5 link, contrast tokens, and rules/Quickstart sync. |
 | 2026-12-04 | `ADR-0002` & `ADR-0003` accepted + SMS privacy guardrails | Pass | Added mid-flight share UX, On-Device SMS privacy guardrail, Android 13+ note, and updated `BOW-02` roadmap. |
 | 2026-12-05 | `git status`, personal-email scan, `noreply` author check | Pass | Zero sensitive files or personal emails; initial commit amended to GitHub `noreply` and Phase 1 committed. |
+| 2026-12-05 | `pnpm verify` (`typecheck`, `lint`, `test`, `secrets:scan`) | Pass | `tsc --noEmit` clean, ESLint + boundaries clean (negative tests verified), Jest 3/3 suites (12/12 tests), `gitleaks` v8.30.1 zero leaks. |
+| 2026-12-05 | `expo export --platform android --clear` + GitHub secret scanning check | Pass | Android Hermes bundle (3,599 modules, 6.2 MB) built cleanly with NativeWind v5 + Tailwind v4 (`lightningcss@1.30.1`); GitHub secret scanning & push protection verified enabled. |
 
 ## Key Decisions & Notes
 
 - Follows [ADR-0001](../../../../docs/adr/0001-phased-zero-cost-architecture.md): pure domain types (UUIDv4, ISO dates, integer paise, `BaseEntity` fields) and per-module repository interfaces so a Phase 2 `.NET` + Neon swap needs zero screen rewrites.
 - Phase 1 uses the Firestore native cache only; TanStack persistence is deferred to Phase 2 (ADR-0002 §4).
-- **Pinned versions:** _to be recorded at scaffold time._
+- **Pinned versions (Phase 2 scaffold):**
+  - Android application ID: `com.vamsikd.personaltracker.app` (scheme `personaltracker`)
+  - `expo@58.1.1`, `react-native@0.88.1`, `react@19.3.0`, `expo-router@58.0.34`, `expo-dev-client@58.0.22`
+  - `nativewind@5.0.0-rc.2`, `react-native-css@4.0.0-rc.1`, `tailwindcss@4.3.5`, `lightningcss@1.30.1` *(pinned via `pnpm-workspace.yaml` override for `react-native-css` visitor compatibility)*
+  - `@tanstack/react-query@5.108.4`, `zod@4.6.7`, `@rn-primitives/portal@1.5.3`, `lucide-react-native@0.562.0`
+  - `jest@30.5.2`, `jest-expo@58.0.16`, `eslint@9.39.5`, `eslint-config-expo@58.0.4`, `eslint-plugin-boundaries@5.0.1`, `lefthook@2.2.4`
+  - `@react-native-firebase/*` & `@react-native-google-signin/google-signin`: _to be pinned in Phase 3._
 - Expense Tracker will be built next in `BOW-02` via the `new-module` skill; its spec (`apps/mobile/docs/specs/02-expense-tracker.md`) must include: JSON/CSV export, repository contract tests, opt-in per-device SMS Review Queue (zero `READ_SMS` / clear local drafts on `viewer` role), and internal/spouse transfer dismissal/tagging so transfers do not inflate household spend. Cross-phone joint-account/add-on-card duplicate detection is explicitly **Out of Scope** for MVP.
