@@ -33,14 +33,14 @@ Full contract, folder tree, and diagrams: [docs/arch/00-mobile-architecture.md](
 
 ## 5. Commands
 
-> Finalize exact scripts during BOW-01 Phase 2 scaffolding; keep this list in sync with `apps/mobile/package.json`.
-
 | Purpose | Command (from repo root) |
 | :------ | :----------------------- |
 | Full verification | `pnpm verify` |
 | Start dev client | `pnpm --filter mobile start` |
+| Run Android dev build | `pnpm --filter mobile android` |
 | Type-check | `pnpm --filter mobile typecheck` |
 | Lint (incl. boundaries) | `pnpm --filter mobile lint` |
 | Unit + contract tests | `pnpm --filter mobile test` |
-| Firestore emulator + rules tests | `pnpm --filter mobile test:rules` |
+| Secret scan (`gitleaks`) | `pnpm secrets:scan` |
+| Firestore emulator + rules tests | `pnpm --filter mobile test:rules` *(added in `BOW-01` Phase 3)* |
 | Build preview APK | see [apk-build-sideload.md](../../docs/runbooks/apk-build-sideload.md) |

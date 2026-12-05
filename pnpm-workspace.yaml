@@ -1,3 +1,12 @@
 packages:
   - "apps/mobile"
   - "packages/*"
+
+nodeLinker: hoisted
+
+allowBuilds:
+  "@parcel/watcher": true
+  lefthook: true
+
+overrides:
+  lightningcss: "1.30.1"

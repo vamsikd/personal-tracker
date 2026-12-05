@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Personal Tracker",
+    "slug": "personal-tracker",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "personaltracker",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "com.vamsikd.personaltracker.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B0F14"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-dev-client",
+      "expo-system-ui"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
