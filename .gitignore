@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+*firebase-adminsdk*.json
+
+# Expo / React Native / Android
+.expo/
+dist/
+web-build/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Firebase
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
