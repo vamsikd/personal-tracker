@@ -75,7 +75,7 @@ export default function SettingsScreen() {
           <ListRow
             icon={<Bell size={18} color={palette.primary} />}
             title="Notifications"
-            subtitle="Local alerts & test notification"
+            subtitle="On-device alerts and reminders"
             showChevron
             onPress={() => router.push('/notifications')}
           />

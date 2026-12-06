@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
-import { Bell, BellRing, CheckCircle2, Settings as SettingsIcon } from 'lucide-react-native';
+import { Bell, Settings as SettingsIcon } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { Linking, ScrollView, View } from 'react-native';
+import { Linking, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorBanner } from '@/components/feedback';
@@ -11,7 +11,6 @@ import {
   ScreenHeader,
   SectionCard,
   Separator,
-  Text,
   Toggle,
 } from '@/components/ui';
 import {
@@ -19,8 +18,6 @@ import {
   getNotificationsEnabled,
   type NotificationPermissionStatus,
   requestNotificationPermission,
-  REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
-  sendLocalNotification,
   setNotificationsEnabled,
 } from '@/core/notifications';
 import { useTheme } from '@/core/theme';
@@ -31,7 +28,6 @@ export default function NotificationsScreen() {
   const [osStatus, setOsStatus] = useState<NotificationPermissionStatus>('undetermined');
   const [enabledPref, setEnabledPref] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -58,7 +54,6 @@ export default function NotificationsScreen() {
   const handleToggle = async (next: boolean) => {
     setBusy(true);
     setError(null);
-    setFeedback(null);
     try {
       if (!next) {
         await setNotificationsEnabled(false);
@@ -78,28 +73,6 @@ export default function NotificationsScreen() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update notification setting.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSendTest = async () => {
-    setBusy(true);
-    setError(null);
-    setFeedback(null);
-    try {
-      const id = await sendLocalNotification({
-        title: 'Personal Tracker',
-        body: '3 new bank transactions ready to review — tap to inspect.',
-        channelId: REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
-      });
-      if (id) {
-        setFeedback('Test notification sent! Check your notification shade.');
-      } else {
-        setError('Turn on Allow Notifications above first.');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to send test notification.');
     } finally {
       setBusy(false);
     }
@@ -158,32 +131,6 @@ export default function NotificationsScreen() {
                 }}
               />
             </>
-          ) : null}
-
-          <Separator />
-
-          <Button
-            label={busy ? 'Sending...' : 'Send Test Notification'}
-            variant={isAllowed ? 'primary' : 'secondary'}
-            disabled={busy || !isAllowed}
-            leftIcon={
-              <BellRing
-                size={16}
-                color={isAllowed ? palette.primaryForeground : palette.secondaryForeground}
-              />
-            }
-            onPress={() => {
-              void handleSendTest();
-            }}
-          />
-
-          {feedback ? (
-            <View className="flex-row items-center gap-1.5 pt-1">
-              <CheckCircle2 size={15} color={palette.success} />
-              <Text variant="caption" className="text-success">
-                {feedback}
-              </Text>
-            </View>
           ) : null}
         </SectionCard>
       </ScrollView>
