@@ -1,6 +1,6 @@
 # Mobile Application Architecture (`apps/mobile`)
 
-This document defines the **Level 2 Application Architecture** for `apps/mobile` (React Native + Expo + TypeScript), implementing the Phase 1 → Phase 2 zero-rework contract from [00-system-overview.md](../../../../docs/arch/00-system-overview.md), stack decisions from [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), and invite-only module sharing from [ADR-0003](../../../../docs/adr/0003-invite-only-onboarding-and-module-sharing.md).
+This document defines the **Level 2 Application Architecture** for `apps/mobile` (React Native + Expo + TypeScript), implementing the Phase 1 → Phase 2 zero-rework contract from [00-system-overview.md](../../../../docs/arch/00-system-overview.md), stack decisions from [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), and decoupled invite-only onboarding + peer-to-peer module sharing from [ADR-0003](../../../../docs/adr/0003-invite-only-onboarding-and-module-sharing.md) and [ADR-0004](../../../../docs/adr/0004-decoupled-invites-and-peer-module-sharing.md).
 
 ---
 
@@ -37,17 +37,20 @@ apps/mobile/
 │   ├── (auth)/
 │   │   ├── sign-in.tsx             # Google Sign-In screen
 │   │   └── not-onboarded.tsx       # Locked gate: "Reach out to get onboarded first"
-│   └── (tabs)/                     # Bottom tab bar (thumb-zone navigation, filtered by module grants)
-│       ├── _layout.tsx             # Tab navigator shell
-│       ├── index.tsx               # Home / Overview or active Phase 1 default tab
-│       ├── expenses/               # Routes delegating to src/modules/expenses/
-│       └── settings.tsx            # Theme toggle, data export, Access & Family (Owner only), sign-out
+│   ├── settings.tsx                # Appearance, Invites & Members (Super-Admin only), Module Sharing, sign-out
+│   ├── admin-invites.tsx           # Super-Admin app allowlist & member revocation
+│   ├── module-sharing.tsx          # Peer-to-peer module sharing, incoming accept/decline, leave/revoke
+│   └── (tabs)/                     # Bottom tab bar (thumb-zone navigation, module-scoped)
+│       ├── _layout.tsx             # ModuleShell (AppTopBar + AppDrawer + module tabs)
+│       ├── index.tsx               # Active module default tab
+│       └── expenses/               # Routes delegating to src/modules/expenses/
 ├── src/
 │   ├── components/
+│   │   ├── shell/                  # ModuleShell, AppTopBar, AppDrawer, moduleRegistry
 │   │   ├── ui/                     # React Native Reusables (shadcn primitives)
 │   │   └── feedback/               # Shared Skeleton, EmptyState, ErrorBanner, ConfirmDialog
 │   ├── core/
-│   │   ├── access/                 # Onboarding gate, member/invite activation, ModulePermission resolution
+│   │   ├── access/                 # Onboarding gate, Super-Admin invites, peer-to-peer sharing, ModulePermission resolution
 │   │   ├── auth/                   # Firebase Auth wrapper exposing user + getIdToken()
 │   │   ├── config/                 # Zod-validated env config (EXPO_PUBLIC_*)
 │   │   ├── di/                     # Composition root binding Phase 1 vs. Phase 2 adapters
@@ -55,6 +58,7 @@ apps/mobile/
 │   │   ├── export/                 # JSON/CSV export of all module data (backup)
 │   │   ├── firebase/               # @react-native-firebase init (Phase 1)
 │   │   ├── http/                   # Axios client + Bearer JWT interceptor (Phase 2)
+│   │   ├── modules/                # Single source of truth for static module keys & metadata
 │   │   ├── query/                  # TanStack QueryClient (+ Phase 2 persistence)
 │   │   ├── theme/                  # Dark (default) / Light / System context + CSS variables
 │   │   └── utils/                  # ₹ paise formatter (en-IN), DD MMM YYYY dates, UUIDv4
@@ -100,10 +104,10 @@ export class RepositoryError extends Error {
 - Methods may reject only with `RepositoryError`; adapters map SDK/HTTP errors to a `kind`.
 - `list()` excludes soft-deleted rows by default; `remove()` sets `deletedAt`.
 - **Offline-safe writes without swallowing errors:** Repository write methods `await` the underlying Firestore/HTTP promise (so rule or validation rejections always reject with `RepositoryError` and emulator contract tests never race). TanStack Query mutations use `networkMode: 'offlineFirst'` + `onMutate` optimistic updates so Phase 1 offline writes render immediately in the UI and sync via Firestore's native disk queue on reconnect (rolling back with an error banner if later rejected).
-- **Module-level sharing awareness:** Repositories resolve their target `spaceOwnerUid` via `src/core/access/` (own UID or granted family owner's UID via `members/{uid}.sharedModules`). On app launch and foreground resume, `src/core/access/` detects newly granted, changed (`editor` ↔ `viewer`), or revoked shares, displays an in-app alert dialog (preserving any prior personal entries with an optional one-time copy into the shared space), resets TanStack Query caches, and reloads the module UI with a **`Shared · Editor`** / **`Shared · Read-only`** badge. Module UI hides write actions (`+ Add`, `Edit`, `Delete`) when permission is `'viewer'`, while `firestore.rules` (Phase 1) and `.NET` policies (Phase 2) enforce read/write server-side.
+- **Module-level sharing awareness (`ADR-0004`):** Every active member operates independently in their own `users/{theirUid}/<collection>` space by default. Repositories resolve their target `spaceOwnerUid` via `src/core/access/` (own UID when unshared, or the sharer's UID after accepting a `/shareInvites/{shareId}` offer). On app launch and foreground resume, `src/core/access/` verifies active shares against `users/{ownerUid}/moduleGrants/{uid}` and checks pending incoming `/shareInvites`, prompting the user to accept/decline new offers or notifying them on role changes/revocations, clearing TanStack Query caches, and updating the top bar (`Personal` vs. `Shared · Editor` / `Shared · Read-only`). Prior personal entries under `users/{uid}/<collection>` are never deleted and resume immediately if a user leaves or loses a share. Module UI hides write actions (`+ Add`, `Edit`, `Delete`) when permission is `'viewer'`, while `firestore.rules` (Phase 1) and `.NET` policies (Phase 2) enforce read/write server-side.
 - Data crossing the boundary is pure domain data—never Firestore `Timestamp`, `DocumentSnapshot`, or Axios types.
 
-Firestore data lives under `users/{ownerUid}/<collection>/{id}` (with grants in `users/{ownerUid}/moduleGrants/{granteeUid}` and onboarding in `invites/{emailLower}` / `members/{uid}`).
+Firestore data lives under `users/{ownerUid}/<collection>/{id}` (with grants in `users/{ownerUid}/moduleGrants/{granteeUid}`, peer share offers in `shareInvites/{shareId}`, active directory in `members/{uid}`, and Super-Admin one-time onboarding allowlist in `invites/{emailLower}`).
 
 ---
 
