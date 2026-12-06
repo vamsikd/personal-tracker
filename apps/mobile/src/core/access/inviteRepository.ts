@@ -5,67 +5,21 @@ import {
   getDoc,
   getDocs,
   setDoc,
+  updateDoc,
   writeBatch,
 } from '@react-native-firebase/firestore';
 
 import type { AuthUser } from '@/core/auth';
-import { RepositoryError } from '@/core/domain';
 import { getFirebaseFirestore } from '@/core/firebase';
 
+import { mapFirestoreError } from './firestoreError';
 import {
   type InviteDoc,
   KNOWN_MODULES,
   type MemberDoc,
-  type ModuleKey,
   type ModuleRolesMap,
   type SharedModulesMap,
-  type ShareRole,
 } from './types';
-
-function mapFirestoreError(error: unknown, fallbackMessage: string): RepositoryError {
-  if (error instanceof RepositoryError) {
-    return error;
-  }
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code: unknown }).code)
-      : '';
-
-  if (code.includes('permission-denied') || code.includes('unauthenticated')) {
-    return new RepositoryError('unauthorized', fallbackMessage, error);
-  }
-  if (code.includes('unavailable') || code.includes('network')) {
-    return new RepositoryError('network', fallbackMessage, error);
-  }
-  if (code.includes('not-found')) {
-    return new RepositoryError('not_found', fallbackMessage, error);
-  }
-  if (code.includes('invalid-argument')) {
-    return new RepositoryError('validation', fallbackMessage, error);
-  }
-  return new RepositoryError(
-    'unknown',
-    error instanceof Error ? error.message : fallbackMessage,
-    error,
-  );
-}
-
-function buildSharedModulesMap(
-  targetOwnerUid: string | null,
-  modules: ModuleRolesMap,
-): SharedModulesMap {
-  if (!targetOwnerUid) {
-    return {};
-  }
-  const shared: SharedModulesMap = {};
-  for (const moduleKey of KNOWN_MODULES) {
-    const role = modules[moduleKey];
-    if (role === 'viewer' || role === 'editor') {
-      shared[moduleKey] = { ownerUid: targetOwnerUid, role };
-    }
-  }
-  return shared;
-}
 
 function normalizeModulesMap(raw: unknown): ModuleRolesMap {
   const result: ModuleRolesMap = {};
@@ -82,7 +36,7 @@ function normalizeModulesMap(raw: unknown): ModuleRolesMap {
   return result;
 }
 
-function normalizeSharedModulesMap(raw: unknown): SharedModulesMap {
+export function normalizeSharedModulesMap(raw: unknown): SharedModulesMap {
   const result: SharedModulesMap = {};
   if (typeof raw !== 'object' || raw === null) {
     return result;
@@ -99,6 +53,10 @@ function normalizeSharedModulesMap(raw: unknown): SharedModulesMap {
         result[moduleKey] = {
           ownerUid: pointer.ownerUid,
           role: pointer.role,
+          ...(typeof pointer.shareInviteId === 'string'
+            ? { shareInviteId: pointer.shareInviteId }
+            : {}),
+          ...(typeof pointer.ownerEmail === 'string' ? { ownerEmail: pointer.ownerEmail } : {}),
         };
       }
     }
@@ -112,7 +70,6 @@ function parseMemberDoc(uid: string, raw: Record<string, unknown>): MemberDoc {
     email: typeof raw.email === 'string' ? raw.email : '',
     displayName: typeof raw.displayName === 'string' ? raw.displayName : null,
     status: raw.status === 'revoked' ? 'revoked' : 'active',
-    isolatedSpace: Boolean(raw.isolatedSpace),
     sharedModules: normalizeSharedModulesMap(raw.sharedModules),
     onboardedAt: typeof raw.onboardedAt === 'string' ? raw.onboardedAt : new Date().toISOString(),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
@@ -122,11 +79,30 @@ function parseMemberDoc(uid: string, raw: Record<string, unknown>): MemberDoc {
 function parseInviteDoc(emailLower: string, raw: Record<string, unknown>): InviteDoc {
   return {
     emailLower: typeof raw.emailLower === 'string' ? raw.emailLower : emailLower,
-    targetOwnerUid: typeof raw.targetOwnerUid === 'string' ? raw.targetOwnerUid : null,
-    modules: normalizeModulesMap(raw.modules),
     invitedByUid: typeof raw.invitedByUid === 'string' ? raw.invitedByUid : '',
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
   };
+}
+
+function sharedModulesEqual(a: SharedModulesMap, b: SharedModulesMap): boolean {
+  for (const key of KNOWN_MODULES) {
+    const left = a[key];
+    const right = b[key];
+    if (!left && !right) {
+      continue;
+    }
+    if (!left || !right) {
+      return false;
+    }
+    if (
+      left.ownerUid !== right.ownerUid ||
+      left.role !== right.role ||
+      left.shareInviteId !== right.shareInviteId
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export type ResolveAccessResult =
@@ -134,13 +110,13 @@ export type ResolveAccessResult =
   | { status: 'revoked'; member: MemberDoc }
   | { status: 'not-onboarded' };
 
-export const accessRepository = {
+export const inviteRepository = {
   /**
-   * Resolves membership on sign-in or foreground resume:
-   * 1. Reads `members/{uid}` (1 read for already-onboarded users).
-   * 2. If missing and caller is `ownerUid`, initializes Owner's member doc.
-   * 3. Otherwise checks `invites/{emailLower}` (self-only rule) and atomically activates
-   *    `members/{uid}` + `users/{targetOwnerUid}/moduleGrants/{uid}`.
+   * Resolves app onboarding status and reconciles active shared-module pointers against
+   * authoritative `users/{ownerUid}/moduleGrants/{uid}` docs (ADR-0004):
+   * 1. Reads `members/{uid}`. If active, verifies any active `sharedModules` pointers against live grants.
+   * 2. If missing and caller is `ownerUid`, initializes Super-Admin's member doc.
+   * 3. Otherwise checks `invites/{emailLower}` and atomically creates `members/{uid}` + deletes `invites/{emailLower}`.
    */
   async resolveMemberAccess(user: AuthUser, ownerUid: string): Promise<ResolveAccessResult> {
     const db = getFirebaseFirestore();
@@ -153,9 +129,53 @@ export const accessRepository = {
 
       if (memberSnap.exists()) {
         const member = parseMemberDoc(user.uid, memberSnap.data() as Record<string, unknown>);
-        return member.status === 'revoked'
-          ? { status: 'revoked', member }
-          : { status: 'active', member };
+        if (member.status === 'revoked') {
+          return { status: 'revoked', member };
+        }
+
+        const reconciled: SharedModulesMap = {};
+        for (const moduleKey of KNOWN_MODULES) {
+          const pointer = member.sharedModules[moduleKey];
+          if (!pointer) {
+            continue;
+          }
+          if (pointer.ownerUid === user.uid) {
+            continue;
+          }
+          const grantSnap = await getDoc(
+            doc(db, 'users', pointer.ownerUid, 'moduleGrants', user.uid),
+          );
+          if (!grantSnap.exists()) {
+            continue;
+          }
+          const grantModules = normalizeModulesMap(
+            (grantSnap.data() as Record<string, unknown>).modules,
+          );
+          const liveRole = grantModules[moduleKey];
+          if (liveRole === 'viewer' || liveRole === 'editor') {
+            reconciled[moduleKey] = {
+              ...pointer,
+              role: liveRole,
+            };
+          }
+        }
+
+        if (!sharedModulesEqual(member.sharedModules, reconciled)) {
+          await updateDoc(memberRef, {
+            sharedModules: reconciled,
+            updatedAt: now,
+          });
+          return {
+            status: 'active',
+            member: {
+              ...member,
+              sharedModules: reconciled,
+              updatedAt: now,
+            },
+          };
+        }
+
+        return { status: 'active', member };
       }
 
       if (user.uid === ownerUid) {
@@ -164,7 +184,6 @@ export const accessRepository = {
           email: emailLower,
           displayName: user.displayName,
           status: 'active',
-          isolatedSpace: false,
           sharedModules: {},
           onboardedAt: now,
           updatedAt: now,
@@ -179,38 +198,24 @@ export const accessRepository = {
         return { status: 'not-onboarded' };
       }
 
-      const invite = parseInviteDoc(emailLower, inviteSnap.data() as Record<string, unknown>);
-      const sharedModules = buildSharedModulesMap(invite.targetOwnerUid, invite.modules);
       const newMember: MemberDoc = {
         uid: user.uid,
         email: emailLower,
         displayName: user.displayName,
         status: 'active',
-        isolatedSpace: invite.targetOwnerUid === null,
-        sharedModules,
+        sharedModules: {},
         onboardedAt: now,
         updatedAt: now,
       };
 
       const batch = writeBatch(db);
       batch.set(memberRef, newMember);
-
-      if (invite.targetOwnerUid) {
-        const grantRef = doc(db, 'users', invite.targetOwnerUid, 'moduleGrants', user.uid);
-        batch.set(grantRef, {
-          granteeUid: user.uid,
-          email: emailLower,
-          modules: invite.modules,
-          grantedByUid: invite.invitedByUid,
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
-
+      batch.delete(inviteRef);
       await batch.commit();
+
       return { status: 'active', member: newMember };
     } catch (error) {
-      throw mapFirestoreError(error, 'Failed to verify onboarding and family access.');
+      throw mapFirestoreError(error, 'Failed to verify onboarding and account access.');
     }
   },
 
@@ -234,19 +239,12 @@ export const accessRepository = {
     }
   },
 
-  async upsertInvite(params: {
-    email: string;
-    ownerUid: string;
-    modules: ModuleRolesMap;
-    isolatedSpace?: boolean;
-  }): Promise<InviteDoc> {
+  async upsertInvite(params: { email: string; ownerUid: string }): Promise<InviteDoc> {
     const db = getFirebaseFirestore();
     const emailLower = params.email.trim().toLowerCase();
     const now = new Date().toISOString();
     const invite: InviteDoc = {
       emailLower,
-      targetOwnerUid: params.isolatedSpace ? null : params.ownerUid,
-      modules: params.isolatedSpace ? {} : params.modules,
       invitedByUid: params.ownerUid,
       createdAt: now,
     };
@@ -268,67 +266,21 @@ export const accessRepository = {
     }
   },
 
-  /**
-   * Atomically updates both `users/{ownerUid}/moduleGrants/{memberUid}` (enforced by rules)
-   * and `members/{memberUid}.sharedModules` (single-read mid-flight change pointer).
-   */
-  async updateMemberGrants(params: {
-    ownerUid: string;
-    member: MemberDoc;
-    modules: ModuleRolesMap;
-  }): Promise<void> {
-    const db = getFirebaseFirestore();
-    const now = new Date().toISOString();
-    const sharedModules = buildSharedModulesMap(params.ownerUid, params.modules);
-
-    try {
-      const batch = writeBatch(db);
-      const memberRef = doc(db, 'members', params.member.uid);
-      const grantRef = doc(db, 'users', params.ownerUid, 'moduleGrants', params.member.uid);
-
-      batch.set(
-        memberRef,
-        {
-          ...params.member,
-          status: 'active',
-          isolatedSpace: false,
-          sharedModules,
-          updatedAt: now,
-        },
-        { merge: true },
-      );
-
-      batch.set(grantRef, {
-        granteeUid: params.member.uid,
-        email: params.member.email,
-        modules: params.modules,
-        grantedByUid: params.ownerUid,
-        createdAt: params.member.onboardedAt,
-        updatedAt: now,
-      });
-
-      await batch.commit();
-    } catch (error) {
-      throw mapFirestoreError(error, 'Unable to update member module permissions.');
-    }
-  },
-
   async revokeMember(params: { ownerUid: string; member: MemberDoc }): Promise<void> {
     const db = getFirebaseFirestore();
     const now = new Date().toISOString();
 
     try {
       const batch = writeBatch(db);
-      batch.set(
-        doc(db, 'members', params.member.uid),
-        {
-          ...params.member,
-          status: 'revoked',
-          sharedModules: {},
-          updatedAt: now,
-        },
-        { merge: true },
-      );
+      batch.set(doc(db, 'members', params.member.uid), {
+        uid: params.member.uid,
+        email: params.member.email,
+        displayName: params.member.displayName,
+        status: 'revoked',
+        sharedModules: {},
+        onboardedAt: params.member.onboardedAt,
+        updatedAt: now,
+      });
       batch.delete(doc(db, 'users', params.ownerUid, 'moduleGrants', params.member.uid));
       batch.delete(doc(db, 'invites', params.member.email.trim().toLowerCase()));
       await batch.commit();
@@ -336,18 +288,23 @@ export const accessRepository = {
       throw mapFirestoreError(error, 'Unable to revoke member access.');
     }
   },
-};
 
-export function setModuleRole(
-  current: ModuleRolesMap,
-  moduleKey: ModuleKey,
-  role: ShareRole | 'none',
-): ModuleRolesMap {
-  const next: ModuleRolesMap = { ...current };
-  if (role === 'none') {
-    delete next[moduleKey];
-  } else {
-    next[moduleKey] = role;
-  }
-  return next;
-}
+  async restoreMember(member: MemberDoc): Promise<void> {
+    const db = getFirebaseFirestore();
+    const now = new Date().toISOString();
+
+    try {
+      await setDoc(doc(db, 'members', member.uid), {
+        uid: member.uid,
+        email: member.email,
+        displayName: member.displayName,
+        status: 'active',
+        sharedModules: {},
+        onboardedAt: member.onboardedAt,
+        updatedAt: now,
+      });
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to restore member access.');
+    }
+  },
+};

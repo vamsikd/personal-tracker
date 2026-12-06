@@ -14,8 +14,9 @@ import { AppState } from 'react-native';
 import { useAuth } from '@/core/auth';
 import { getEnvConfigResult } from '@/core/config';
 
-import { accessRepository } from './accessRepository';
+import { inviteRepository } from './inviteRepository';
 import { detectShareChanges, resolveModuleAccess } from './shareChangeDetector';
+import { sharingRepository } from './sharingRepository';
 import {
   type AccessStatus,
   type MemberDoc,
@@ -23,6 +24,7 @@ import {
   type ResolvedModuleAccess,
   type ShareChangeItem,
   type SharedModulesMap,
+  type ShareInviteDoc,
 } from './types';
 
 function getSnapshotStorageKey(uid: string): string {
@@ -36,8 +38,12 @@ interface AccessContextValue {
   ownerUid: string | null;
   accessError: string | null;
   pendingShareChanges: ShareChangeItem[];
+  pendingIncomingShares: ShareInviteDoc[];
   refreshAccess: () => Promise<void>;
   acknowledgeShareChanges: () => Promise<void>;
+  acceptIncomingShare: (invite: ShareInviteDoc) => Promise<void>;
+  declineIncomingShare: (invite: ShareInviteDoc) => Promise<void>;
+  leaveSharedModule: (moduleKey: ModuleKey) => Promise<void>;
   getModuleAccess: (moduleKey: ModuleKey) => ResolvedModuleAccess;
 }
 
@@ -55,6 +61,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
   const [member, setMember] = useState<MemberDoc | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
   const [pendingShareChanges, setPendingShareChanges] = useState<ShareChangeItem[]>([]);
+  const [pendingIncomingShares, setPendingIncomingShares] = useState<ShareInviteDoc[]>([]);
   const latestSharedRef = useRef<SharedModulesMap>({});
   const appStateRef = useRef<string>(AppState.currentState ?? 'active');
 
@@ -84,6 +91,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       setStatus('loading');
       setAccessError(null);
       setPendingShareChanges([]);
+      setPendingIncomingShares([]);
       return;
     }
 
@@ -98,15 +106,17 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     setAccessError(null);
 
     try {
-      const result = await accessRepository.resolveMemberAccess(user, ownerUid);
+      const result = await inviteRepository.resolveMemberAccess(user, ownerUid);
       if (result.status === 'not-onboarded') {
         setMember(null);
+        setPendingIncomingShares([]);
         setStatus('not-onboarded');
         return;
       }
 
       if (result.status === 'revoked') {
         setMember(result.member);
+        setPendingIncomingShares([]);
         setStatus('revoked');
         queryClient.clear();
         return;
@@ -116,17 +126,22 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       setStatus('active');
       latestSharedRef.current = result.member.sharedModules;
 
-      if (user.uid !== ownerUid) {
-        const previousSnapshot = await loadPreviousSnapshot(user.uid);
-        if (previousSnapshot === null) {
-          await persistSnapshot(user.uid, result.member.sharedModules);
-        } else {
-          const changes = detectShareChanges(previousSnapshot, result.member.sharedModules);
-          if (changes.length > 0) {
-            queryClient.clear();
-            setPendingShareChanges(changes);
-          }
+      const previousSnapshot = await loadPreviousSnapshot(user.uid);
+      if (previousSnapshot === null) {
+        await persistSnapshot(user.uid, result.member.sharedModules);
+      } else {
+        const changes = detectShareChanges(previousSnapshot, result.member.sharedModules);
+        if (changes.length > 0) {
+          queryClient.clear();
+          setPendingShareChanges(changes);
         }
+      }
+
+      try {
+        const incoming = await sharingRepository.listIncomingShareInvites(user.email);
+        setPendingIncomingShares(incoming.filter((item) => item.status === 'pending'));
+      } catch {
+        // Non-blocking: module access stays active even if incoming share check fails offline.
       }
     } catch (error) {
       setStatus('error');
@@ -151,7 +166,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     };
   }, [isInitializing, refreshAccess, user]);
 
-  // Single-read foreground resume check for mid-flight share grants/changes/revocations (ADR-0003 §4).
+  // Foreground resume reconciliation for share role changes, revocations, and incoming share offers (ADR-0004).
   useEffect(() => {
     if (!user) {
       return;
@@ -174,12 +189,80 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     setPendingShareChanges([]);
   }, [persistSnapshot, user]);
 
+  const acceptIncomingShare = useCallback(
+    async (invite: ShareInviteDoc) => {
+      if (!user || !member) {
+        throw new Error('Must be signed in as an active member to accept a share.');
+      }
+      const nextSharedModules = await sharingRepository.acceptShareInvite({
+        user,
+        member,
+        invite,
+      });
+      latestSharedRef.current = nextSharedModules;
+      await persistSnapshot(user.uid, nextSharedModules);
+      setMember((prev) =>
+        prev
+          ? {
+              ...prev,
+              sharedModules: nextSharedModules,
+              updatedAt: new Date().toISOString(),
+            }
+          : prev,
+      );
+      setPendingIncomingShares((prev) => prev.filter((item) => item.id !== invite.id));
+      queryClient.clear();
+    },
+    [member, persistSnapshot, queryClient, user],
+  );
+
+  const declineIncomingShare = useCallback(
+    async (invite: ShareInviteDoc) => {
+      if (!user) {
+        throw new Error('Must be signed in to decline a share.');
+      }
+      await sharingRepository.declineShareInvite({ user, invite });
+      setPendingIncomingShares((prev) => prev.filter((item) => item.id !== invite.id));
+    },
+    [user],
+  );
+
+  const leaveSharedModule = useCallback(
+    async (moduleKey: ModuleKey) => {
+      if (!user || !member) {
+        throw new Error('Must be signed in as an active member to leave a share.');
+      }
+      const nextSharedModules = await sharingRepository.leaveSharedModule({
+        user,
+        member,
+        moduleKey,
+      });
+      latestSharedRef.current = nextSharedModules;
+      await persistSnapshot(user.uid, nextSharedModules);
+      setMember((prev) =>
+        prev
+          ? {
+              ...prev,
+              sharedModules: nextSharedModules,
+              updatedAt: new Date().toISOString(),
+            }
+          : prev,
+      );
+      queryClient.clear();
+    },
+    [member, persistSnapshot, queryClient, user],
+  );
+
   const effectiveStatus: AccessStatus = user ? status : 'loading';
   const effectiveMember: MemberDoc | null = user ? member : null;
   const effectiveError: string | null = user ? accessError : null;
   const effectivePendingChanges: ShareChangeItem[] = useMemo(
     () => (user ? pendingShareChanges : []),
     [pendingShareChanges, user],
+  );
+  const effectivePendingIncoming: ShareInviteDoc[] = useMemo(
+    () => (user ? pendingIncomingShares : []),
+    [pendingIncomingShares, user],
   );
 
   const getModuleAccess = useCallback(
@@ -202,8 +285,12 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       ownerUid,
       accessError: effectiveError,
       pendingShareChanges: effectivePendingChanges,
+      pendingIncomingShares: effectivePendingIncoming,
       refreshAccess,
       acknowledgeShareChanges,
+      acceptIncomingShare,
+      declineIncomingShare,
+      leaveSharedModule,
       getModuleAccess,
     }),
     [
@@ -213,8 +300,12 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       ownerUid,
       effectiveError,
       effectivePendingChanges,
+      effectivePendingIncoming,
       refreshAccess,
       acknowledgeShareChanges,
+      acceptIncomingShare,
+      declineIncomingShare,
+      leaveSharedModule,
       getModuleAccess,
     ],
   );

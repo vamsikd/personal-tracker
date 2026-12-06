@@ -2,12 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import {
   ArrowRight,
-  Ban,
   Clock,
-  Eye,
   Mail,
   MailPlus,
-  Pencil,
+  RotateCcw,
   Trash2,
   Users,
 } from 'lucide-react-native';
@@ -17,119 +15,65 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { z } from 'zod';
 
 import { CardSkeleton, ConfirmDialog, EmptyState, ErrorBanner } from '@/components/feedback';
-import { getRegisteredModule } from '@/components/shell';
 import {
-  Badge,
   Button,
   ListRow,
   ProfileRow,
   ScreenHeader,
   SectionCard,
-  SegmentedControl,
   Separator,
   Text,
   TextField,
 } from '@/components/ui';
-import {
-  accessRepository,
-  KNOWN_MODULES,
-  type MemberDoc,
-  MODULE_LABELS,
-  type ModuleKey,
-  type ModuleRolesMap,
-  setModuleRole,
-  type ShareRole,
-  useAccess,
-} from '@/core/access';
+import { inviteRepository, type MemberDoc, useAccess } from '@/core/access';
+import { useAuth } from '@/core/auth';
 import { useTheme } from '@/core/theme';
 
 const emailSchema = z.string().trim().email('Enter a valid Gmail / email address');
 
-const ROLE_OPTIONS: readonly {
-  value: ShareRole | 'none';
-  label: string;
-  Icon: typeof Eye;
-}[] = [
-  { value: 'none', label: 'None', Icon: Ban },
-  { value: 'viewer', label: 'Viewer', Icon: Eye },
-  { value: 'editor', label: 'Editor', Icon: Pencil },
-];
-
-export default function AccessFamilyScreen() {
+export default function AdminInvitesScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { palette } = useTheme();
+  const { user } = useAuth();
   const { isOwner, ownerUid } = useAccess();
 
   const [emailInput, setEmailInput] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
-  const [inviteModules, setInviteModules] = useState<ModuleRolesMap>({ expenses: 'editor' });
   const [inviteToDelete, setInviteToDelete] = useState<string | null>(null);
   const [memberToRevoke, setMemberToRevoke] = useState<MemberDoc | null>(null);
 
   const invitesQuery = useQuery({
-    queryKey: ['access', 'invites'],
-    queryFn: () => accessRepository.listInvites(),
+    queryKey: ['admin', 'invites'],
+    queryFn: () => inviteRepository.listInvites(),
     enabled: isOwner,
   });
 
   const membersQuery = useQuery({
-    queryKey: ['access', 'members'],
-    queryFn: () => accessRepository.listMembers(),
+    queryKey: ['admin', 'members'],
+    queryFn: () => inviteRepository.listMembers(),
     enabled: isOwner,
   });
 
   const upsertInviteMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (email: string) => {
       if (!ownerUid) {
         throw new Error('Missing owner UID.');
       }
-      return accessRepository.upsertInvite({
-        email: emailInput,
-        ownerUid,
-        modules: inviteModules,
-      });
+      return inviteRepository.upsertInvite({ email, ownerUid });
     },
     onSuccess: () => {
       setEmailInput('');
       setEmailError(null);
-      void queryClient.invalidateQueries({ queryKey: ['access', 'invites'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'invites'] });
     },
   });
 
   const deleteInviteMutation = useMutation({
-    mutationFn: (emailLower: string) => accessRepository.deleteInvite(emailLower),
+    mutationFn: (emailLower: string) => inviteRepository.deleteInvite(emailLower),
     onSuccess: () => {
       setInviteToDelete(null);
-      void queryClient.invalidateQueries({ queryKey: ['access', 'invites'] });
-    },
-  });
-
-  const updateMemberRoleMutation = useMutation({
-    mutationFn: async (params: {
-      member: MemberDoc;
-      moduleKey: ModuleKey;
-      role: ShareRole | 'none';
-    }) => {
-      if (!ownerUid) {
-        throw new Error('Missing owner UID.');
-      }
-      const currentRoles: ModuleRolesMap = {};
-      for (const key of KNOWN_MODULES) {
-        const ptr = params.member.sharedModules[key];
-        if (ptr) {
-          currentRoles[key] = ptr.role;
-        }
-      }
-      const nextModules = setModuleRole(currentRoles, params.moduleKey, params.role);
-      await accessRepository.updateMemberGrants({
-        ownerUid,
-        member: params.member,
-        modules: nextModules,
-      });
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['access', 'members'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'invites'] });
     },
   });
 
@@ -138,12 +82,19 @@ export default function AccessFamilyScreen() {
       if (!ownerUid) {
         throw new Error('Missing owner UID.');
       }
-      await accessRepository.revokeMember({ ownerUid, member });
+      await inviteRepository.revokeMember({ ownerUid, member });
     },
     onSuccess: () => {
       setMemberToRevoke(null);
-      void queryClient.invalidateQueries({ queryKey: ['access', 'members'] });
-      void queryClient.invalidateQueries({ queryKey: ['access', 'invites'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'members'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'invites'] });
+    },
+  });
+
+  const restoreMemberMutation = useMutation({
+    mutationFn: (member: MemberDoc) => inviteRepository.restoreMember(member),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'members'] });
     },
   });
 
@@ -151,8 +102,8 @@ export default function AccessFamilyScreen() {
     return (
       <SafeAreaView className="flex-1 bg-background px-4 py-6">
         <EmptyState
-          title="Owner Access Required"
-          description="Only the workspace owner can manage family access."
+          title="Admin Access Required"
+          description="Only the app administrator can manage onboarding invites."
           actionLabel="Go Back"
           onAction={() => router.back()}
         />
@@ -160,30 +111,42 @@ export default function AccessFamilyScreen() {
     );
   }
 
+  const nonOwnerMembers = (membersQuery.data ?? []).filter((m) => m.uid !== ownerUid);
+
   const handleAddInvite = () => {
     const parsed = emailSchema.safeParse(emailInput);
     if (!parsed.success) {
       setEmailError(parsed.error.issues[0]?.message ?? 'Invalid email');
       return;
     }
+
+    const normalized = parsed.data.toLowerCase();
+    if (user && normalized === user.email.trim().toLowerCase()) {
+      setEmailError('Your admin account is already active.');
+      return;
+    }
+
+    const existingMember = (membersQuery.data ?? []).find(
+      (m) => m.email.trim().toLowerCase() === normalized,
+    );
+    if (existingMember) {
+      setEmailError(
+        existingMember.status === 'active'
+          ? 'Already onboarded. Use Settings → Module Sharing to share modules with them.'
+          : 'This member was revoked. Use Restore Access below instead.',
+      );
+      return;
+    }
+
     setEmailError(null);
-    upsertInviteMutation.mutate();
+    upsertInviteMutation.mutate(normalized);
   };
 
-  const nonOwnerMembers = (membersQuery.data ?? []).filter((m) => m.uid !== ownerUid);
   const mutationError =
     upsertInviteMutation.error ??
     deleteInviteMutation.error ??
-    updateMemberRoleMutation.error ??
-    revokeMemberMutation.error;
-
-  const roleOptions = ROLE_OPTIONS.map(({ value, label, Icon }) => ({
-    value,
-    label,
-    renderIcon: (selected: boolean) => (
-      <Icon size={14} color={selected ? palette.primary : palette.mutedForeground} />
-    ),
-  }));
+    revokeMemberMutation.error ??
+    restoreMemberMutation.error;
 
   return (
     <SafeAreaView className="flex-1 bg-background">
@@ -192,8 +155,8 @@ export default function AccessFamilyScreen() {
         className="flex-1"
       >
         <ScreenHeader
-          title="Family & Access"
-          subtitle="Manage members and permissions"
+          title="Invites & Members"
+          subtitle="App onboarding allowlist (Admin only)"
           onBack={() => router.back()}
           backLabel="Back to settings"
           bordered
@@ -212,13 +175,23 @@ export default function AccessFamilyScreen() {
           ) : null}
 
           <SectionCard
-            title="Invite Member"
+            title="Invite User to App"
             icon={<MailPlus size={18} color={palette.primary} />}
           >
+            <Text variant="caption">
+              Invited users get their own private personal workspace on first sign-in. Share
+              specific modules separately in Module Sharing.
+            </Text>
+
             <TextField
               label="Email address"
               value={emailInput}
-              onChangeText={setEmailInput}
+              onChangeText={(text) => {
+                setEmailInput(text);
+                if (emailError) {
+                  setEmailError(null);
+                }
+              }}
               placeholder="name@gmail.com"
               autoCapitalize="none"
               autoCorrect={false}
@@ -226,37 +199,8 @@ export default function AccessFamilyScreen() {
               error={emailError}
             />
 
-            <View className="gap-2">
-              <Text variant="caption" className="font-medium">
-                Module Access
-              </Text>
-              {KNOWN_MODULES.map((moduleKey) => {
-                const currentRole = inviteModules[moduleKey] ?? 'none';
-                const modMeta = getRegisteredModule(moduleKey);
-                const ModIcon = modMeta?.Icon;
-                return (
-                  <View key={moduleKey} className="gap-2">
-                    <View className="flex-row items-center gap-2">
-                      {ModIcon ? <ModIcon size={15} color={palette.primary} /> : null}
-                      <Text variant="body" className="font-medium">
-                        {modMeta?.title ?? MODULE_LABELS[moduleKey]}
-                      </Text>
-                    </View>
-                    <SegmentedControl
-                      accessibilityLabel={`${MODULE_LABELS[moduleKey]} invite role`}
-                      value={currentRole}
-                      onChange={(role) =>
-                        setInviteModules((prev) => setModuleRole(prev, moduleKey, role))
-                      }
-                      options={roleOptions}
-                    />
-                  </View>
-                );
-              })}
-            </View>
-
             <Button
-              label={upsertInviteMutation.isPending ? 'Sending invite...' : 'Send Invite'}
+              label={upsertInviteMutation.isPending ? 'Adding invite...' : 'Add to Allowlist'}
               disabled={upsertInviteMutation.isPending}
               leftIcon={<Mail size={17} color={palette.primaryForeground} />}
               rightIcon={<ArrowRight size={17} color={palette.primaryForeground} />}
@@ -278,7 +222,9 @@ export default function AccessFamilyScreen() {
                 onRetry={() => void invitesQuery.refetch()}
               />
             ) : (invitesQuery.data?.length ?? 0) === 0 ? (
-              <Text variant="caption">No pending invites.</Text>
+              <Text variant="caption">
+                No pending invites. Entries clear automatically when a user signs in.
+              </Text>
             ) : (
               <View className="gap-2.5 pt-1">
                 {invitesQuery.data?.map((invite) => (
@@ -288,6 +234,7 @@ export default function AccessFamilyScreen() {
                       icon={<Mail size={15} color={palette.primary} />}
                       iconContainer
                       title={invite.emailLower}
+                      subtitle="Awaiting first Google sign-in"
                       rightSlot={
                         <Pressable
                           accessibilityRole="button"
@@ -298,20 +245,7 @@ export default function AccessFamilyScreen() {
                           <Trash2 size={15} color={palette.destructive} />
                         </Pressable>
                       }
-                    >
-                      <View className="flex-row flex-wrap gap-1.5 pt-1">
-                        {KNOWN_MODULES.map((key) => {
-                          const role = invite.modules[key];
-                          return role ? (
-                            <Badge
-                              key={key}
-                              label={`${MODULE_LABELS[key]}: ${role}`}
-                              variant="default"
-                            />
-                          ) : null;
-                        })}
-                      </View>
-                    </ListRow>
+                    />
                   </React.Fragment>
                 ))}
               </View>
@@ -332,7 +266,7 @@ export default function AccessFamilyScreen() {
                 onRetry={() => void membersQuery.refetch()}
               />
             ) : nonOwnerMembers.length === 0 ? (
-              <Text variant="caption">No other members yet.</Text>
+              <Text variant="caption">No other onboarded members yet.</Text>
             ) : (
               <View className="gap-3 pt-1">
                 {nonOwnerMembers.map((member) => (
@@ -347,35 +281,23 @@ export default function AccessFamilyScreen() {
                         avatarSize="sm"
                       />
 
-                      {KNOWN_MODULES.map((moduleKey) => {
-                        const currentRole = member.sharedModules[moduleKey]?.role ?? 'none';
-                        return (
-                          <View key={moduleKey} className="gap-1.5">
-                            <Text variant="caption">{MODULE_LABELS[moduleKey]}</Text>
-                            <SegmentedControl
-                              accessibilityLabel={`${MODULE_LABELS[moduleKey]} role for ${member.email}`}
-                              value={member.status === 'active' ? currentRole : null}
-                              disabled={updateMemberRoleMutation.isPending}
-                              onChange={(role) =>
-                                updateMemberRoleMutation.mutate({
-                                  member,
-                                  moduleKey,
-                                  role,
-                                })
-                              }
-                              options={roleOptions}
-                            />
-                          </View>
-                        );
-                      })}
-
                       {member.status === 'active' ? (
                         <Button
-                          label="Revoke Access"
+                          label="Revoke App Access"
                           variant="destructive"
                           onPress={() => setMemberToRevoke(member)}
                         />
-                      ) : null}
+                      ) : (
+                        <Button
+                          label={
+                            restoreMemberMutation.isPending ? 'Restoring...' : 'Restore Access'
+                          }
+                          variant="secondary"
+                          disabled={restoreMemberMutation.isPending}
+                          leftIcon={<RotateCcw size={16} color={palette.secondaryForeground} />}
+                          onPress={() => restoreMemberMutation.mutate(member)}
+                        />
+                      )}
                     </View>
                   </React.Fragment>
                 ))}
@@ -388,7 +310,7 @@ export default function AccessFamilyScreen() {
       <ConfirmDialog
         visible={inviteToDelete !== null}
         title="Remove invite?"
-        description={`Cancel the pending invite for ${inviteToDelete ?? ''}? They will not be able to onboard unless invited again.`}
+        description={`Remove ${inviteToDelete ?? ''} from the onboarding allowlist? They will not be able to sign in unless invited again.`}
         confirmLabel="Remove"
         destructive
         onCancel={() => setInviteToDelete(null)}
@@ -401,8 +323,8 @@ export default function AccessFamilyScreen() {
 
       <ConfirmDialog
         visible={memberToRevoke !== null}
-        title="Revoke member access?"
-        description={`Revoke all shared access for ${memberToRevoke?.email ?? ''}? Any personal entries they created in their own space remain untouched.`}
+        title="Revoke app access?"
+        description={`Block ${memberToRevoke?.email ?? ''} from accessing the app? Their personal entries remain intact in Firestore unless deleted manually.`}
         confirmLabel="Revoke"
         destructive
         onCancel={() => setMemberToRevoke(null)}

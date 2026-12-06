@@ -70,7 +70,7 @@ export function AppTopBar({
               {moduleTitle}
             </Text>
             <View className="flex-row items-center gap-1">
-              {modeMeta.isFamily ? (
+              {modeMeta.isShared ? (
                 <Users size={12} color={modeIconColor} />
               ) : (
                 <User size={12} color={modeIconColor} />

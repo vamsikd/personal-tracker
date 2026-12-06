@@ -19,7 +19,7 @@ export default function ExpenseHomeScreen() {
         <EmptyState
           icon={<Wallet size={24} color={palette.primary} />}
           title="No access to Expense Tracker"
-          description="Ask the workspace owner to grant you access from Family & Access."
+          description="Ask the app administrator to verify your account access."
         />
       </View>
     );

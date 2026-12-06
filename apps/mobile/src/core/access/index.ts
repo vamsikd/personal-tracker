@@ -1,6 +1,7 @@
 export { AccessProvider, useAccess } from './AccessProvider';
-export { accessRepository, type ResolveAccessResult, setModuleRole } from './accessRepository';
+export { inviteRepository, type ResolveAccessResult } from './inviteRepository';
 export { detectShareChanges, resolveModuleAccess } from './shareChangeDetector';
+export { buildShareInviteId, sharingRepository } from './sharingRepository';
 export {
   type AccessStatus,
   type InviteDoc,
@@ -16,5 +17,7 @@ export {
   type ShareChangeKind,
   type SharedModulePointer,
   type SharedModulesMap,
+  type ShareInviteDoc,
+  type ShareInviteStatus,
   type ShareRole,
 } from './types';

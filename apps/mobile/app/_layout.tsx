@@ -23,13 +23,16 @@ function AccessGateNavigator() {
     status,
     accessError,
     pendingShareChanges,
+    pendingIncomingShares,
     refreshAccess,
     acknowledgeShareChanges,
   } = useAccess();
+  const [dismissedIncomingId, setDismissedIncomingId] = useState<string | null>(null);
 
   const segmentList: readonly string[] = segments;
   const inAuthGroup = segmentList[0] === '(auth)';
   const authLeaf = segmentList[1];
+  const onSharingScreen = segmentList[0] === 'module-sharing';
 
   useEffect(() => {
     if (isInitializing) {
@@ -71,6 +74,15 @@ function AccessGateNavigator() {
     });
     return `${lines.join(' ')} Any previous personal entries remain safely preserved in your own space.`;
   }, [pendingShareChanges]);
+
+  const nextIncomingShare =
+    status === 'active' &&
+    pendingShareChanges.length === 0 &&
+    !onSharingScreen &&
+    pendingIncomingShares.length > 0 &&
+    pendingIncomingShares[0]?.id !== dismissedIncomingId
+      ? pendingIncomingShares[0]
+      : null;
 
   const showLoadingScreen = isInitializing || (Boolean(user) && status === 'loading');
 
@@ -120,7 +132,7 @@ function AccessGateNavigator() {
 
       <ConfirmDialog
         visible={pendingShareChanges.length > 0}
-        title="Family Sharing Updated"
+        title="Module Sharing Updated"
         description={shareChangeSummary}
         confirmLabel="Got It"
         cancelLabel="Close"
@@ -129,6 +141,29 @@ function AccessGateNavigator() {
         }}
         onConfirm={() => {
           void acknowledgeShareChanges();
+        }}
+      />
+
+      <ConfirmDialog
+        visible={nextIncomingShare !== null}
+        title="New Module Share Invite"
+        description={
+          nextIncomingShare
+            ? `${nextIncomingShare.fromDisplayName ?? nextIncomingShare.fromEmail} wants to share ${MODULE_LABELS[nextIncomingShare.moduleKey]} with you (${nextIncomingShare.role === 'editor' ? 'Editor' : 'Read-only'}). Review it in Module Sharing?`
+            : ''
+        }
+        confirmLabel="Review Share"
+        cancelLabel="Later"
+        onCancel={() => {
+          if (nextIncomingShare) {
+            setDismissedIncomingId(nextIncomingShare.id);
+          }
+        }}
+        onConfirm={() => {
+          if (nextIncomingShare) {
+            setDismissedIncomingId(nextIncomingShare.id);
+          }
+          router.push('/module-sharing');
         }}
       />
 

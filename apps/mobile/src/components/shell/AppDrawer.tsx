@@ -221,14 +221,14 @@ export function AppDrawer({
                         >
                           {mod.title}
                         </Text>
-                        {modeMeta.isFamily ? (
+                        {modeMeta.isShared ? (
                           <Users size={15} color={modeIconColor} />
                         ) : (
                           <User size={15} color={modeIconColor} />
                         )}
                       </View>
                       <Text variant="caption" numberOfLines={1}>
-                        {modeMeta.isFamily ? modeMeta.label : mod.subtitle}
+                        {modeMeta.isShared ? modeMeta.label : mod.subtitle}
                       </Text>
                     </View>
                   </Pressable>
@@ -254,7 +254,7 @@ export function AppDrawer({
                 <Text variant="body" className="font-medium">
                   Settings
                 </Text>
-                <Text variant="caption">Appearance & family access</Text>
+                <Text variant="caption">Appearance, invites & sharing</Text>
               </View>
               <ChevronRight size={18} color={palette.mutedForeground} />
             </Pressable>
