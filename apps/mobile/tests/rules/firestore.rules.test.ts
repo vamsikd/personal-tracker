@@ -39,7 +39,7 @@ const UNINVITED_EMAIL = 'stranger@example.test';
 
 const NOW = '2026-12-06T10:00:00.000Z';
 
-function makeExpense(id: string, createdByUid: string) {
+function makeExpense(id: string, createdByUid: string, overrides: Record<string, unknown> = {}) {
   return {
     id,
     createdByUid,
@@ -48,7 +48,19 @@ function makeExpense(id: string, createdByUid: string) {
     deletedAt: null,
     schemaVersion: 1,
     amountPaise: 25000,
-    note: 'Groceries',
+    type: 'expense',
+    categoryId: 'cat_groceries',
+    categoryName: 'Groceries',
+    merchant: 'BigBasket',
+    notes: 'Weekly groceries',
+    transactionDate: '2026-12-06',
+    paymentSourceId: 'src_upi',
+    paymentSourceName: 'UPI',
+    sourceType: 'upi',
+    cardLastFour: null,
+    entryMethod: 'manual',
+    smsMessageHash: null,
+    ...overrides,
   };
 }
 
@@ -427,6 +439,164 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
         spaceName: null,
         status: 'pending',
         createdAt: NOW,
+        updatedAt: NOW,
+      }),
+    );
+  });
+
+  it('enforces SPEC-02 payload validation & viewer/editor rules across all expense collections', async () => {
+    const ownerDb = authedDb(OWNER_UID, OWNER_EMAIL);
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', ALICE_UID), makeMember(ALICE_UID, ALICE_EMAIL)));
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', BOB_UID), makeMember(BOB_UID, BOB_EMAIL)));
+
+    // Grant Alice viewer and Bob editor on owner's expenses space
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'moduleGrants', ALICE_UID), {
+        granteeUid: ALICE_UID,
+        email: ALICE_EMAIL,
+        modules: { expenses: 'viewer' },
+        grantedByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'moduleGrants', BOB_UID), {
+        granteeUid: BOB_UID,
+        email: BOB_EMAIL,
+        modules: { expenses: 'editor' },
+        grantedByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+      }),
+    );
+
+    const aliceDb = authedDb(ALICE_UID, ALICE_EMAIL);
+    const bobDb = authedDb(BOB_UID, BOB_EMAIL);
+
+    // Owner rejects invalid expense payloads (negative amount, bad date, full card number)
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-neg'),
+        makeExpense('exp-neg', OWNER_UID, { amountPaise: 0 }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-date'),
+        makeExpense('exp-date', OWNER_UID, { transactionDate: '06-12-2026' }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-card'),
+        makeExpense('exp-card', OWNER_UID, { cardLastFour: '4111111111111111' }),
+      ),
+    );
+
+    // PaymentSource rejects full card numbers (>4 digits), allows valid 4-digit card
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'paymentSources', 'card-bad'), {
+        id: 'card-bad',
+        createdByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: 1,
+        friendlyName: 'HDFC',
+        institutionName: 'HDFC Bank',
+        sourceType: 'credit_card',
+        lastFourDigits: '45219999',
+        isActive: true,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'paymentSources', 'card-4521'), {
+        id: 'card-4521',
+        createdByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: 1,
+        friendlyName: 'HDFC Regalia',
+        institutionName: 'HDFC Bank',
+        sourceType: 'credit_card',
+        lastFourDigits: '4521',
+        isActive: true,
+      }),
+    );
+
+    // Category, MerchantAlias, and BudgetConfig writes succeed for owner & editor, denied for viewer
+    const validCat = {
+      id: 'cat_pets',
+      createdByUid: BOB_UID,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      schemaVersion: 1,
+      name: 'Pets',
+      kind: 'expense',
+      icon: 'heart-pulse',
+      colorToken: 'teal',
+      isActive: true,
+    };
+    await assertFails(
+      setDoc(doc(aliceDb, 'users', OWNER_UID, 'expenseCategories', 'cat_pets'), {
+        ...validCat,
+        createdByUid: ALICE_UID,
+      }),
+    );
+    await assertSucceeds(setDoc(doc(bobDb, 'users', OWNER_UID, 'expenseCategories', 'cat_pets'), validCat));
+    await assertSucceeds(getDoc(doc(aliceDb, 'users', OWNER_UID, 'expenseCategories', 'cat_pets')));
+
+    await assertSucceeds(
+      setDoc(doc(bobDb, 'users', OWNER_UID, 'merchantAliases', 'bb'), {
+        id: 'bb',
+        createdByUid: BOB_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: 1,
+        alias: 'BB',
+        normalizedAlias: 'bb',
+        merchantName: 'BigBasket',
+        categoryId: 'cat_groceries',
+        usageCount: 1,
+      }),
+    );
+    await assertSucceeds(getDoc(doc(aliceDb, 'users', OWNER_UID, 'merchantAliases', 'bb')));
+
+    // BudgetConfig only allows docId == 'budgets' and valid warningThresholdPct (50..99)
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'expenseConfig', 'other'), {
+        id: 'other',
+        createdByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: 1,
+        monthlyLimitPaise: 5000000,
+        warningThresholdPct: 80,
+        categoryLimits: {},
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'expenseConfig', 'budgets'), {
+        id: 'budgets',
+        createdByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: 1,
+        monthlyLimitPaise: 10000000,
+        warningThresholdPct: 80,
+        categoryLimits: { cat_groceries: 1200000 },
+      }),
+    );
+    await assertSucceeds(getDoc(doc(aliceDb, 'users', OWNER_UID, 'expenseConfig', 'budgets')));
+    await assertFails(
+      updateDoc(doc(aliceDb, 'users', OWNER_UID, 'expenseConfig', 'budgets'), {
+        warningThresholdPct: 90,
         updatedAt: NOW,
       }),
     );

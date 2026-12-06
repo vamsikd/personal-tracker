@@ -9,8 +9,8 @@
 
 ## Session Handoff (Resume Here)
 
-- **Last Completed:** Phase 1 complete — domain models, Zod schemas, curated Indian defaults, deterministic merchant recognizer, Indian bank/UPI/card SMS parser, analytics calculators, and Jest unit tests (`50/50` passing).
-- **Next Immediate Step:** Implement Phase 2 (`ExpensesRepository` interface, shared contract test suite, Firestore adapter, `src/core/di/repositories.ts`, and `firestore.rules` + emulator rules tests).
+- **Last Completed:** Phase 2 complete — `ExpensesRepository` interface, shared contract test suite (`InMemoryExpensesRepository` passing), `firestoreExpensesRepository`, `src/core/di/repositories.ts`, and `firestore.rules` + emulator rules tests (`6/6` passing, deployed to `personal-tracker-7ae26`).
+- **Next Immediate Step:** Implement Phase 3 (local SMS review queue, offline-first TanStack Query hooks, Expense Settings top-bar button, Home Dashboard, Transactions feed, and 3-mode Add/Edit Transaction screen).
 - **Open Blockers / Decisions:** None.
 
 ## Goal & Definition of Done
@@ -19,8 +19,8 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 
 - [x] `SPEC-02` approved by user (`Status: Approved`)
 - [x] Domain models, Zod schemas, Indian SMS parser, merchant recognizer, and analytics aggregators covered by Jest unit tests
-- [ ] `ExpensesRepository` interface + Firestore adapter pass the shared repository contract test suite against the Firestore emulator
-- [ ] `firestore.rules` updated and all emulator rules unit tests pass (`owner`, `editor`, `viewer`, non-granted/uninvited, invalid payloads)
+- [x] `ExpensesRepository` interface + Firestore adapter pass the shared repository contract test suite against the Firestore emulator
+- [x] `firestore.rules` updated and all emulator rules unit tests pass (`owner`, `editor`, `viewer`, non-granted/uninvited, invalid payloads)
 - [ ] Home, Transactions, Insights, Add/Edit (`Manual` | `Paste SMS` | `From SMS`), Expense Settings, and Global Data Export wired with semantic tokens, dark/light themes, and all 4 UI states
 - [ ] `pnpm verify` and `pnpm --filter mobile test:rules` pass cleanly; `git status` verified clean with zero exposed secrets
 - [ ] Verified on a physical Android device (online, airplane mode, dark & light themes, and real SMS scan/paste)
@@ -44,11 +44,11 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 
 ### Phase 2: Repository Contract, Firestore Adapter, DI & Security Rules
 
-- [ ] Define `ExpensesRepository` interface and shared contract test suite (`expenses.repository.contract.ts`) in `src/modules/expenses/repositories/`
-- [ ] Implement Firestore adapter (`firestoreExpensesRepository.ts`) for `expenses`, `expenseCategories`, `paymentSources`, `merchantAliases`, and `expenseConfig/budgets` with `RepositoryError` mapping
-- [ ] Wire `src/core/di/repositories.ts` composition root
-- [ ] Update `apps/mobile/firestore.rules` with strict field/type validation for all 5 expense paths (`owner`, `editor`, `viewer` rules) and add emulator rules tests in `apps/mobile/tests/rules/`
-- [ ] Run `pnpm verify` and `pnpm --filter mobile test:rules` (and deploy updated `firestore.rules` to `personal-tracker-7ae26`)
+- [x] Define `ExpensesRepository` interface and shared contract test suite (`expenses.repository.contract.ts`) in `src/modules/expenses/repositories/`
+- [x] Implement Firestore adapter (`firestoreExpensesRepository.ts`) for `expenses`, `expenseCategories`, `paymentSources`, `merchantAliases`, and `expenseConfig/budgets` with `RepositoryError` mapping
+- [x] Wire `src/core/di/repositories.ts` composition root
+- [x] Update `apps/mobile/firestore.rules` with strict field/type validation for all 5 expense paths (`owner`, `editor`, `viewer` rules) and add emulator rules tests in `apps/mobile/tests/rules/`
+- [x] Run `pnpm verify` and `pnpm --filter mobile test:rules` (and deploy updated `firestore.rules` to `personal-tracker-7ae26`)
 
 ### Phase 3: Local SMS Queue, TanStack Query Hooks & Core Entry/Ledger UI
 
@@ -73,6 +73,7 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 | :--------- | :-------------- | :----- | :---- |
 | 2026-12-06 | `SPEC-02` & `BOW-02` initialized | Pass | Created `feat/bow-02-expenses`, drafted spec & phased BoW aligned with `ADR-0001`–`ADR-0005`. |
 | 2026-12-06 | Phase 1 `pnpm verify` | Pass | `tsc --noEmit`, ESLint + boundaries (0 warnings), Jest 11/11 suites (50/50 tests), `gitleaks` 0 leaks. |
+| 2026-12-06 | Phase 2 `pnpm verify` + `test:rules` | Pass | Jest 12/12 suites (54/54 tests incl. `ExpensesRepository` contract suite); Firestore emulator rules tests 6/6 passing across all 5 expense collections. |
 
 ## Key Decisions & Notes
 

@@ -299,6 +299,136 @@ service cloud.firestore {
         && request.resource.data.schemaVersion >= resource.data.schemaVersion;
     }
 
+    function validExpenseFields() {
+      return request.resource.data.amountPaise is int
+        && request.resource.data.amountPaise > 0
+        && request.resource.data.type in ['expense', 'income', 'transfer', 'refund']
+        && request.resource.data.categoryId is string
+        && request.resource.data.categoryId.size() >= 1
+        && request.resource.data.categoryId.size() <= 64
+        && request.resource.data.categoryName is string
+        && request.resource.data.categoryName.size() >= 1
+        && request.resource.data.categoryName.size() <= 50
+        && (
+          request.resource.data.merchant == null
+          || (request.resource.data.merchant is string && request.resource.data.merchant.size() <= 80)
+        )
+        && (
+          request.resource.data.notes == null
+          || (request.resource.data.notes is string && request.resource.data.notes.size() <= 240)
+        )
+        && request.resource.data.transactionDate is string
+        && request.resource.data.transactionDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && (
+          request.resource.data.paymentSourceId == null
+          || (
+            request.resource.data.paymentSourceId is string
+            && request.resource.data.paymentSourceId.size() >= 1
+            && request.resource.data.paymentSourceId.size() <= 64
+          )
+        )
+        && request.resource.data.paymentSourceName is string
+        && request.resource.data.paymentSourceName.size() >= 1
+        && request.resource.data.paymentSourceName.size() <= 60
+        && request.resource.data.sourceType in [
+          'credit_card',
+          'debit_card',
+          'bank_account',
+          'upi',
+          'cash',
+          'other'
+        ]
+        && (
+          request.resource.data.cardLastFour == null
+          || (
+            request.resource.data.cardLastFour is string
+            && request.resource.data.cardLastFour.matches('^\\d{4}$')
+          )
+        )
+        && request.resource.data.entryMethod in ['manual', 'sms_auto', 'sms_paste']
+        && (
+          request.resource.data.smsMessageHash == null
+          || (
+            request.resource.data.smsMessageHash is string
+            && request.resource.data.smsMessageHash.size() >= 16
+            && request.resource.data.smsMessageHash.size() <= 128
+          )
+        );
+    }
+
+    function validExpenseCategoryFields() {
+      return request.resource.data.name is string
+        && request.resource.data.name.size() >= 1
+        && request.resource.data.name.size() <= 40
+        && request.resource.data.kind in ['expense', 'income']
+        && request.resource.data.icon is string
+        && request.resource.data.icon.size() >= 1
+        && request.resource.data.icon.size() <= 40
+        && request.resource.data.colorToken is string
+        && request.resource.data.colorToken.size() >= 1
+        && request.resource.data.colorToken.size() <= 24
+        && request.resource.data.isActive is bool;
+    }
+
+    function validPaymentSourceFields() {
+      return request.resource.data.friendlyName is string
+        && request.resource.data.friendlyName.size() >= 1
+        && request.resource.data.friendlyName.size() <= 50
+        && (
+          request.resource.data.institutionName == null
+          || (
+            request.resource.data.institutionName is string
+            && request.resource.data.institutionName.size() <= 50
+          )
+        )
+        && request.resource.data.sourceType in [
+          'credit_card',
+          'debit_card',
+          'bank_account',
+          'upi',
+          'cash',
+          'other'
+        ]
+        && (
+          request.resource.data.lastFourDigits == null
+          || (
+            request.resource.data.lastFourDigits is string
+            && request.resource.data.lastFourDigits.matches('^\\d{4}$')
+          )
+        )
+        && request.resource.data.isActive is bool;
+    }
+
+    function validMerchantAliasFields(docId) {
+      return request.resource.data.alias is string
+        && request.resource.data.alias.size() >= 1
+        && request.resource.data.alias.size() <= 50
+        && request.resource.data.normalizedAlias == docId
+        && request.resource.data.merchantName is string
+        && request.resource.data.merchantName.size() >= 1
+        && request.resource.data.merchantName.size() <= 60
+        && request.resource.data.categoryId is string
+        && request.resource.data.categoryId.size() >= 1
+        && request.resource.data.categoryId.size() <= 64
+        && request.resource.data.usageCount is int
+        && request.resource.data.usageCount >= 1;
+    }
+
+    function validBudgetConfigFields(docId) {
+      return docId == 'budgets'
+        && (
+          request.resource.data.monthlyLimitPaise == null
+          || (
+            request.resource.data.monthlyLimitPaise is int
+            && request.resource.data.monthlyLimitPaise > 0
+          )
+        )
+        && request.resource.data.warningThresholdPct is int
+        && request.resource.data.warningThresholdPct >= 50
+        && request.resource.data.warningThresholdPct <= 99
+        && request.resource.data.categoryLimits is map;
+    }
+
     // Super-Admin one-time app onboarding allowlist (auto-deleted atomically on first sign-in)
     match /invites/{emailLower} {
       allow read, write: if isOwner();
@@ -368,8 +498,56 @@ service cloud.firestore {
 
       match /expenses/{docId} {
         allow read: if hasModuleRead(targetOwnerUid, 'expenses');
-        allow create: if hasModuleWrite(targetOwnerUid, 'expenses') && validBaseEntityCreate(docId);
-        allow update: if hasModuleWrite(targetOwnerUid, 'expenses') && validBaseEntityUpdate();
+        allow create: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityCreate(docId)
+          && validExpenseFields();
+        allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityUpdate()
+          && validExpenseFields();
+        allow delete: if isTenantOwner(targetOwnerUid);
+      }
+
+      match /expenseCategories/{docId} {
+        allow read: if hasModuleRead(targetOwnerUid, 'expenses');
+        allow create: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityCreate(docId)
+          && validExpenseCategoryFields();
+        allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityUpdate()
+          && validExpenseCategoryFields();
+        allow delete: if isTenantOwner(targetOwnerUid);
+      }
+
+      match /paymentSources/{docId} {
+        allow read: if hasModuleRead(targetOwnerUid, 'expenses');
+        allow create: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityCreate(docId)
+          && validPaymentSourceFields();
+        allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityUpdate()
+          && validPaymentSourceFields();
+        allow delete: if isTenantOwner(targetOwnerUid);
+      }
+
+      match /merchantAliases/{docId} {
+        allow read: if hasModuleRead(targetOwnerUid, 'expenses');
+        allow create: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityCreate(docId)
+          && validMerchantAliasFields(docId);
+        allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityUpdate()
+          && validMerchantAliasFields(docId);
+        allow delete: if isTenantOwner(targetOwnerUid);
+      }
+
+      match /expenseConfig/{docId} {
+        allow read: if hasModuleRead(targetOwnerUid, 'expenses');
+        allow create: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityCreate(docId)
+          && validBudgetConfigFields(docId);
+        allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityUpdate()
+          && validBudgetConfigFields(docId);
         allow delete: if isTenantOwner(targetOwnerUid);
       }
     }
