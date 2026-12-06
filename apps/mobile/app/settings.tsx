@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
-import { CircleHelp, Download, LogOut, Palette, Share2, UserPlus } from 'lucide-react-native';
+import { Bell, CircleHelp, Download, LogOut, Palette, Share2, UserPlus } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -70,6 +70,14 @@ export default function SettingsScreen() {
             subtitle={`Theme: ${themeSummary}`}
             showChevron
             onPress={() => router.push('/appearance')}
+          />
+          <Separator />
+          <ListRow
+            icon={<Bell size={18} color={palette.primary} />}
+            title="Notifications"
+            subtitle="Local alerts & test notification"
+            showChevron
+            onPress={() => router.push('/notifications')}
           />
         </GroupedSection>
 

@@ -24,3 +24,4 @@ export {
 } from './TabBar';
 export { Text, type TextProps } from './Text';
 export { TextField, type TextFieldProps } from './TextField';
+export { Toggle, type ToggleProps } from './Toggle';

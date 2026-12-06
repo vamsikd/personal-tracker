@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
@@ -5,11 +6,18 @@ import {
   configureLocalNotifications,
   DEFAULT_NOTIFICATION_CHANNEL_ID,
   getNotificationPermissionStatus,
+  getNotificationsEnabled,
   requestNotificationPermission,
   resetNotificationConfigurationForTests,
   REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
   sendLocalNotification,
+  setNotificationsEnabled,
 } from '../localNotifications';
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  getItem: jest.fn(),
+  setItem: jest.fn(),
+}));
 
 jest.mock('expo-notifications', () => ({
   PermissionStatus: {
@@ -32,6 +40,8 @@ const mockedReqPerms = jest.mocked(Notifications.requestPermissionsAsync);
 const mockedSchedule = jest.mocked(Notifications.scheduleNotificationAsync);
 const mockedSetChannel = jest.mocked(Notifications.setNotificationChannelAsync);
 const mockedSetHandler = jest.mocked(Notifications.setNotificationHandler);
+const mockedStorageGet = jest.mocked(AsyncStorage.getItem);
+const mockedStorageSet = jest.mocked(AsyncStorage.setItem);
 
 describe('localNotifications core wrapper', () => {
   const originalOS = Platform.OS;
@@ -39,6 +49,8 @@ describe('localNotifications core wrapper', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     resetNotificationConfigurationForTests();
+    mockedStorageGet.mockResolvedValue(null);
+    mockedStorageSet.mockResolvedValue();
     Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
   });
 
@@ -87,6 +99,25 @@ describe('localNotifications core wrapper', () => {
       sendLocalNotification({ title: 'Test', body: 'Body' }),
     ).resolves.toBeNull();
     expect(mockedSchedule).not.toHaveBeenCalled();
+  });
+
+  it('does not schedule local notification when user toggled notifications off in-app', async () => {
+    mockedStorageGet.mockResolvedValue('false');
+    mockedGetPerms.mockResolvedValue({
+      status: Notifications.PermissionStatus.GRANTED,
+      granted: true,
+      canAskAgain: true,
+      expires: 'never',
+    });
+
+    await expect(getNotificationsEnabled()).resolves.toBe(false);
+    await expect(
+      sendLocalNotification({ title: 'Test', body: 'Body' }),
+    ).resolves.toBeNull();
+    expect(mockedSchedule).not.toHaveBeenCalled();
+
+    await setNotificationsEnabled(true);
+    expect(mockedStorageSet).toHaveBeenCalledWith('personal-tracker.notifications.enabled', 'true');
   });
 
   it('schedules immediate local notification with channel when permission is granted', async () => {

@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   AndroidImportance,
   getPermissionsAsync,
@@ -11,6 +12,8 @@ import { Platform } from 'react-native';
 
 export const DEFAULT_NOTIFICATION_CHANNEL_ID = 'personal-tracker-general';
 export const REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID = 'personal-tracker-review';
+
+const NOTIFICATIONS_ENABLED_KEY = 'personal-tracker.notifications.enabled';
 
 export type NotificationPermissionStatus = 'granted' | 'denied' | 'undetermined';
 
@@ -71,14 +74,41 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   return mapPermissionStatus(requested.status);
 }
 
+export async function getNotificationsEnabled(): Promise<boolean> {
+  try {
+    const raw = await AsyncStorage.getItem(NOTIFICATIONS_ENABLED_KEY);
+    if (raw === 'false') {
+      return false;
+    }
+    if (raw === 'true') {
+      return true;
+    }
+  } catch {
+    // Fall back to OS permission state if storage read fails.
+  }
+  const osStatus = await getNotificationPermissionStatus();
+  return osStatus === 'granted';
+}
+
+export async function setNotificationsEnabled(enabled: boolean): Promise<void> {
+  try {
+    await AsyncStorage.setItem(NOTIFICATIONS_ENABLED_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage persistence errors.
+  }
+}
+
 export async function sendLocalNotification(params: {
   title: string;
   body: string;
   channelId?: string;
   data?: Record<string, unknown>;
 }): Promise<string | null> {
-  const status = await getNotificationPermissionStatus();
-  if (status !== 'granted') {
+  const [enabled, status] = await Promise.all([
+    getNotificationsEnabled(),
+    getNotificationPermissionStatus(),
+  ]);
+  if (!enabled || status !== 'granted') {
     return null;
   }
 
