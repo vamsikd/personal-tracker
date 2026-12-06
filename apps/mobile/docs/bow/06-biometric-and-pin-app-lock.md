@@ -5,13 +5,13 @@
 - **Spec:** N/A (local security UX enhancement; detail when starting)
 - **Related ADRs:** [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0003](../../../../docs/adr/0003-invite-only-onboarding-and-module-sharing.md)
 - **Created:** 2026-12-05
-- **Last Updated:** 2026-12-05
+- **Last Updated:** 2026-12-06
 
 ## Session Handoff (Resume Here)
 
-- **Last Completed:** Logged `BOW-06` in Master Book of Work after closing `BOW-01`.
-- **Next Immediate Step:** Batch `expo-local-authentication` installation with the next native EAS Dev Client rebuild (e.g., alongside `BOW-02` native modules), then implement the App Lock gate and **Settings → Preferences → App Lock** screen.
-- **Open Blockers / Decisions:** Deferred until next native Dev Client rebuild so we do not spend an extra EAS build strictly for one native module.
+- **Last Completed:** Pre-installed `expo-local-authentication` (`~58.0.3`) and configured its Expo plugin in `BOW-08` (`ADR-0005`).
+- **Next Immediate Step:** Implement the App Lock gate (`src/core/security/appLock.ts`) and **Settings → Preferences → App Lock** screen whenever prioritized (no additional EAS native rebuild needed).
+- **Open Blockers / Decisions:** None — native module is already bundled in the `BOW-08` Dev Client build.
 
 ## Goal & Definition of Done
 

@@ -87,10 +87,12 @@ adb devices
 adb install -r path\to\personal-tracker-preview.apk
 ```
 
+> **Google Play Protect & `READ_SMS` (`BOW-08`+):** Starting with `BOW-08`, the app declares `READ_SMS` for on-device financial SMS parsing. In regions with **Google Play Protect Enhanced Fraud Protection** (including India), installing an APK with `READ_SMS` directly from Chrome, WhatsApp, or a File Manager is **hard-blocked** by Play Protect (no "Install anyway" option). Always install via **USB `adb install -r`** instead — `adb` installs cleanly with Play Protect left **ON** and also avoids Android 13+ *Restricted Settings* locks. Never leave Play Protect permanently disabled on a daily-driver device.
+
 ## 6. Post-Install Verification Checklist
 
 1. **Google Sign-In (Owner):** Launch app → tap **Continue with Google** → lands on **Modules** tab with `Private · Owner` badge; **Settings → Access & Family** is visible.
 2. **Invite-Only Gate (Uninvited Account):** Sign out → sign in with an uninvited Google account → lands on locked *"This is a private app—please reach out to get onboarded first"* screen with zero Firestore access.
 3. **Theme Persistence:** Toggle **Settings → Appearance** (`Dark` / `Light` / `System`) → force-close & relaunch → chosen theme persists cleanly.
 4. **Offline Restart Resilience:** Enable Airplane Mode → force-close & relaunch → cached Firestore state renders cleanly; any queued write syncs automatically on reconnect.
-5. **Android 13+ `READ_SMS` note (`BOW-02`+):** Sideloaded APKs installed directly via file manager/browser have SMS permissions locked under *Restricted Settings* by default. Installing via `adb` usually allows it; otherwise open **Settings → Apps → Personal Tracker → ⋮ (top right) → Allow restricted settings** once before granting SMS permission.
+5. **Android 13+ `READ_SMS` & Play Protect note (`BOW-08`+):** Prefer USB `adb install -r` so Google Play Protect can stay **ON** and `READ_SMS` is not locked behind *Restricted Settings*. If an APK was installed outside `adb`, open **Settings → Apps → Personal Tracker → ⋮ (top right) → Allow restricted settings** once before granting SMS permission.

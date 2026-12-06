@@ -95,6 +95,7 @@ export default function NotOnboardedScreen() {
               <ProfileRow
                 name={user.displayName}
                 email={user.email}
+                photoUrl={user.photoUrl}
                 avatarSize="sm"
               />
               <Separator />

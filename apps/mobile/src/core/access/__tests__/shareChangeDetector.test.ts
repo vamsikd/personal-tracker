@@ -75,6 +75,7 @@ describe('resolveModuleAccess (ADR-0004 decoupled personal-by-default & peer sha
     uid: 'member-1',
     email: 'member@example.com',
     displayName: 'Member',
+    photoUrl: null,
     status: 'active',
     sharedModules: {},
     invitedByUid: null,

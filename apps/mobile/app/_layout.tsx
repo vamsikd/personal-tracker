@@ -11,6 +11,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { CardSkeleton, ConfirmDialog, ErrorBanner } from '@/components/feedback';
 import { AccessProvider, MODULE_LABELS, useAccess } from '@/core/access';
 import { AuthProvider, useAuth } from '@/core/auth';
+import { configureLocalNotifications } from '@/core/notifications';
 import { createQueryClient } from '@/core/query/queryClient';
 import { ThemeProvider, useTheme } from '@/core/theme';
 
@@ -174,6 +175,10 @@ function AccessGateNavigator() {
 
 export default function RootLayout() {
   const [queryClient] = useState(() => createQueryClient());
+
+  useEffect(() => {
+    void configureLocalNotifications();
+  }, []);
 
   return (
     <SafeAreaProvider>

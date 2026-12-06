@@ -1,0 +1,130 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  AndroidImportance,
+  getPermissionsAsync,
+  PermissionStatus,
+  requestPermissionsAsync,
+  scheduleNotificationAsync,
+  setNotificationChannelAsync,
+  setNotificationHandler,
+} from 'expo-notifications';
+import { Platform } from 'react-native';
+
+export const DEFAULT_NOTIFICATION_CHANNEL_ID = 'personal-tracker-general';
+export const REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID = 'personal-tracker-review';
+
+const NOTIFICATIONS_ENABLED_KEY = 'personal-tracker.notifications.enabled';
+
+export type NotificationPermissionStatus = 'granted' | 'denied' | 'undetermined';
+
+let configured = false;
+
+function mapPermissionStatus(status: PermissionStatus): NotificationPermissionStatus {
+  if (status === PermissionStatus.GRANTED) {
+    return 'granted';
+  }
+  if (status === PermissionStatus.DENIED) {
+    return 'denied';
+  }
+  return 'undetermined';
+}
+
+/**
+ * Configures foreground local notification presentation and Android notification channels.
+ * Safe to call once on app startup; does NOT prompt for permission.
+ */
+export async function configureLocalNotifications(): Promise<void> {
+  if (configured) {
+    return;
+  }
+  configured = true;
+
+  setNotificationHandler({
+    handleNotification: async () => ({
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    }),
+  });
+
+  if (Platform.OS === 'android') {
+    await setNotificationChannelAsync(DEFAULT_NOTIFICATION_CHANNEL_ID, {
+      name: 'General Alerts',
+      importance: AndroidImportance.DEFAULT,
+    });
+    await setNotificationChannelAsync(REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID, {
+      name: 'Expense Review Queue',
+      importance: AndroidImportance.DEFAULT,
+    });
+  }
+}
+
+export async function getNotificationPermissionStatus(): Promise<NotificationPermissionStatus> {
+  const settings = await getPermissionsAsync();
+  return mapPermissionStatus(settings.status);
+}
+
+export async function requestNotificationPermission(): Promise<NotificationPermissionStatus> {
+  const current = await getPermissionsAsync();
+  if (current.status === PermissionStatus.GRANTED) {
+    return 'granted';
+  }
+  const requested = await requestPermissionsAsync();
+  return mapPermissionStatus(requested.status);
+}
+
+export async function getNotificationsEnabled(): Promise<boolean> {
+  try {
+    const raw = await AsyncStorage.getItem(NOTIFICATIONS_ENABLED_KEY);
+    if (raw === 'false') {
+      return false;
+    }
+    if (raw === 'true') {
+      return true;
+    }
+  } catch {
+    // Fall back to OS permission state if storage read fails.
+  }
+  const osStatus = await getNotificationPermissionStatus();
+  return osStatus === 'granted';
+}
+
+export async function setNotificationsEnabled(enabled: boolean): Promise<void> {
+  try {
+    await AsyncStorage.setItem(NOTIFICATIONS_ENABLED_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage persistence errors.
+  }
+}
+
+export async function sendLocalNotification(params: {
+  title: string;
+  body: string;
+  channelId?: string;
+  data?: Record<string, unknown>;
+}): Promise<string | null> {
+  const [enabled, status] = await Promise.all([
+    getNotificationsEnabled(),
+    getNotificationPermissionStatus(),
+  ]);
+  if (!enabled || status !== 'granted') {
+    return null;
+  }
+
+  return scheduleNotificationAsync({
+    content: {
+      title: params.title,
+      body: params.body,
+      data: params.data ?? {},
+      ...(Platform.OS === 'android'
+        ? { channelId: params.channelId ?? DEFAULT_NOTIFICATION_CHANNEL_ID }
+        : {}),
+    },
+    trigger: null,
+  });
+}
+
+export function resetNotificationConfigurationForTests(): void {
+  configured = false;
+}

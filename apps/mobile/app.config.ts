@@ -21,6 +21,19 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     'expo-dev-client',
     'expo-system-ui',
+    [
+      'expo-notifications',
+      {
+        icon: './assets/notification-icon.png',
+        color: '#3B82F6',
+      },
+    ],
+    [
+      'expo-local-authentication',
+      {
+        faceIDPermission: 'Allow Personal Tracker to unlock with biometrics.',
+      },
+    ],
     './plugins/withFirebaseBom',
     '@react-native-firebase/app',
     '@react-native-firebase/auth',

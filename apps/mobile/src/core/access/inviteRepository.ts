@@ -57,6 +57,13 @@ export function normalizeSharedModulesMap(raw: unknown): SharedModulesMap {
             ? { shareInviteId: pointer.shareInviteId }
             : {}),
           ...(typeof pointer.ownerEmail === 'string' ? { ownerEmail: pointer.ownerEmail } : {}),
+          ...(typeof pointer.ownerDisplayName === 'string' &&
+          pointer.ownerDisplayName.trim().length > 0
+            ? { ownerDisplayName: pointer.ownerDisplayName.trim() }
+            : {}),
+          ...(typeof pointer.ownerPhotoUrl === 'string' && pointer.ownerPhotoUrl.trim().length > 0
+            ? { ownerPhotoUrl: pointer.ownerPhotoUrl.trim() }
+            : {}),
           ...(typeof pointer.spaceName === 'string' && pointer.spaceName.trim().length > 0
             ? { spaceName: pointer.spaceName.trim() }
             : {}),
@@ -72,6 +79,7 @@ function parseMemberDoc(uid: string, raw: Record<string, unknown>): MemberDoc {
     uid: typeof raw.uid === 'string' ? raw.uid : uid,
     email: typeof raw.email === 'string' ? raw.email : '',
     displayName: typeof raw.displayName === 'string' ? raw.displayName : null,
+    photoUrl: typeof raw.photoUrl === 'string' ? raw.photoUrl : null,
     status: raw.status === 'revoked' ? 'revoked' : 'active',
     sharedModules: normalizeSharedModulesMap(raw.sharedModules),
     invitedByUid: typeof raw.invitedByUid === 'string' ? raw.invitedByUid : null,
@@ -148,13 +156,29 @@ export const inviteRepository = {
           if (pointer.ownerUid === user.uid) {
             continue;
           }
-          const grantSnap = await getDoc(
-            doc(db, 'users', pointer.ownerUid, 'moduleGrants', user.uid),
-          );
+          const grantRef = doc(db, 'users', pointer.ownerUid, 'moduleGrants', user.uid);
+          const grantSnap = await getDoc(grantRef);
           if (!grantSnap.exists()) {
             continue;
           }
           const grantData = grantSnap.data() as Record<string, unknown>;
+          const grantDisplayName =
+            typeof grantData.displayName === 'string' ? grantData.displayName : null;
+          const grantPhotoUrl =
+            typeof grantData.photoUrl === 'string' ? grantData.photoUrl : null;
+          const syncedDisplayName = user.displayName ?? grantDisplayName;
+          const syncedPhotoUrl = user.photoUrl ?? grantPhotoUrl;
+          if (syncedDisplayName !== grantDisplayName || syncedPhotoUrl !== grantPhotoUrl) {
+            try {
+              await updateDoc(grantRef, {
+                displayName: syncedDisplayName,
+                photoUrl: syncedPhotoUrl,
+                updatedAt: now,
+              });
+            } catch {
+              // Non-blocking profile backfill on shared grant.
+            }
+          }
           const grantModules = normalizeModulesMap(grantData.modules);
           const grantSpaceNames =
             typeof grantData.spaceNames === 'object' && grantData.spaceNames !== null
@@ -179,8 +203,16 @@ export const inviteRepository = {
           }
         }
 
-        if (!sharedModulesEqual(member.sharedModules, reconciled)) {
+        const nextDisplayName = user.displayName ?? member.displayName;
+        const nextPhotoUrl = user.photoUrl ?? member.photoUrl;
+        const profileChanged =
+          nextDisplayName !== member.displayName || nextPhotoUrl !== member.photoUrl;
+        const sharesChanged = !sharedModulesEqual(member.sharedModules, reconciled);
+
+        if (sharesChanged || profileChanged) {
           await updateDoc(memberRef, {
+            displayName: nextDisplayName,
+            photoUrl: nextPhotoUrl,
             sharedModules: reconciled,
             updatedAt: now,
           });
@@ -188,6 +220,8 @@ export const inviteRepository = {
             status: 'active',
             member: {
               ...member,
+              displayName: nextDisplayName,
+              photoUrl: nextPhotoUrl,
               sharedModules: reconciled,
               updatedAt: now,
             },
@@ -202,6 +236,7 @@ export const inviteRepository = {
           uid: user.uid,
           email: emailLower,
           displayName: user.displayName,
+          photoUrl: user.photoUrl,
           status: 'active',
           sharedModules: {},
           invitedByUid: null,
@@ -224,6 +259,7 @@ export const inviteRepository = {
         uid: user.uid,
         email: emailLower,
         displayName: user.displayName,
+        photoUrl: user.photoUrl,
         status: 'active',
         sharedModules: {},
         invitedByUid: invite.invitedByUid,
@@ -300,6 +336,7 @@ export const inviteRepository = {
         uid: params.member.uid,
         email: params.member.email,
         displayName: params.member.displayName,
+        photoUrl: params.member.photoUrl,
         status: 'revoked',
         sharedModules: {},
         invitedByUid: params.member.invitedByUid,
@@ -324,6 +361,7 @@ export const inviteRepository = {
         uid: member.uid,
         email: member.email,
         displayName: member.displayName,
+        photoUrl: member.photoUrl,
         status: 'active',
         sharedModules: {},
         invitedByUid: member.invitedByUid,
