@@ -7,7 +7,7 @@ import { cn } from '@/core/utils';
 import { Text } from './Text';
 
 const buttonVariants = cva(
-  'min-h-[48px] min-w-[48px] flex-row items-center justify-center rounded-xl px-4 py-3 active:opacity-80',
+  'min-h-[48px] min-w-[48px] flex-row items-center justify-center gap-2 rounded-xl px-4 py-3 active:opacity-80',
   {
     variants: {
       variant: {
@@ -44,6 +44,8 @@ export interface ButtonProps
     VariantProps<typeof buttonVariants> {
   label: string;
   textClassName?: string;
+  leftIcon?: React.ReactNode;
+  rightIcon?: React.ReactNode;
 }
 
 export function Button({
@@ -52,6 +54,8 @@ export function Button({
   disabled,
   className,
   textClassName,
+  leftIcon,
+  rightIcon,
   ...props
 }: ButtonProps) {
   return (
@@ -62,7 +66,9 @@ export function Button({
       className={cn(buttonVariants({ variant }), disabled && 'opacity-50', className)}
       {...props}
     >
+      {leftIcon}
       <Text className={cn(buttonTextVariants({ variant }), textClassName)}>{label}</Text>
+      {rightIcon}
     </Pressable>
   );
 }

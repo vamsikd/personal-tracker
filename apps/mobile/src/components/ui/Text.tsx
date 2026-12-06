@@ -13,19 +13,22 @@ const textVariants = cva('text-foreground', {
       body: 'text-[15px] leading-6 font-normal',
       caption: 'text-[13px] leading-5 font-normal text-muted-foreground',
     },
-    tabular: {
-      true: 'tabular-nums',
-      false: '',
-    },
   },
   defaultVariants: {
     variant: 'body',
-    tabular: false,
   },
 });
 
-export interface TextProps extends RNTextProps, VariantProps<typeof textVariants> {}
+export interface TextProps extends RNTextProps, VariantProps<typeof textVariants> {
+  tabular?: boolean;
+}
 
-export function Text({ className, variant, tabular, ...props }: TextProps) {
-  return <RNText className={cn(textVariants({ variant, tabular }), className)} {...props} />;
+export function Text({ className, variant, tabular, style, ...props }: TextProps) {
+  return (
+    <RNText
+      className={cn(textVariants({ variant }), className)}
+      style={[tabular ? { fontVariant: ['tabular-nums'] } : undefined, style]}
+      {...props}
+    />
+  );
 }

@@ -77,25 +77,46 @@ function AccessGateNavigator() {
   return (
     <>
       <StatusBar style={resolvedTheme === 'dark' ? 'light' : 'dark'} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          animation: 'slide_from_right',
+          animationDuration: 220,
+          contentStyle: { backgroundColor: palette.background },
+        }}
+      />
       {showLoadingScreen ? (
-        <SafeAreaView className="flex-1 justify-center gap-4 bg-background px-4">
+        <SafeAreaView
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            backgroundColor: palette.background,
+          }}
+          className="justify-center gap-4 px-4"
+        >
           <CardSkeleton />
           <CardSkeleton />
         </SafeAreaView>
       ) : user && status === 'error' && accessError ? (
-        <SafeAreaView className="flex-1 justify-center bg-background px-4">
+        <SafeAreaView
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            backgroundColor: palette.background,
+          }}
+          className="justify-center px-4"
+        >
           <View className="gap-4">
             <ErrorBanner message={accessError} onRetry={() => void refreshAccess()} />
           </View>
         </SafeAreaView>
-      ) : (
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: palette.background },
-          }}
-        />
-      )}
+      ) : null}
 
       <ConfirmDialog
         visible={pendingShareChanges.length > 0}

@@ -6,12 +6,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   slug: 'personal-tracker',
   version: '0.1.0',
   orientation: 'portrait',
+  icon: './assets/icon.png',
   scheme: 'personaltracker',
   userInterfaceStyle: 'automatic',
   android: {
     package: 'com.vamsikd.personaltracker.app',
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
     adaptiveIcon: {
+      foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#0B0F14',
     },
   },
@@ -19,11 +21,17 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     'expo-dev-client',
     'expo-system-ui',
+    './plugins/withFirebaseBom',
     '@react-native-firebase/app',
     '@react-native-firebase/auth',
     '@react-native-google-signin/google-signin',
   ],
   experiments: {
     typedRoutes: true,
+  },
+  extra: {
+    eas: {
+      projectId: '6ce2552d-b121-462a-8400-15b267b7214b',
+    },
   },
 });

@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { vars } from 'nativewind';
+import { VariableContextProvider } from 'nativewind';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Appearance, useColorScheme, View } from 'react-native';
 
@@ -71,7 +71,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const palette = THEME_PALETTES[resolvedTheme];
-  const cssVarsStyle = useMemo(() => vars(paletteToCssVars(palette)), [palette]);
+  const cssVars = useMemo(() => paletteToCssVars(palette), [palette]);
 
   const contextValue = useMemo<ThemeContextValue>(
     () => ({
@@ -86,9 +86,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ThemeContext.Provider value={contextValue}>
-      <View className="flex-1 bg-background" style={cssVarsStyle}>
-        {children}
-      </View>
+      <VariableContextProvider value={cssVars}>
+        <View className="flex-1 bg-background">{children}</View>
+      </VariableContextProvider>
     </ThemeContext.Provider>
   );
 }

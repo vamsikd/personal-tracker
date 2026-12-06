@@ -1,0 +1,46 @@
+import React from 'react';
+import { View } from 'react-native';
+
+import { cn } from '@/core/utils';
+
+import { Badge } from './Badge';
+import { Card } from './Card';
+import { Text } from './Text';
+
+export interface SectionCardProps {
+  title: string;
+  subtitle?: string;
+  icon?: React.ReactNode;
+  count?: number;
+  rightSlot?: React.ReactNode;
+  compact?: boolean;
+  className?: string;
+  children?: React.ReactNode;
+}
+
+export function SectionCard({
+  title,
+  subtitle,
+  icon,
+  count,
+  rightSlot,
+  compact = false,
+  className,
+  children,
+}: SectionCardProps) {
+  return (
+    <Card className={cn(compact ? 'gap-2 p-3.5' : 'gap-3', className)}>
+      <View className="flex-row items-center justify-between gap-2">
+        <View className="flex-1 gap-0.5">
+          <View className="flex-row items-center gap-2">
+            {icon}
+            <Text variant="heading">{title}</Text>
+          </View>
+          {subtitle ? <Text variant="caption">{subtitle}</Text> : null}
+        </View>
+        {rightSlot ?? (typeof count === 'number' ? <Badge label={String(count)} /> : null)}
+      </View>
+      {children}
+    </Card>
+  );
+}

@@ -142,6 +142,7 @@ Design tokens from [00-design-system.md](../../../../docs/design/00-design-syste
 | `text.primary` | `--foreground` (also `--card-foreground`, `--secondary-foreground`) | `text-foreground`, `text-card-foreground` |
 | `text.muted` | `--muted-foreground` | `text-muted-foreground` |
 | `accent.primary` | `--primary` / `--primary-foreground` (`--ring` for focus) | `bg-primary`, `text-primary`, `text-primary-foreground`, `ring-ring` |
+| `accent.soft` | `--primary-soft` / `--primary-soft-border` | `bg-primary-soft`, `border-primary-soft-border` |
 | `status.positive` | `--success` / `--success-foreground` *(custom)* | `text-success`, `bg-success`, `text-success-foreground` |
 | `status.negative` | `--destructive` / `--destructive-foreground` | `text-destructive`, `bg-destructive`, `text-destructive-foreground` |
 | `status.warning` | `--warning` / `--warning-foreground` *(custom)* | `text-warning`, `bg-warning`, `text-warning-foreground` |

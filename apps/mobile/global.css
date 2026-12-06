@@ -16,6 +16,8 @@
   --color-input: var(--input);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-border: var(--primary-soft-border);
   --color-ring: var(--ring);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
@@ -38,6 +40,8 @@
   --input: #E2E8F0;
   --primary: #2563EB;
   --primary-foreground: #F8FAFC;
+  --primary-soft: #DBEAFE;
+  --primary-soft-border: #93C5FD;
   --ring: #2563EB;
   --success: #16A34A;
   --success-foreground: #FFFFFF;
@@ -61,6 +65,8 @@
     --input: #242E3D;
     --primary: #3B82F6;
     --primary-foreground: #F8FAFC;
+    --primary-soft: #1D3354;
+    --primary-soft-border: #3B66A8;
     --ring: #3B82F6;
     --success: #22C55E;
     --success-foreground: #052E16;

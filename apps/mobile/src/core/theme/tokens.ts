@@ -14,6 +14,8 @@ export interface ThemePalette {
   input: string;
   primary: string;
   primaryForeground: string;
+  primarySoft: string;
+  primarySoftBorder: string;
   ring: string;
   success: string;
   successForeground: string;
@@ -21,6 +23,8 @@ export interface ThemePalette {
   destructiveForeground: string;
   warning: string;
   warningForeground: string;
+  tabActive: string;
+  tabInactive: string;
 }
 
 /**
@@ -42,6 +46,8 @@ export const THEME_PALETTES: Record<ResolvedTheme, ThemePalette> = {
     input: '#242E3D',
     primary: '#3B82F6',
     primaryForeground: '#F8FAFC',
+    primarySoft: '#1D3354',
+    primarySoftBorder: '#3B66A8',
     ring: '#3B82F6',
     success: '#22C55E',
     successForeground: '#052E16',
@@ -49,6 +55,8 @@ export const THEME_PALETTES: Record<ResolvedTheme, ThemePalette> = {
     destructiveForeground: '#FFFFFF',
     warning: '#F59E0B',
     warningForeground: '#0B0F14',
+    tabActive: '#F5F3EE',
+    tabInactive: '#64748B',
   },
   light: {
     background: '#F8FAFC',
@@ -63,6 +71,8 @@ export const THEME_PALETTES: Record<ResolvedTheme, ThemePalette> = {
     input: '#E2E8F0',
     primary: '#2563EB',
     primaryForeground: '#F8FAFC',
+    primarySoft: '#DBEAFE',
+    primarySoftBorder: '#93C5FD',
     ring: '#2563EB',
     success: '#16A34A',
     successForeground: '#FFFFFF',
@@ -70,6 +80,8 @@ export const THEME_PALETTES: Record<ResolvedTheme, ThemePalette> = {
     destructiveForeground: '#FFFFFF',
     warning: '#D97706',
     warningForeground: '#FFFFFF',
+    tabActive: '#0F172A',
+    tabInactive: '#94A3B8',
   },
 };
 
@@ -87,6 +99,8 @@ export function paletteToCssVars(palette: ThemePalette): Record<string, string> 
     '--input': palette.input,
     '--primary': palette.primary,
     '--primary-foreground': palette.primaryForeground,
+    '--primary-soft': palette.primarySoft,
+    '--primary-soft-border': palette.primarySoftBorder,
     '--ring': palette.ring,
     '--success': palette.success,
     '--success-foreground': palette.successForeground,

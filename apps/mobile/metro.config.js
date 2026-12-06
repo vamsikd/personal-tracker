@@ -15,5 +15,4 @@ config.resolver.nodeModulesPaths = [
 
 module.exports = withNativewind(config, {
   inlineRem: 16,
-  inlineVariables: false,
 });
