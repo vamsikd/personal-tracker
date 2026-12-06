@@ -17,6 +17,7 @@ export {
   type ResolvedModuleAccess,
   type ShareChangeItem,
   type ShareChangeKind,
+  type SharedModuleMemberEntry,
   type SharedModulePointer,
   type SharedModulesMap,
   type ShareInviteDoc,

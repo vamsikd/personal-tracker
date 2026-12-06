@@ -21,6 +21,7 @@ import {
   MODULE_LABELS,
   type ModuleKey,
   type ModuleRolesMap,
+  type SharedModuleMemberEntry,
   type SharedModulesMap,
   type ShareInviteDoc,
   type ShareInviteStatus,
@@ -106,6 +107,32 @@ export const sharingRepository = {
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     } catch (error) {
       throw mapFirestoreError(error, 'Unable to load incoming module shares.');
+    }
+  },
+
+  async listModuleGrantMembers(
+    spaceOwnerUid: string,
+    moduleKey: ModuleKey,
+  ): Promise<SharedModuleMemberEntry[]> {
+    const db = getFirebaseFirestore();
+    try {
+      const snap = await getDocs(collection(db, 'users', spaceOwnerUid, 'moduleGrants'));
+      const members: SharedModuleMemberEntry[] = [];
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data() as Record<string, unknown>;
+        const modules = normalizeModulesMap(data.modules);
+        const role = modules[moduleKey];
+        if (role === 'viewer' || role === 'editor') {
+          members.push({
+            uid: typeof data.granteeUid === 'string' ? data.granteeUid : docSnap.id,
+            email: typeof data.email === 'string' ? data.email : docSnap.id,
+            role,
+          });
+        }
+      }
+      return members.sort((a, b) => a.email.localeCompare(b.email));
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to load shared module members.');
     }
   },
 

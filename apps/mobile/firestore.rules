@@ -346,6 +346,9 @@ service cloud.firestore {
 
       match /moduleGrants/{granteeUid} {
         allow read, write: if isTenantOwner(targetOwnerUid);
+        allow read: if isSignedIn()
+          && isActiveMember(request.auth.uid)
+          && exists(/databases/$(database)/documents/users/$(targetOwnerUid)/moduleGrants/$(request.auth.uid));
         allow delete: if isOwner()
           || (isSignedIn() && request.auth.uid == granteeUid && isActiveMember(granteeUid));
         allow get: if isSignedIn() && request.auth.uid == granteeUid;

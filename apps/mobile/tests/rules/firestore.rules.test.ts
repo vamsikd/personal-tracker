@@ -297,8 +297,11 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
     });
     await assertSucceeds(acceptBatch.commit());
 
-    // Bob (viewer) can read Alice's expense but CANNOT write
+    // Bob (viewer) can read Alice's expense and list moduleGrants roster, but CANNOT write expenses or edit grants
     await assertSucceeds(getDoc(doc(bobDb, 'users', ALICE_UID, 'expenses', 'exp-1')));
+    await assertSucceeds(getDocs(collection(bobDb, 'users', ALICE_UID, 'moduleGrants')));
+    // Unrelated Charlie CANNOT list Alice's moduleGrants roster
+    await assertFails(getDocs(collection(charlieDb, 'users', ALICE_UID, 'moduleGrants')));
     await assertFails(
       setDoc(doc(bobDb, 'users', ALICE_UID, 'expenses', 'exp-2'), makeExpense('exp-2', BOB_UID)),
     );

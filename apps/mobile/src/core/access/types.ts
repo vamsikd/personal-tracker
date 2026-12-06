@@ -20,6 +20,12 @@ export interface OutgoingShareSummary {
   spaceName?: string;
 }
 
+export interface SharedModuleMemberEntry {
+  uid: string;
+  email: string;
+  role: ShareRole;
+}
+
 export type OutgoingSharesByModule = Partial<Record<ModuleKey, OutgoingShareSummary>>;
 
 export type SharedModulesMap = Partial<Record<ModuleKey, SharedModulePointer>>;

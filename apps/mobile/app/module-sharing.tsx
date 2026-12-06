@@ -5,11 +5,10 @@ import {
   Check,
   Eye,
   Inbox,
-  LogOut,
+  Layers,
   Pencil,
   Send,
   Share2,
-  Users,
   X,
 } from 'lucide-react-native';
 import React, { useState } from 'react';
@@ -17,11 +16,12 @@ import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { z } from 'zod';
 
-import { CardSkeleton, ConfirmDialog, ErrorBanner } from '@/components/feedback';
+import { CardSkeleton, EmptyState, ErrorBanner } from '@/components/feedback';
 import { getRegisteredModule } from '@/components/shell';
 import {
   Badge,
   Button,
+  Card,
   ListRow,
   ScreenHeader,
   SectionCard,
@@ -44,6 +44,8 @@ import { useTheme } from '@/core/theme';
 
 const emailSchema = z.string().trim().email('Enter a valid Gmail / email address');
 
+type SharingTab = 'share' | 'modules';
+
 const SHARE_ROLE_OPTIONS: readonly {
   value: ShareRole;
   label: string;
@@ -63,18 +65,15 @@ export default function ModuleSharingScreen() {
     pendingIncomingShares,
     acceptIncomingShare,
     declineIncomingShare,
-    leaveSharedModule,
     refreshAccess,
   } = useAccess();
 
+  const [activeTab, setActiveTab] = useState<SharingTab>('share');
   const [emailInput, setEmailInput] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
   const [spaceNameInput, setSpaceNameInput] = useState('');
-  const [renameSpaceInput, setRenameSpaceInput] = useState<string | null>(null);
   const [selectedModule, setSelectedModule] = useState<ModuleKey>(KNOWN_MODULES[0]);
   const [selectedRole, setSelectedRole] = useState<ShareRole>('editor');
-  const [shareToRevoke, setShareToRevoke] = useState<ShareInviteDoc | null>(null);
-  const [moduleToLeave, setModuleToLeave] = useState<ModuleKey | null>(null);
 
   const outgoingQuery = useQuery({
     queryKey: ['sharing', 'outgoing', user?.uid],
@@ -108,25 +107,7 @@ export default function ModuleSharingScreen() {
       setEmailError(null);
       void queryClient.invalidateQueries({ queryKey: ['sharing', 'outgoing', user?.uid] });
       void refreshAccess();
-    },
-  });
-
-  const updateSpaceNameMutation = useMutation({
-    mutationFn: async (nextName: string) => {
-      if (!user) {
-        throw new Error('Missing signed-in user.');
-      }
-      await sharingRepository.updateOutgoingSpaceName({
-        ownerUid: user.uid,
-        invites: activeOutgoing,
-        moduleKey: selectedModule,
-        spaceName: nextName,
-      });
-    },
-    onSuccess: () => {
-      setRenameSpaceInput(null);
-      void queryClient.invalidateQueries({ queryKey: ['sharing', 'outgoing', user?.uid] });
-      void refreshAccess();
+      setActiveTab('modules');
     },
   });
 
@@ -134,48 +115,12 @@ export default function ModuleSharingScreen() {
     mutationFn: (invite: ShareInviteDoc) => acceptIncomingShare(invite),
     onSuccess: () => {
       void refreshAccess();
+      setActiveTab('modules');
     },
   });
 
   const declineMutation = useMutation({
     mutationFn: (invite: ShareInviteDoc) => declineIncomingShare(invite),
-  });
-
-  const updateRoleMutation = useMutation({
-    mutationFn: async (params: { invite: ShareInviteDoc; role: ShareRole }) => {
-      if (!user) {
-        throw new Error('Missing signed-in user.');
-      }
-      await sharingRepository.updateOutgoingShareRole({
-        ownerUid: user.uid,
-        invite: params.invite,
-        role: params.role,
-      });
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['sharing', 'outgoing', user?.uid] });
-    },
-  });
-
-  const revokeOutgoingMutation = useMutation({
-    mutationFn: async (invite: ShareInviteDoc) => {
-      if (!user) {
-        throw new Error('Missing signed-in user.');
-      }
-      await sharingRepository.revokeOutgoingShare({ ownerUid: user.uid, invite });
-    },
-    onSuccess: () => {
-      setShareToRevoke(null);
-      void queryClient.invalidateQueries({ queryKey: ['sharing', 'outgoing', user?.uid] });
-      void refreshAccess();
-    },
-  });
-
-  const leaveMutation = useMutation({
-    mutationFn: (moduleKey: ModuleKey) => leaveSharedModule(moduleKey),
-    onSuccess: () => {
-      setModuleToLeave(null);
-    },
   });
 
   const handleSendShare = () => {
@@ -193,22 +138,71 @@ export default function ModuleSharingScreen() {
     sendShareMutation.mutate(normalized);
   };
 
-  const sharedWithMeEntries = KNOWN_MODULES.flatMap((moduleKey) => {
-    const pointer = member?.sharedModules[moduleKey];
-    if (!pointer || pointer.ownerUid === user?.uid) {
-      return [];
+  // Build unified list of shared modules (either shared by me OR shared with me)
+  const sharedModuleCards = KNOWN_MODULES.flatMap((moduleKey) => {
+    const incomingPointer = member?.sharedModules[moduleKey];
+    const outgoingForModule = activeOutgoing.filter((item) => item.moduleKey === moduleKey);
+
+    if (incomingPointer && incomingPointer.ownerUid !== user?.uid) {
+      return [
+        {
+          moduleKey,
+          roleLabel: incomingPointer.role === 'editor' ? 'Editor' : 'Read-only',
+          roleVariant: (incomingPointer.role === 'editor' ? 'primary' : 'warning') as
+            | 'primary'
+            | 'warning',
+          subtitle: incomingPointer.spaceName
+            ? `${incomingPointer.spaceName} · Shared by ${incomingPointer.ownerEmail ?? 'owner'}`
+            : `Shared by ${incomingPointer.ownerEmail ?? 'owner'}`,
+        },
+      ];
     }
-    return [{ moduleKey, pointer }];
+
+    if (outgoingForModule.length > 0) {
+      const acceptedCount = outgoingForModule.filter((i) => i.status === 'accepted').length;
+      const pendingCount = outgoingForModule.filter((i) => i.status === 'pending').length;
+      const spaceName = outgoingForModule.find((i) => i.spaceName)?.spaceName ?? null;
+      const totalMembers = 1 + acceptedCount;
+      const memberText = `${totalMembers} ${totalMembers === 1 ? 'member' : 'members'}`;
+      const pendingText = pendingCount > 0 ? ` · ${pendingCount} pending` : '';
+      const prefix = spaceName ? `${spaceName} · ` : '';
+
+      return [
+        {
+          moduleKey,
+          roleLabel: 'Owner',
+          roleVariant: 'primary' as const,
+          subtitle: `${prefix}${memberText}${pendingText}`,
+        },
+      ];
+    }
+
+    return [];
   });
 
   const mutationError =
-    sendShareMutation.error ??
-    updateSpaceNameMutation.error ??
-    acceptMutation.error ??
-    declineMutation.error ??
-    updateRoleMutation.error ??
-    revokeOutgoingMutation.error ??
-    leaveMutation.error;
+    sendShareMutation.error ?? acceptMutation.error ?? declineMutation.error;
+
+  const tabOptions = [
+    {
+      value: 'share' as const,
+      label:
+        pendingIncomingShares.length > 0
+          ? `Share (${pendingIncomingShares.length})`
+          : 'Share',
+      renderIcon: (selected: boolean) => (
+        <Send size={14} color={selected ? palette.primary : palette.mutedForeground} />
+      ),
+    },
+    {
+      value: 'modules' as const,
+      label:
+        sharedModuleCards.length > 0 ? `Modules (${sharedModuleCards.length})` : 'Modules',
+      renderIcon: (selected: boolean) => (
+        <Layers size={14} color={selected ? palette.primary : palette.mutedForeground} />
+      ),
+    },
+  ];
 
   const roleOptions = SHARE_ROLE_OPTIONS.map(({ value, label, Icon }) => ({
     value,
@@ -240,11 +234,20 @@ export default function ModuleSharingScreen() {
       >
         <ScreenHeader
           title="Module Sharing"
-          subtitle="Collaborate on specific modules"
+          subtitle="Share modules and manage members"
           onBack={() => router.back()}
           backLabel="Back to settings"
           bordered
         />
+
+        <View className="px-4 pt-3">
+          <SegmentedControl
+            accessibilityLabel="Module sharing tabs"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={tabOptions}
+          />
+        </View>
 
         <ScrollView
           keyboardShouldPersistTaps="handled"
@@ -258,290 +261,182 @@ export default function ModuleSharingScreen() {
             />
           ) : null}
 
-          <SectionCard
-            title="Incoming Share Invites"
-            icon={<Inbox size={16} color={palette.primary} />}
-            count={pendingIncomingShares.length}
-            compact
-          >
-            {pendingIncomingShares.length === 0 ? (
-              <Text variant="caption">No incoming share invites right now.</Text>
-            ) : (
-              <View className="gap-3 pt-1">
-                {pendingIncomingShares.map((invite) => (
-                  <React.Fragment key={invite.id}>
-                    <Separator />
-                    <View className="gap-2.5">
-                      <View className="flex-row items-start justify-between gap-2">
-                        <View className="flex-1 gap-0.5">
-                          <Text variant="body" className="font-medium">
-                            {invite.spaceName
-                              ? `${invite.spaceName} · ${MODULE_LABELS[invite.moduleKey]}`
-                              : MODULE_LABELS[invite.moduleKey]}
-                          </Text>
-                          <Text variant="caption">
-                            From {invite.fromDisplayName ? `${invite.fromDisplayName} (${invite.fromEmail})` : invite.fromEmail}
-                          </Text>
-                        </View>
-                        <Badge
-                          label={invite.role === 'editor' ? 'Editor' : 'Read-only'}
-                          variant={invite.role === 'editor' ? 'primary' : 'warning'}
-                        />
-                      </View>
-
-                      <Text variant="caption">
-                        Accepting switches {MODULE_LABELS[invite.moduleKey]} to their shared
-                        space. Your personal entries remain safe if you leave later.
-                      </Text>
-
-                      <View className="flex-row gap-2">
-                        <View className="flex-1">
-                          <Button
-                            label={acceptMutation.isPending ? 'Accepting...' : 'Accept'}
-                            disabled={acceptMutation.isPending || declineMutation.isPending}
-                            leftIcon={<Check size={16} color={palette.primaryForeground} />}
-                            onPress={() => acceptMutation.mutate(invite)}
-                          />
-                        </View>
-                        <View className="flex-1">
-                          <Button
-                            label="Decline"
-                            variant="secondary"
-                            disabled={acceptMutation.isPending || declineMutation.isPending}
-                            leftIcon={<X size={16} color={palette.secondaryForeground} />}
-                            onPress={() => declineMutation.mutate(invite)}
-                          />
-                        </View>
-                      </View>
-                    </View>
-                  </React.Fragment>
-                ))}
-              </View>
-            )}
-          </SectionCard>
-
-          <SectionCard
-            title="Share a Module"
-            icon={<Share2 size={18} color={palette.primary} />}
-          >
-            <Text variant="caption">
-              Share one of your modules with another onboarded user. They must accept before
-              seeing your data; unshared modules stay private.
-            </Text>
-
-            <TextField
-              label="Recipient email address"
-              value={emailInput}
-              onChangeText={(text) => {
-                setEmailInput(text);
-                if (emailError) {
-                  setEmailError(null);
-                }
-              }}
-              placeholder="name@gmail.com"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="email-address"
-              error={emailError}
-            />
-
-            <TextField
-              label="Family / shared name (optional)"
-              value={spaceNameInput}
-              onChangeText={setSpaceNameInput}
-              placeholder={currentModuleSpaceName || 'e.g., Home, Family'}
-              maxLength={40}
-            />
-
-            <View className="gap-2">
-              <Text variant="caption" className="font-medium">
-                Module
-              </Text>
-              <SegmentedControl
-                accessibilityLabel="Select module to share"
-                value={selectedModule}
-                onChange={setSelectedModule}
-                options={moduleOptions}
-              />
-            </View>
-
-            <View className="gap-2">
-              <Text variant="caption" className="font-medium">
-                Permission
-              </Text>
-              <SegmentedControl
-                accessibilityLabel="Select permission level"
-                value={selectedRole}
-                onChange={setSelectedRole}
-                options={roleOptions}
-              />
-            </View>
-
-            <Button
-              label={sendShareMutation.isPending ? 'Sharing...' : 'Send Share Invite'}
-              disabled={sendShareMutation.isPending}
-              leftIcon={<Send size={16} color={palette.primaryForeground} />}
-              rightIcon={<ArrowRight size={16} color={palette.primaryForeground} />}
-              onPress={handleSendShare}
-            />
-          </SectionCard>
-
-          <SectionCard
-            title="Shared With Me"
-            icon={<Users size={16} color={palette.primary} />}
-            count={sharedWithMeEntries.length}
-            compact
-          >
-            {sharedWithMeEntries.length === 0 ? (
-              <Text variant="caption">
-                You are currently using your own personal workspace for all modules.
-              </Text>
-            ) : (
-              <View className="gap-3 pt-1">
-                {sharedWithMeEntries.map(({ moduleKey, pointer }) => {
-                  const modMeta = getRegisteredModule(moduleKey);
-                  const ModIcon = modMeta?.Icon;
-                  return (
-                    <React.Fragment key={moduleKey}>
-                      <Separator />
-                      <View className="gap-2.5">
-                        <ListRow
-                          icon={
-                            ModIcon ? <ModIcon size={16} color={palette.primary} /> : undefined
-                          }
-                          iconContainer
-                          title={modMeta?.title ?? MODULE_LABELS[moduleKey]}
-                          subtitle={
-                            pointer.spaceName
-                              ? `${pointer.spaceName}${pointer.ownerEmail ? ` · ${pointer.ownerEmail}` : ''}`
-                              : pointer.ownerEmail
-                                ? `Shared by ${pointer.ownerEmail}`
-                                : 'Shared workspace'
-                          }
-                          rightSlot={
+          {activeTab === 'share' ? (
+            <>
+              <SectionCard
+                title="Incoming Share Invites"
+                icon={<Inbox size={16} color={palette.primary} />}
+                count={pendingIncomingShares.length}
+                compact
+              >
+                {pendingIncomingShares.length === 0 ? (
+                  <Text variant="caption">No incoming share invites right now.</Text>
+                ) : (
+                  <View className="gap-3 pt-1">
+                    {pendingIncomingShares.map((invite) => (
+                      <React.Fragment key={invite.id}>
+                        <Separator />
+                        <View className="gap-2.5">
+                          <View className="flex-row items-start justify-between gap-2">
+                            <View className="flex-1 gap-0.5">
+                              <Text variant="body" className="font-medium">
+                                {invite.spaceName
+                                  ? `${invite.spaceName} · ${MODULE_LABELS[invite.moduleKey]}`
+                                  : MODULE_LABELS[invite.moduleKey]}
+                              </Text>
+                              <Text variant="caption">
+                                From{' '}
+                                {invite.fromDisplayName
+                                  ? `${invite.fromDisplayName} (${invite.fromEmail})`
+                                  : invite.fromEmail}
+                              </Text>
+                            </View>
                             <Badge
-                              label={pointer.role === 'editor' ? 'Editor' : 'Read-only'}
-                              variant={pointer.role === 'editor' ? 'primary' : 'warning'}
+                              label={invite.role === 'editor' ? 'Editor' : 'Read-only'}
+                              variant={invite.role === 'editor' ? 'primary' : 'warning'}
                             />
-                          }
-                        />
-                        <Button
-                          label="Leave Shared Module"
-                          variant="secondary"
-                          leftIcon={<LogOut size={16} color={palette.secondaryForeground} />}
-                          onPress={() => setModuleToLeave(moduleKey)}
-                        />
-                      </View>
-                    </React.Fragment>
-                  );
-                })}
-              </View>
-            )}
-          </SectionCard>
+                          </View>
 
-          <SectionCard
-            title="Shared By Me"
-            icon={<Send size={16} color={palette.primary} />}
-            count={activeOutgoing.length}
-            compact
-          >
-            {outgoingQuery.isLoading ? (
-              <CardSkeleton />
-            ) : outgoingQuery.error ? (
-              <ErrorBanner
-                message="Could not load modules you have shared."
-                onRetry={() => void outgoingQuery.refetch()}
-              />
-            ) : activeOutgoing.length === 0 ? (
-              <Text variant="caption">You haven&apos;t shared any modules yet.</Text>
-            ) : (
-              <View className="gap-3 pt-1">
-                <Separator />
+                          <Text variant="caption">
+                            Accepting switches {MODULE_LABELS[invite.moduleKey]} to their shared
+                            space. Your personal entries remain safe if you leave later.
+                          </Text>
+
+                          <View className="flex-row gap-2">
+                            <View className="flex-1">
+                              <Button
+                                label={acceptMutation.isPending ? 'Accepting...' : 'Accept'}
+                                disabled={acceptMutation.isPending || declineMutation.isPending}
+                                leftIcon={<Check size={16} color={palette.primaryForeground} />}
+                                onPress={() => acceptMutation.mutate(invite)}
+                              />
+                            </View>
+                            <View className="flex-1">
+                              <Button
+                                label="Decline"
+                                variant="secondary"
+                                disabled={acceptMutation.isPending || declineMutation.isPending}
+                                leftIcon={<X size={16} color={palette.secondaryForeground} />}
+                                onPress={() => declineMutation.mutate(invite)}
+                              />
+                            </View>
+                          </View>
+                        </View>
+                      </React.Fragment>
+                    ))}
+                  </View>
+                )}
+              </SectionCard>
+
+              <SectionCard
+                title="Share a Module"
+                icon={<Share2 size={18} color={palette.primary} />}
+              >
+                <Text variant="caption">
+                  Share one of your modules with another onboarded user. They must accept before
+                  seeing your data; unshared modules stay private.
+                </Text>
+
+                <TextField
+                  label="Recipient email address"
+                  value={emailInput}
+                  onChangeText={(text) => {
+                    setEmailInput(text);
+                    if (emailError) {
+                      setEmailError(null);
+                    }
+                  }}
+                  placeholder="name@gmail.com"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  error={emailError}
+                />
+
+                <TextField
+                  label="Family / shared name (optional)"
+                  value={spaceNameInput}
+                  onChangeText={setSpaceNameInput}
+                  placeholder={currentModuleSpaceName || 'e.g., Home, Family'}
+                  maxLength={40}
+                />
+
                 <View className="gap-2">
-                  <TextField
-                    label={`${MODULE_LABELS[selectedModule]} shared name (optional)`}
-                    value={renameSpaceInput ?? currentModuleSpaceName}
-                    onChangeText={setRenameSpaceInput}
-                    placeholder="e.g., Home, Family"
-                    maxLength={40}
+                  <Text variant="caption" className="font-medium">
+                    Module
+                  </Text>
+                  <SegmentedControl
+                    accessibilityLabel="Select module to share"
+                    value={selectedModule}
+                    onChange={setSelectedModule}
+                    options={moduleOptions}
                   />
-                  {renameSpaceInput !== null &&
-                  renameSpaceInput.trim() !== currentModuleSpaceName ? (
-                    <Button
-                      label={updateSpaceNameMutation.isPending ? 'Saving name...' : 'Save Shared Name'}
-                      variant="secondary"
-                      disabled={updateSpaceNameMutation.isPending}
-                      onPress={() => updateSpaceNameMutation.mutate(renameSpaceInput)}
-                    />
-                  ) : null}
                 </View>
 
-                {activeOutgoing.map((invite) => (
-                  <React.Fragment key={invite.id}>
-                    <Separator />
-                    <View className="gap-2.5">
-                      <View className="flex-row items-start justify-between gap-2">
-                        <View className="flex-1 gap-0.5">
-                          <Text variant="body" className="font-medium">
-                            {invite.toEmailLower}
-                          </Text>
-                          <Text variant="caption">{MODULE_LABELS[invite.moduleKey]}</Text>
-                        </View>
-                        <Badge
-                          label={invite.status === 'accepted' ? 'Active' : 'Pending'}
-                          variant={invite.status === 'accepted' ? 'success' : 'warning'}
-                        />
-                      </View>
+                <View className="gap-2">
+                  <Text variant="caption" className="font-medium">
+                    Permission
+                  </Text>
+                  <SegmentedControl
+                    accessibilityLabel="Select permission level"
+                    value={selectedRole}
+                    onChange={setSelectedRole}
+                    options={roleOptions}
+                  />
+                </View>
 
-                      <SegmentedControl
-                        accessibilityLabel={`Role for ${invite.toEmailLower}`}
-                        value={invite.role}
-                        disabled={updateRoleMutation.isPending}
-                        onChange={(role) => updateRoleMutation.mutate({ invite, role })}
-                        options={roleOptions}
-                      />
-
-                      <Button
-                        label={invite.status === 'accepted' ? 'Stop Sharing' : 'Cancel Share Invite'}
-                        variant="destructive"
-                        onPress={() => setShareToRevoke(invite)}
-                      />
-                    </View>
-                  </React.Fragment>
-                ))}
-              </View>
-            )}
-          </SectionCard>
+                <Button
+                  label={sendShareMutation.isPending ? 'Sharing...' : 'Send Share Invite'}
+                  disabled={sendShareMutation.isPending}
+                  leftIcon={<Send size={16} color={palette.primaryForeground} />}
+                  rightIcon={<ArrowRight size={16} color={palette.primaryForeground} />}
+                  onPress={handleSendShare}
+                />
+              </SectionCard>
+            </>
+          ) : outgoingQuery.isLoading ? (
+            <CardSkeleton />
+          ) : outgoingQuery.error ? (
+            <ErrorBanner
+              message="Could not load shared modules."
+              onRetry={() => void outgoingQuery.refetch()}
+            />
+          ) : sharedModuleCards.length === 0 ? (
+            <EmptyState
+              icon={<Layers size={22} color={palette.primary} />}
+              title="No shared modules yet"
+              description="Modules you share with others or accept from family will appear here."
+              actionLabel="Share a Module"
+              onAction={() => setActiveTab('share')}
+            />
+          ) : (
+            <View className="gap-2.5">
+              {sharedModuleCards.map((item) => {
+                const modMeta = getRegisteredModule(item.moduleKey);
+                const ModIcon = modMeta?.Icon;
+                return (
+                  <Card key={item.moduleKey} className="p-3.5">
+                    <ListRow
+                      icon={ModIcon ? <ModIcon size={18} color={palette.primary} /> : undefined}
+                      iconContainer
+                      title={modMeta?.title ?? MODULE_LABELS[item.moduleKey]}
+                      subtitle={item.subtitle}
+                      rightSlot={<Badge label={item.roleLabel} variant={item.roleVariant} />}
+                      showChevron
+                      onPress={() =>
+                        router.push({
+                          pathname: '/module-members',
+                          params: { moduleKey: item.moduleKey },
+                        })
+                      }
+                    />
+                  </Card>
+                );
+              })}
+            </View>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
-
-      <ConfirmDialog
-        visible={shareToRevoke !== null}
-        title="Stop sharing module?"
-        description={`Remove ${shareToRevoke?.toEmailLower ?? ''}'s access to your ${shareToRevoke ? MODULE_LABELS[shareToRevoke.moduleKey] : 'module'}? They will return to their own personal workspace.`}
-        confirmLabel="Stop Sharing"
-        destructive
-        onCancel={() => setShareToRevoke(null)}
-        onConfirm={() => {
-          if (shareToRevoke) {
-            revokeOutgoingMutation.mutate(shareToRevoke);
-          }
-        }}
-      />
-
-      <ConfirmDialog
-        visible={moduleToLeave !== null}
-        title="Leave shared module?"
-        description={`Leave the shared ${moduleToLeave ? MODULE_LABELS[moduleToLeave] : 'module'} and switch back to your own personal workspace?`}
-        confirmLabel="Leave"
-        destructive
-        onCancel={() => setModuleToLeave(null)}
-        onConfirm={() => {
-          if (moduleToLeave) {
-            leaveMutation.mutate(moduleToLeave);
-          }
-        }}
-      />
     </SafeAreaView>
   );
 }

@@ -68,7 +68,7 @@ Cleanly separate **Super-Admin App Onboarding (`Invites`)** from **Ongoing Modul
   - **Invites & Members** (visible to `isOwner` / Super-Admin only) → `/admin-invites`
   - **Module Sharing** (visible to all active users) → `/module-sharing`
 - [x] Create `apps/mobile/app/admin-invites.tsx` (Super-Admin only; pure Gmail allowlist without module pickers, Pending Invites list that auto-clears on onboarding, Onboarded Members list with app-level Revoke, and guard preventing re-inviting an already-active member)
-- [x] Create `apps/mobile/app/module-sharing.tsx` (all active users; Incoming Share Invites with Accept/Decline, Share a Module form with email + module + Viewer/Editor selector, Shared By Me list with role switch & Revoke, and Shared With Me list with Leave Share)
+- [x] Create `apps/mobile/app/module-sharing.tsx` (all active users; 2-tab layout — **Share** tab with Incoming Share Invites + Share a Module form with optional Family/shared name, and **Modules** tab listing all shared modules with chevron navigation to `app/module-members.tsx` showing Owner/member roster, live permission editing, Rename, Remove, and Leave Share)
 - [x] Remove legacy `apps/mobile/app/access-family.tsx` (or redirect cleanly) and keep top bar workspace labels minimal (`Personal`, `Shared · Editor`, `Shared · Read-only`)
 - [x] Update `app/_layout.tsx` modal handling for incoming share prompts and share-change alerts
 
