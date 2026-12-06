@@ -22,6 +22,8 @@ import {
   ScreenHeader,
   SectionCard,
   Separator,
+  TabBar,
+  TabContent,
   Text,
   TextField,
 } from '@/components/ui';
@@ -31,6 +33,8 @@ import { useTheme } from '@/core/theme';
 
 const emailSchema = z.string().trim().email('Enter a valid Gmail / email address');
 
+type AdminTab = 'invites' | 'members';
+
 export default function AdminInvitesScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -38,6 +42,7 @@ export default function AdminInvitesScreen() {
   const { user } = useAuth();
   const { isOwner, ownerUid } = useAccess();
 
+  const [activeTab, setActiveTab] = useState<AdminTab>('invites');
   const [emailInput, setEmailInput] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
   const [inviteToDelete, setInviteToDelete] = useState<string | null>(null);
@@ -133,7 +138,7 @@ export default function AdminInvitesScreen() {
       setEmailError(
         existingMember.status === 'active'
           ? 'Already onboarded. Use Settings → Module Sharing to share modules with them.'
-          : 'This member was revoked. Use Restore Access below instead.',
+          : 'This member was revoked. Switch to the Members tab to restore access.',
       );
       return;
     }
@@ -148,6 +153,21 @@ export default function AdminInvitesScreen() {
     revokeMemberMutation.error ??
     restoreMemberMutation.error;
 
+  const tabOptions = [
+    {
+      value: 'invites' as const,
+      label: 'Invites',
+      count: invitesQuery.data?.length ?? 0,
+      Icon: MailPlus,
+    },
+    {
+      value: 'members' as const,
+      label: 'Members',
+      count: nonOwnerMembers.length,
+      Icon: Users,
+    },
+  ];
+
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
       <KeyboardAvoidingView
@@ -159,7 +179,13 @@ export default function AdminInvitesScreen() {
           subtitle="App onboarding allowlist (Admin only)"
           onBack={() => router.back()}
           backLabel="Back to settings"
-          bordered
+        />
+
+        <TabBar
+          accessibilityLabel="Invites and members tabs"
+          value={activeTab}
+          onChange={setActiveTab}
+          options={tabOptions}
         />
 
         <ScrollView
@@ -174,87 +200,84 @@ export default function AdminInvitesScreen() {
             />
           ) : null}
 
-          <SectionCard
-            title="Invite User to App"
-            infoTip="Invited users get their own private personal workspace on first sign-in. Share specific modules separately in Module Sharing."
-            icon={<MailPlus size={18} color={palette.primary} />}
-          >
-            <TextField
-              label="Email address"
-              value={emailInput}
-              onChangeText={(text) => {
-                setEmailInput(text);
-                if (emailError) {
-                  setEmailError(null);
-                }
-              }}
-              placeholder="name@gmail.com"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="email-address"
-              error={emailError}
-            />
-
-            <Button
-              label={upsertInviteMutation.isPending ? 'Adding invite...' : 'Add to Allowlist'}
-              disabled={upsertInviteMutation.isPending}
-              leftIcon={<Mail size={17} color={palette.primaryForeground} />}
-              rightIcon={<ArrowRight size={17} color={palette.primaryForeground} />}
-              onPress={handleAddInvite}
-            />
-          </SectionCard>
-
-          <SectionCard
-            title="Pending Invites"
-            icon={<Clock size={16} color={palette.primary} />}
-            count={invitesQuery.data?.length ?? 0}
-            compact
-          >
-            {invitesQuery.isLoading ? (
-              <CardSkeleton />
-            ) : invitesQuery.error ? (
-              <ErrorBanner
-                message="Could not load pending invites."
-                onRetry={() => void invitesQuery.refetch()}
-              />
-            ) : (invitesQuery.data?.length ?? 0) === 0 ? (
-              <Text variant="caption">
-                No pending invites. Entries clear automatically when a user signs in.
-              </Text>
-            ) : (
-              <View className="gap-2.5 pt-1">
-                {invitesQuery.data?.map((invite) => (
-                  <React.Fragment key={invite.emailLower}>
-                    <Separator />
-                    <ListRow
-                      icon={<Mail size={15} color={palette.primary} />}
-                      iconContainer
-                      title={invite.emailLower}
-                      subtitle="Awaiting first Google sign-in"
-                      rightSlot={
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove invite for ${invite.emailLower}`}
-                          onPress={() => setInviteToDelete(invite.emailLower)}
-                          className="h-9 w-9 items-center justify-center rounded-full bg-muted active:opacity-80"
-                        >
-                          <Trash2 size={15} color={palette.destructive} />
-                        </Pressable>
+          <TabContent activeIndex={activeTab === 'invites' ? 0 : 1}>
+            {activeTab === 'invites' ? (
+              <>
+                <SectionCard
+                  title="Invite User to App"
+                  infoTip="Invited users get their own private personal workspace on first sign-in. Share specific modules separately in Module Sharing."
+                  icon={<MailPlus size={17} color={palette.primary} />}
+                >
+                  <TextField
+                    label="Email address"
+                    value={emailInput}
+                    onChangeText={(text) => {
+                      setEmailInput(text);
+                      if (emailError) {
+                        setEmailError(null);
                       }
-                    />
-                  </React.Fragment>
-                ))}
-              </View>
-            )}
-          </SectionCard>
+                    }}
+                    placeholder="name@gmail.com"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="email-address"
+                    error={emailError}
+                  />
 
-          <SectionCard
-            title="Onboarded Members"
-            icon={<Users size={16} color={palette.primary} />}
-            count={nonOwnerMembers.length}
-            compact
-          >
-            {membersQuery.isLoading ? (
+                  <Button
+                    label={upsertInviteMutation.isPending ? 'Adding invite...' : 'Add to Allowlist'}
+                    disabled={upsertInviteMutation.isPending}
+                    leftIcon={<Mail size={17} color={palette.primaryForeground} />}
+                    rightIcon={<ArrowRight size={17} color={palette.primaryForeground} />}
+                    onPress={handleAddInvite}
+                  />
+                </SectionCard>
+
+                <SectionCard
+                  title="Pending Invites"
+                  icon={<Clock size={16} color={palette.primary} />}
+                  count={invitesQuery.data?.length ?? 0}
+                  compact
+                >
+                  {invitesQuery.isLoading ? (
+                    <CardSkeleton />
+                  ) : invitesQuery.error ? (
+                    <ErrorBanner
+                      message="Could not load pending invites."
+                      onRetry={() => void invitesQuery.refetch()}
+                    />
+                  ) : (invitesQuery.data?.length ?? 0) === 0 ? (
+                    <Text variant="caption">
+                      No pending invites. Entries clear automatically when a user signs in.
+                    </Text>
+                  ) : (
+                    <View className="gap-2 pt-1">
+                      {invitesQuery.data?.map((invite) => (
+                        <React.Fragment key={invite.emailLower}>
+                          <Separator />
+                          <ListRow
+                            icon={<Mail size={15} color={palette.primary} />}
+                            iconContainer
+                            title={invite.emailLower}
+                            subtitle="Awaiting first Google sign-in"
+                            rightSlot={
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Remove invite for ${invite.emailLower}`}
+                                onPress={() => setInviteToDelete(invite.emailLower)}
+                                className="h-9 w-9 items-center justify-center rounded-full bg-muted active:opacity-80"
+                              >
+                                <Trash2 size={15} color={palette.destructive} />
+                              </Pressable>
+                            }
+                          />
+                        </React.Fragment>
+                      ))}
+                    </View>
+                  )}
+                </SectionCard>
+              </>
+            ) : membersQuery.isLoading ? (
               <CardSkeleton />
             ) : membersQuery.error ? (
               <ErrorBanner
@@ -262,44 +285,57 @@ export default function AdminInvitesScreen() {
                 onRetry={() => void membersQuery.refetch()}
               />
             ) : nonOwnerMembers.length === 0 ? (
-              <Text variant="caption">No other onboarded members yet.</Text>
+              <EmptyState
+                icon={<Users size={22} color={palette.primary} />}
+                title="No onboarded members yet"
+                description="Once an invited user signs in with Google, they will appear here."
+                actionLabel="Invite User"
+                onAction={() => setActiveTab('invites')}
+              />
             ) : (
-              <View className="gap-3 pt-1">
-                {nonOwnerMembers.map((member) => (
-                  <React.Fragment key={member.uid}>
-                    <Separator />
-                    <View className="gap-2.5">
-                      <ProfileRow
-                        name={member.displayName}
-                        email={member.email}
-                        badgeLabel={member.status === 'active' ? 'Active' : 'Revoked'}
-                        badgeVariant={member.status === 'active' ? 'success' : 'destructive'}
-                        avatarSize="sm"
-                      />
+              <SectionCard
+                title="Onboarded Members"
+                icon={<Users size={16} color={palette.primary} />}
+                count={nonOwnerMembers.length}
+                compact
+              >
+                <View className="gap-3 pt-1">
+                  {nonOwnerMembers.map((member) => (
+                    <React.Fragment key={member.uid}>
+                      <Separator />
+                      <View className="gap-2.5">
+                        <ProfileRow
+                          name={member.displayName}
+                          email={member.email}
+                          badgeLabel={member.status === 'active' ? 'Active' : 'Revoked'}
+                          badgeVariant={member.status === 'active' ? 'success' : 'destructive'}
+                          avatarSize="sm"
+                        />
 
-                      {member.status === 'active' ? (
-                        <Button
-                          label="Revoke App Access"
-                          variant="destructive"
-                          onPress={() => setMemberToRevoke(member)}
-                        />
-                      ) : (
-                        <Button
-                          label={
-                            restoreMemberMutation.isPending ? 'Restoring...' : 'Restore Access'
-                          }
-                          variant="secondary"
-                          disabled={restoreMemberMutation.isPending}
-                          leftIcon={<RotateCcw size={16} color={palette.secondaryForeground} />}
-                          onPress={() => restoreMemberMutation.mutate(member)}
-                        />
-                      )}
-                    </View>
-                  </React.Fragment>
-                ))}
-              </View>
+                        {member.status === 'active' ? (
+                          <Button
+                            label="Revoke App Access"
+                            variant="destructive"
+                            onPress={() => setMemberToRevoke(member)}
+                          />
+                        ) : (
+                          <Button
+                            label={
+                              restoreMemberMutation.isPending ? 'Restoring...' : 'Restore Access'
+                            }
+                            variant="secondary"
+                            disabled={restoreMemberMutation.isPending}
+                            leftIcon={<RotateCcw size={16} color={palette.secondaryForeground} />}
+                            onPress={() => restoreMemberMutation.mutate(member)}
+                          />
+                        )}
+                      </View>
+                    </React.Fragment>
+                  ))}
+                </View>
+              </SectionCard>
             )}
-          </SectionCard>
+          </TabContent>
         </ScrollView>
       </KeyboardAvoidingView>
 
