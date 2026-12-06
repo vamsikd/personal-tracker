@@ -12,6 +12,7 @@ import { getWorkspaceModeMeta, type WorkspaceMode } from './workspaceMode';
 export interface AppTopBarProps {
   moduleTitle: string;
   mode: WorkspaceMode;
+  spaceName?: string;
   onOpenMenu: () => void;
   rightSlot?: React.ReactNode;
 }
@@ -29,12 +30,13 @@ function HamburgerIcon() {
 export function AppTopBar({
   moduleTitle,
   mode,
+  spaceName,
   onOpenMenu,
   rightSlot,
 }: AppTopBarProps) {
   const insets = useSafeAreaInsets();
   const { palette } = useTheme();
-  const modeMeta = getWorkspaceModeMeta(mode);
+  const modeMeta = getWorkspaceModeMeta(mode, spaceName);
 
   const modeIconColor =
     modeMeta.tone === 'primary'

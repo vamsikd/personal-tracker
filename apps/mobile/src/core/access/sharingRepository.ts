@@ -49,6 +49,14 @@ function isShareInviteStatus(value: unknown): value is ShareInviteStatus {
   );
 }
 
+function normalizeSpaceName(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim().slice(0, 40);
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 function parseShareInviteDoc(id: string, raw: Record<string, unknown>): ShareInviteDoc | null {
   if (!isKnownModuleKey(raw.moduleKey) || !isShareRole(raw.role) || !isShareInviteStatus(raw.status)) {
     return null;
@@ -62,6 +70,7 @@ function parseShareInviteDoc(id: string, raw: Record<string, unknown>): ShareInv
     toUid: typeof raw.toUid === 'string' ? raw.toUid : null,
     moduleKey: raw.moduleKey,
     role: raw.role,
+    spaceName: normalizeSpaceName(raw.spaceName),
     status: raw.status,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
@@ -120,10 +129,12 @@ export const sharingRepository = {
     toEmail: string;
     moduleKey: ModuleKey;
     role: ShareRole;
+    spaceName?: string;
   }): Promise<ShareInviteDoc> {
     const db = getFirebaseFirestore();
     const fromEmailLower = params.fromUser.email.trim().toLowerCase();
     const toEmailLower = params.toEmail.trim().toLowerCase();
+    const spaceName = normalizeSpaceName(params.spaceName);
 
     if (toEmailLower === fromEmailLower) {
       throw new RepositoryError('validation', 'You cannot share a module with yourself.');
@@ -149,13 +160,15 @@ export const sharingRepository = {
         if (existing?.status === 'pending') {
           await updateDoc(shareRef, {
             role: params.role,
+            spaceName,
             updatedAt: now,
           });
-          return { ...existing, role: params.role, updatedAt: now };
+          return { ...existing, role: params.role, spaceName, updatedAt: now };
         }
         if (existing && (existing.status === 'declined' || existing.status === 'revoked')) {
           await updateDoc(shareRef, {
             role: params.role,
+            spaceName,
             status: 'pending',
             toUid: null,
             updatedAt: now,
@@ -163,6 +176,7 @@ export const sharingRepository = {
           return {
             ...existing,
             role: params.role,
+            spaceName,
             status: 'pending',
             toUid: null,
             updatedAt: now,
@@ -179,6 +193,7 @@ export const sharingRepository = {
         toUid: null,
         moduleKey: params.moduleKey,
         role: params.role,
+        spaceName,
         status: 'pending',
         createdAt: now,
         updatedAt: now,
@@ -219,13 +234,20 @@ export const sharingRepository = {
 
     try {
       const grantSnap = await getDoc(grantRef);
-      const existingModules = grantSnap.exists()
-        ? normalizeModulesMap((grantSnap.data() as Record<string, unknown>).modules)
-        : {};
+      const grantData = grantSnap.exists() ? (grantSnap.data() as Record<string, unknown>) : null;
+      const existingModules = grantData ? normalizeModulesMap(grantData.modules) : {};
+      const existingSpaceNames =
+        grantData && typeof grantData.spaceNames === 'object' && grantData.spaceNames !== null
+          ? ({ ...(grantData.spaceNames as Record<string, string | null>) } as Record<
+              string,
+              string | null
+            >)
+          : {};
       const nextGrantModules: ModuleRolesMap = {
         ...existingModules,
         [params.invite.moduleKey]: params.invite.role,
       };
+      existingSpaceNames[params.invite.moduleKey] = params.invite.spaceName;
 
       const nextSharedModules: SharedModulesMap = {
         ...params.member.sharedModules,
@@ -234,6 +256,7 @@ export const sharingRepository = {
           role: params.invite.role,
           shareInviteId: params.invite.id,
           ownerEmail: params.invite.fromEmail,
+          ...(params.invite.spaceName ? { spaceName: params.invite.spaceName } : {}),
         },
       };
 
@@ -247,6 +270,7 @@ export const sharingRepository = {
       if (grantSnap.exists()) {
         batch.update(grantRef, {
           modules: nextGrantModules,
+          spaceNames: existingSpaceNames,
           updatedAt: now,
         });
       } else {
@@ -254,6 +278,7 @@ export const sharingRepository = {
           granteeUid: params.user.uid,
           email: emailLower,
           modules: nextGrantModules,
+          spaceNames: existingSpaceNames,
           grantedByUid: params.invite.fromUid,
           createdAt: now,
           updatedAt: now,
@@ -329,6 +354,58 @@ export const sharingRepository = {
       await batch.commit();
     } catch (error) {
       throw mapFirestoreError(error, 'Unable to update shared module role.');
+    }
+  },
+
+  async updateOutgoingSpaceName(params: {
+    ownerUid: string;
+    invites: ShareInviteDoc[];
+    moduleKey: ModuleKey;
+    spaceName: string;
+  }): Promise<string | null> {
+    const db = getFirebaseFirestore();
+    const normalized = normalizeSpaceName(params.spaceName);
+    const now = new Date().toISOString();
+    const targetInvites = params.invites.filter(
+      (item) =>
+        item.moduleKey === params.moduleKey &&
+        (item.status === 'pending' || item.status === 'accepted'),
+    );
+
+    if (targetInvites.length === 0) {
+      return normalized;
+    }
+
+    try {
+      const batch = writeBatch(db);
+      for (const invite of targetInvites) {
+        batch.update(doc(db, 'shareInvites', invite.id), {
+          spaceName: normalized,
+          updatedAt: now,
+        });
+
+        if (invite.status === 'accepted' && invite.toUid) {
+          const grantRef = doc(db, 'users', params.ownerUid, 'moduleGrants', invite.toUid);
+          const grantSnap = await getDoc(grantRef);
+          if (grantSnap.exists()) {
+            const grantData = grantSnap.data() as Record<string, unknown>;
+            const nextSpaceNames =
+              typeof grantData.spaceNames === 'object' && grantData.spaceNames !== null
+                ? { ...(grantData.spaceNames as Record<string, string | null>) }
+                : {};
+            nextSpaceNames[params.moduleKey] = normalized;
+            batch.update(grantRef, {
+              spaceNames: nextSpaceNames,
+              updatedAt: now,
+            });
+          }
+        }
+      }
+
+      await batch.commit();
+      return normalized;
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to update shared space name.');
     }
   },
 

@@ -2,6 +2,7 @@ import {
   KNOWN_MODULES,
   type MemberDoc,
   type ModuleKey,
+  type OutgoingSharesByModule,
   type ResolvedModuleAccess,
   type ShareChangeItem,
   type SharedModulesMap,
@@ -66,8 +67,9 @@ export function resolveModuleAccess(params: {
   isOwner: boolean;
   member: MemberDoc | null;
   moduleKey: ModuleKey;
+  outgoingShares?: OutgoingSharesByModule;
 }): ResolvedModuleAccess {
-  const { callerUid, isOwner, member, moduleKey } = params;
+  const { callerUid, isOwner, member, moduleKey, outgoingShares } = params;
 
   if (!member) {
     if (isOwner) {
@@ -100,6 +102,17 @@ export function resolveModuleAccess(params: {
       isSharedSpace: true,
       ownerEmail: sharedPointer.ownerEmail,
       shareInviteId: sharedPointer.shareInviteId,
+      spaceName: sharedPointer.spaceName,
+    };
+  }
+
+  const outgoingSummary = outgoingShares?.[moduleKey];
+  if (outgoingSummary && outgoingSummary.activeCount > 0) {
+    return {
+      permission: 'owner',
+      spaceOwnerUid: callerUid,
+      isSharedSpace: true,
+      spaceName: outgoingSummary.spaceName,
     };
   }
 

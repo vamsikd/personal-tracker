@@ -57,6 +57,9 @@ export function normalizeSharedModulesMap(raw: unknown): SharedModulesMap {
             ? { shareInviteId: pointer.shareInviteId }
             : {}),
           ...(typeof pointer.ownerEmail === 'string' ? { ownerEmail: pointer.ownerEmail } : {}),
+          ...(typeof pointer.spaceName === 'string' && pointer.spaceName.trim().length > 0
+            ? { spaceName: pointer.spaceName.trim() }
+            : {}),
         };
       }
     }
@@ -97,7 +100,8 @@ function sharedModulesEqual(a: SharedModulesMap, b: SharedModulesMap): boolean {
     if (
       left.ownerUid !== right.ownerUid ||
       left.role !== right.role ||
-      left.shareInviteId !== right.shareInviteId
+      left.shareInviteId !== right.shareInviteId ||
+      left.spaceName !== right.spaceName
     ) {
       return false;
     }
@@ -148,15 +152,28 @@ export const inviteRepository = {
           if (!grantSnap.exists()) {
             continue;
           }
-          const grantModules = normalizeModulesMap(
-            (grantSnap.data() as Record<string, unknown>).modules,
-          );
+          const grantData = grantSnap.data() as Record<string, unknown>;
+          const grantModules = normalizeModulesMap(grantData.modules);
+          const grantSpaceNames =
+            typeof grantData.spaceNames === 'object' && grantData.spaceNames !== null
+              ? (grantData.spaceNames as Record<string, unknown>)
+              : null;
+          const liveSpaceName =
+            grantSpaceNames && typeof grantSpaceNames[moduleKey] === 'string'
+              ? (grantSpaceNames[moduleKey] as string).trim()
+              : undefined;
           const liveRole = grantModules[moduleKey];
           if (liveRole === 'viewer' || liveRole === 'editor') {
-            reconciled[moduleKey] = {
+            const nextPointer = {
               ...pointer,
               role: liveRole,
             };
+            if (liveSpaceName) {
+              nextPointer.spaceName = liveSpaceName;
+            } else if (grantSpaceNames && moduleKey in grantSpaceNames) {
+              delete nextPointer.spaceName;
+            }
+            reconciled[moduleKey] = nextPointer;
           }
         }
 

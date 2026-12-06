@@ -36,13 +36,15 @@ export function ModuleShell({
   const { getModuleAccess } = useAccess();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const mode = resolveWorkspaceMode(getModuleAccess(moduleKey));
+  const access = getModuleAccess(moduleKey);
+  const mode = resolveWorkspaceMode(access);
 
   return (
     <View className="flex-1 bg-background">
       <AppTopBar
         moduleTitle={moduleTitle}
         mode={mode}
+        spaceName={access.spaceName}
         onOpenMenu={() => setDrawerOpen(true)}
         rightSlot={
           <View className="flex-row items-center gap-1">

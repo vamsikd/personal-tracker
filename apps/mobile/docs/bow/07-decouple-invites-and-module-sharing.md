@@ -9,9 +9,9 @@
 
 ## Session Handoff (Resume Here)
 
-- **Last Completed:** Completed Phases 2–4 — updated `firestore.rules` + emulator security tests (5/5 passing), consolidated static module catalog in `src/core/modules/`, split `inviteRepository` + `sharingRepository` + `AccessProvider` (removing `isolatedSpace`), split Settings UI into **Invites & Members** (`app/admin-invites.tsx`, Super-Admin only) and **Module Sharing** (`app/module-sharing.tsx`, all active users), and verified `pnpm verify` (25/25 Jest tests, `tsc`, `eslint`, `gitleaks`) + `test:rules` all green.
-- **Next Immediate Step:** Deploy updated `apps/mobile/firestore.rules` to Firebase Spark (`firebase deploy --only firestore:rules`) and verify end-to-end on physical Android device via Expo Dev Client.
-- **Open Blockers / Decisions:** Ready to deploy `firestore.rules` and test on physical phone before merging PR and closing `BOW-07`.
+- **Last Completed:** Completed Phases 1–4 and deployed updated `apps/mobile/firestore.rules` to Firebase Spark (`personal-tracker-7ae26`); Metro Dev Client server running on `http://localhost:8081`.
+- **Next Immediate Step:** Verify decoupled **Invites & Members** and **Module Sharing** flows on physical Android device via Expo Dev Client, then close `BOW-07` and open PR.
+- **Open Blockers / Decisions:** Awaiting physical Android device verification.
 
 ## Goal & Definition of Done
 
@@ -23,7 +23,7 @@ Cleanly separate **Super-Admin App Onboarding (`Invites`)** from **Ongoing Modul
 - [x] Peer-to-peer `/shareInvites/{shareId}` + `/users/{ownerUid}/moduleGrants/{granteeUid}` flow enforced in `firestore.rules` and covered by `@firebase/rules-unit-testing` (including non-admin invite denial, role-tampering rejection, accept/decline, role change, leave, and revoke)
 - [x] Static module catalog consolidated into a single source of truth (no duplicate module labels across `core/access` and `components/shell`)
 - [x] **Settings** shows two distinct rows: **Invites & Members** (visible to Super-Admin `OWNER_UID` only) and **Module Sharing** (visible to all active users)
-- [ ] `pnpm verify` and `pnpm --filter mobile test:rules` pass cleanly; updated `firestore.rules` deployed to Firebase Spark
+- [x] `pnpm verify` and `pnpm --filter mobile test:rules` pass cleanly; updated `firestore.rules` deployed to Firebase Spark
 - [x] `git status` verified clean with zero exposed secrets and commits authored with GitHub `noreply` email
 - [ ] Verified end-to-end on physical Android device (admin invite, independent user onboarding, peer-to-peer share + accept, role change/leave/revoke)
 
@@ -75,7 +75,7 @@ Cleanly separate **Super-Admin App Onboarding (`Invites`)** from **Ongoing Modul
 ### Phase 5: Verification, Rules Deploy & Device Check
 
 - [x] Run `pnpm verify` (typecheck, ESLint + boundaries, Jest, gitleaks) and `pnpm --filter mobile test:rules`
-- [ ] Deploy updated `apps/mobile/firestore.rules` to Firebase Spark (`firebase deploy --only firestore:rules`)
+- [x] Deploy updated `apps/mobile/firestore.rules` to Firebase Spark (`firebase deploy --only firestore:rules`)
 - [x] Verify `git status` clean and no sensitive files tracked
 - [ ] Test end-to-end on physical Android device (Expo Dev Client reload — zero native module changes, so no EAS rebuild required!)
 
@@ -86,6 +86,7 @@ Cleanly separate **Super-Admin App Onboarding (`Invites`)** from **Ongoing Modul
 | 2026-12-06 | BoW initialized | Pass   | Created via `new-bow` skill; queued at `P0` / `Planned` ahead of `BOW-02` so Expense Tracker builds on the decoupled sharing model from day 1. |
 | 2026-12-06 | Phase 1 ADR & docs alignment | Pass   | Drafted `ADR-0004` (`Proposed`), synced `01-security-model.md` and `00-mobile-architecture.md`, verified relative links and `git status`. |
 | 2026-12-06 | `pnpm verify` + `pnpm --filter mobile test:rules` (Phases 2–4) | Pass | `tsc --noEmit`, ESLint + boundaries, Jest 6/6 suites (25/25 tests), `gitleaks` 0 leaks, and Firestore emulator rules suite 5/5 tests all green. |
+| 2026-12-06 | `firebase deploy --only firestore:rules --project personal-tracker-7ae26` | Pass | Compiled and released updated `ADR-0004` security rules to Cloud Firestore. |
 
 ## Key Decisions & Notes
 

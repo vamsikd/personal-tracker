@@ -82,6 +82,12 @@ service cloud.firestore {
         && request.resource.data.updatedAt is string;
     }
 
+    function validOptionalSpaceName(data) {
+      return !('spaceName' in data)
+        || data.spaceName == null
+        || (data.spaceName is string && data.spaceName.size() <= 40);
+    }
+
     function validShareInviteCreate(shareId) {
       return isSignedIn()
         && isActiveMember(request.auth.uid)
@@ -97,6 +103,7 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ])
+        && validOptionalSpaceName(request.resource.data)
         && request.resource.data.id == shareId
         && request.resource.data.fromUid == request.auth.uid
         && request.resource.data.fromEmail == callerEmailLower()
@@ -126,6 +133,7 @@ service cloud.firestore {
         && request.resource.data.toEmailLower == resource.data.toEmailLower
         && request.resource.data.moduleKey == resource.data.moduleKey
         && request.resource.data.createdAt == resource.data.createdAt
+        && validOptionalSpaceName(request.resource.data)
         && isShareRole(request.resource.data.role)
         && request.resource.data.updatedAt is string
         && (
@@ -161,6 +169,7 @@ service cloud.firestore {
         && request.resource.data.toEmailLower == resource.data.toEmailLower
         && request.resource.data.moduleKey == resource.data.moduleKey
         && request.resource.data.role == resource.data.role
+        && request.resource.data.get('spaceName', null) == resource.data.get('spaceName', null)
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedAt is string
         && (

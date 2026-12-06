@@ -21,11 +21,27 @@ import {
   type AccessStatus,
   type MemberDoc,
   type ModuleKey,
+  type OutgoingSharesByModule,
   type ResolvedModuleAccess,
   type ShareChangeItem,
   type SharedModulesMap,
   type ShareInviteDoc,
 } from './types';
+
+function summarizeOutgoingShares(invites: ShareInviteDoc[]): OutgoingSharesByModule {
+  const summary: OutgoingSharesByModule = {};
+  for (const invite of invites) {
+    if (invite.status !== 'accepted') {
+      continue;
+    }
+    const prev = summary[invite.moduleKey];
+    summary[invite.moduleKey] = {
+      activeCount: (prev?.activeCount ?? 0) + 1,
+      spaceName: prev?.spaceName ?? invite.spaceName ?? undefined,
+    };
+  }
+  return summary;
+}
 
 function getSnapshotStorageKey(uid: string): string {
   return `personal-tracker.access.sharedModules.${uid}`;
@@ -62,6 +78,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
   const [accessError, setAccessError] = useState<string | null>(null);
   const [pendingShareChanges, setPendingShareChanges] = useState<ShareChangeItem[]>([]);
   const [pendingIncomingShares, setPendingIncomingShares] = useState<ShareInviteDoc[]>([]);
+  const [outgoingSharesByModule, setOutgoingSharesByModule] = useState<OutgoingSharesByModule>({});
   const latestSharedRef = useRef<SharedModulesMap>({});
   const appStateRef = useRef<string>(AppState.currentState ?? 'active');
 
@@ -92,6 +109,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       setAccessError(null);
       setPendingShareChanges([]);
       setPendingIncomingShares([]);
+      setOutgoingSharesByModule({});
       return;
     }
 
@@ -110,6 +128,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       if (result.status === 'not-onboarded') {
         setMember(null);
         setPendingIncomingShares([]);
+        setOutgoingSharesByModule({});
         setStatus('not-onboarded');
         return;
       }
@@ -117,6 +136,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       if (result.status === 'revoked') {
         setMember(result.member);
         setPendingIncomingShares([]);
+        setOutgoingSharesByModule({});
         setStatus('revoked');
         queryClient.clear();
         return;
@@ -138,10 +158,14 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const incoming = await sharingRepository.listIncomingShareInvites(user.email);
+        const [incoming, outgoing] = await Promise.all([
+          sharingRepository.listIncomingShareInvites(user.email),
+          sharingRepository.listOutgoingShareInvites(user.uid),
+        ]);
         setPendingIncomingShares(incoming.filter((item) => item.status === 'pending'));
+        setOutgoingSharesByModule(summarizeOutgoingShares(outgoing));
       } catch {
-        // Non-blocking: module access stays active even if incoming share check fails offline.
+        // Non-blocking: module access stays active even if share checks fail offline.
       }
     } catch (error) {
       setStatus('error');
@@ -265,6 +289,11 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     [pendingIncomingShares, user],
   );
 
+  const effectiveOutgoingShares: OutgoingSharesByModule = useMemo(
+    () => (user ? outgoingSharesByModule : {}),
+    [outgoingSharesByModule, user],
+  );
+
   const getModuleAccess = useCallback(
     (moduleKey: ModuleKey): ResolvedModuleAccess => {
       return resolveModuleAccess({
@@ -272,9 +301,10 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
         isOwner,
         member: effectiveMember,
         moduleKey,
+        outgoingShares: effectiveOutgoingShares,
       });
     },
-    [effectiveMember, isOwner, user?.uid],
+    [effectiveMember, effectiveOutgoingShares, isOwner, user?.uid],
   );
 
   const value = useMemo<AccessContextValue>(

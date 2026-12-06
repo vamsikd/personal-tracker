@@ -153,7 +153,7 @@ export function AppDrawer({
             <ProfileRow
               name={user?.displayName}
               email={user?.email}
-              badgeLabel={isOwner ? 'Owner' : 'Member'}
+              badgeLabel={isOwner ? 'Admin' : 'Member'}
               badgeVariant={isOwner ? 'primary' : 'default'}
               avatarSize="sm"
             />
@@ -173,8 +173,10 @@ export function AppDrawer({
             ) : (
               visibleModules.map((mod) => {
                 const selected = mod.key === activeModule;
+                const access = getModuleAccess(mod.key);
                 const modeMeta = getWorkspaceModeMeta(
-                  resolveWorkspaceMode(getModuleAccess(mod.key)),
+                  resolveWorkspaceMode(access),
+                  access.spaceName,
                 );
                 const Icon = mod.Icon;
 

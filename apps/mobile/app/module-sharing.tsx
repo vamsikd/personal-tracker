@@ -69,6 +69,8 @@ export default function ModuleSharingScreen() {
 
   const [emailInput, setEmailInput] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
+  const [spaceNameInput, setSpaceNameInput] = useState('');
+  const [renameSpaceInput, setRenameSpaceInput] = useState<string | null>(null);
   const [selectedModule, setSelectedModule] = useState<ModuleKey>(KNOWN_MODULES[0]);
   const [selectedRole, setSelectedRole] = useState<ShareRole>('editor');
   const [shareToRevoke, setShareToRevoke] = useState<ShareInviteDoc | null>(null);
@@ -80,22 +82,51 @@ export default function ModuleSharingScreen() {
     enabled: Boolean(user),
   });
 
+  const activeOutgoing = (outgoingQuery.data ?? []).filter(
+    (item) => item.status === 'pending' || item.status === 'accepted',
+  );
+  const currentModuleSpaceName =
+    activeOutgoing.find((item) => item.moduleKey === selectedModule && item.spaceName)?.spaceName ??
+    '';
+
   const sendShareMutation = useMutation({
     mutationFn: async (toEmail: string) => {
       if (!user) {
         throw new Error('You must be signed in to share a module.');
       }
+      const effectiveSpaceName = spaceNameInput.trim() || currentModuleSpaceName;
       return sharingRepository.sendShareInvite({
         fromUser: user,
         toEmail,
         moduleKey: selectedModule,
         role: selectedRole,
+        spaceName: effectiveSpaceName,
       });
     },
     onSuccess: () => {
       setEmailInput('');
       setEmailError(null);
       void queryClient.invalidateQueries({ queryKey: ['sharing', 'outgoing', user?.uid] });
+      void refreshAccess();
+    },
+  });
+
+  const updateSpaceNameMutation = useMutation({
+    mutationFn: async (nextName: string) => {
+      if (!user) {
+        throw new Error('Missing signed-in user.');
+      }
+      await sharingRepository.updateOutgoingSpaceName({
+        ownerUid: user.uid,
+        invites: activeOutgoing,
+        moduleKey: selectedModule,
+        spaceName: nextName,
+      });
+    },
+    onSuccess: () => {
+      setRenameSpaceInput(null);
+      void queryClient.invalidateQueries({ queryKey: ['sharing', 'outgoing', user?.uid] });
+      void refreshAccess();
     },
   });
 
@@ -136,6 +167,7 @@ export default function ModuleSharingScreen() {
     onSuccess: () => {
       setShareToRevoke(null);
       void queryClient.invalidateQueries({ queryKey: ['sharing', 'outgoing', user?.uid] });
+      void refreshAccess();
     },
   });
 
@@ -161,10 +193,6 @@ export default function ModuleSharingScreen() {
     sendShareMutation.mutate(normalized);
   };
 
-  const activeOutgoing = (outgoingQuery.data ?? []).filter(
-    (item) => item.status === 'pending' || item.status === 'accepted',
-  );
-
   const sharedWithMeEntries = KNOWN_MODULES.flatMap((moduleKey) => {
     const pointer = member?.sharedModules[moduleKey];
     if (!pointer || pointer.ownerUid === user?.uid) {
@@ -175,6 +203,7 @@ export default function ModuleSharingScreen() {
 
   const mutationError =
     sendShareMutation.error ??
+    updateSpaceNameMutation.error ??
     acceptMutation.error ??
     declineMutation.error ??
     updateRoleMutation.error ??
@@ -246,7 +275,9 @@ export default function ModuleSharingScreen() {
                       <View className="flex-row items-start justify-between gap-2">
                         <View className="flex-1 gap-0.5">
                           <Text variant="body" className="font-medium">
-                            {MODULE_LABELS[invite.moduleKey]}
+                            {invite.spaceName
+                              ? `${invite.spaceName} · ${MODULE_LABELS[invite.moduleKey]}`
+                              : MODULE_LABELS[invite.moduleKey]}
                           </Text>
                           <Text variant="caption">
                             From {invite.fromDisplayName ? `${invite.fromDisplayName} (${invite.fromEmail})` : invite.fromEmail}
@@ -314,6 +345,14 @@ export default function ModuleSharingScreen() {
               error={emailError}
             />
 
+            <TextField
+              label="Family / shared name (optional)"
+              value={spaceNameInput}
+              onChangeText={setSpaceNameInput}
+              placeholder={currentModuleSpaceName || 'e.g., Home, Family'}
+              maxLength={40}
+            />
+
             <View className="gap-2">
               <Text variant="caption" className="font-medium">
                 Module
@@ -373,9 +412,11 @@ export default function ModuleSharingScreen() {
                           iconContainer
                           title={modMeta?.title ?? MODULE_LABELS[moduleKey]}
                           subtitle={
-                            pointer.ownerEmail
-                              ? `Shared by ${pointer.ownerEmail}`
-                              : 'Shared workspace'
+                            pointer.spaceName
+                              ? `${pointer.spaceName}${pointer.ownerEmail ? ` · ${pointer.ownerEmail}` : ''}`
+                              : pointer.ownerEmail
+                                ? `Shared by ${pointer.ownerEmail}`
+                                : 'Shared workspace'
                           }
                           rightSlot={
                             <Badge
@@ -415,6 +456,26 @@ export default function ModuleSharingScreen() {
               <Text variant="caption">You haven&apos;t shared any modules yet.</Text>
             ) : (
               <View className="gap-3 pt-1">
+                <Separator />
+                <View className="gap-2">
+                  <TextField
+                    label={`${MODULE_LABELS[selectedModule]} shared name (optional)`}
+                    value={renameSpaceInput ?? currentModuleSpaceName}
+                    onChangeText={setRenameSpaceInput}
+                    placeholder="e.g., Home, Family"
+                    maxLength={40}
+                  />
+                  {renameSpaceInput !== null &&
+                  renameSpaceInput.trim() !== currentModuleSpaceName ? (
+                    <Button
+                      label={updateSpaceNameMutation.isPending ? 'Saving name...' : 'Save Shared Name'}
+                      variant="secondary"
+                      disabled={updateSpaceNameMutation.isPending}
+                      onPress={() => updateSpaceNameMutation.mutate(renameSpaceInput)}
+                    />
+                  ) : null}
+                </View>
+
                 {activeOutgoing.map((invite) => (
                   <React.Fragment key={invite.id}>
                     <Separator />

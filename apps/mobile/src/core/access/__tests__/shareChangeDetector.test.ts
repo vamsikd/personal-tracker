@@ -111,6 +111,25 @@ describe('resolveModuleAccess (ADR-0004 decoupled personal-by-default & peer sha
     });
   });
 
+  it('marks sharer as shared-space owner with optional spaceName when at least one outgoing share is active', () => {
+    expect(
+      resolveModuleAccess({
+        callerUid: 'member-1',
+        isOwner: false,
+        member: baseMember,
+        moduleKey: 'expenses',
+        outgoingShares: {
+          expenses: { activeCount: 1, spaceName: 'Home Expenses' },
+        },
+      }),
+    ).toEqual({
+      permission: 'owner',
+      spaceOwnerUid: 'member-1',
+      isSharedSpace: true,
+      spaceName: 'Home Expenses',
+    });
+  });
+
   it('resolves shared editor/viewer space when member has accepted a peer share', () => {
     expect(
       resolveModuleAccess({
@@ -124,6 +143,7 @@ describe('resolveModuleAccess (ADR-0004 decoupled personal-by-default & peer sha
               role: 'viewer',
               ownerEmail: 'peer@example.com',
               shareInviteId: 'peer-2__expenses__member@example.com',
+              spaceName: 'Family',
             },
           },
         },
@@ -135,6 +155,7 @@ describe('resolveModuleAccess (ADR-0004 decoupled personal-by-default & peer sha
       isSharedSpace: true,
       ownerEmail: 'peer@example.com',
       shareInviteId: 'peer-2__expenses__member@example.com',
+      spaceName: 'Family',
     });
   });
 

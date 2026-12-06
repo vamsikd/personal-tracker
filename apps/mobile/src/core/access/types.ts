@@ -12,7 +12,15 @@ export interface SharedModulePointer {
   role: ShareRole;
   shareInviteId?: string;
   ownerEmail?: string;
+  spaceName?: string;
 }
+
+export interface OutgoingShareSummary {
+  activeCount: number;
+  spaceName?: string;
+}
+
+export type OutgoingSharesByModule = Partial<Record<ModuleKey, OutgoingShareSummary>>;
 
 export type SharedModulesMap = Partial<Record<ModuleKey, SharedModulePointer>>;
 export type ModuleRolesMap = Partial<Record<ModuleKey, ShareRole>>;
@@ -42,6 +50,7 @@ export interface ShareInviteDoc {
   toUid: string | null;
   moduleKey: ModuleKey;
   role: ShareRole;
+  spaceName: string | null;
   status: ShareInviteStatus;
   createdAt: string;
   updatedAt: string;
@@ -74,4 +83,5 @@ export interface ResolvedModuleAccess {
   isSharedSpace: boolean;
   ownerEmail?: string;
   shareInviteId?: string;
+  spaceName?: string;
 }

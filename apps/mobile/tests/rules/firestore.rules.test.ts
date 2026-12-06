@@ -231,8 +231,19 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
         toUid: null,
         moduleKey: 'expenses',
         role: 'viewer',
+        spaceName: 'Home Expenses',
         status: 'pending',
         createdAt: NOW,
+        updatedAt: NOW,
+      }),
+    );
+
+    // Recipient cannot tamper with spaceName when accepting
+    await assertFails(
+      updateDoc(doc(bobDb, 'shareInvites', bobShareId), {
+        status: 'accepted',
+        toUid: BOB_UID,
+        spaceName: 'Tampered Name',
         updatedAt: NOW,
       }),
     );
@@ -292,14 +303,16 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
       setDoc(doc(bobDb, 'users', ALICE_UID, 'expenses', 'exp-2'), makeExpense('exp-2', BOB_UID)),
     );
 
-    // Alice upgrades Bob from viewer -> editor
+    // Alice upgrades Bob from viewer -> editor and updates the space display name
     const upgradeBatch = writeBatch(aliceDb);
     upgradeBatch.update(doc(aliceDb, 'users', ALICE_UID, 'moduleGrants', BOB_UID), {
       modules: { expenses: 'editor' },
+      spaceNames: { expenses: 'Family Budget' },
       updatedAt: NOW,
     });
     upgradeBatch.update(doc(aliceDb, 'shareInvites', bobShareId), {
       role: 'editor',
+      spaceName: 'Family Budget',
       updatedAt: NOW,
     });
     await assertSucceeds(upgradeBatch.commit());
@@ -386,6 +399,7 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
         toUid: null,
         moduleKey: 'expenses',
         role: 'viewer',
+        spaceName: null,
         status: 'pending',
         createdAt: NOW,
         updatedAt: NOW,

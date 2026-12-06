@@ -12,6 +12,8 @@ export {
   type ModuleGrantDoc,
   type ModuleKey,
   type ModuleRolesMap,
+  type OutgoingSharesByModule,
+  type OutgoingShareSummary,
   type ResolvedModuleAccess,
   type ShareChangeItem,
   type ShareChangeKind,
