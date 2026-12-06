@@ -9,9 +9,9 @@
 
 ## Session Handoff (Resume Here)
 
-- **Last Completed:** Phase 2 complete — `ExpensesRepository` interface, shared contract test suite (`InMemoryExpensesRepository` passing), `firestoreExpensesRepository`, `src/core/di/repositories.ts`, and `firestore.rules` + emulator rules tests (`6/6` passing, deployed to `personal-tracker-7ae26`).
-- **Next Immediate Step:** Implement Phase 3 (local SMS review queue, offline-first TanStack Query hooks, Expense Settings top-bar button, Home Dashboard, Transactions feed, and 3-mode Add/Edit Transaction screen).
-- **Open Blockers / Decisions:** None.
+- **Last Completed:** Phase 3 & Phase 4 implementation complete — local SMS review queue, offline-first TanStack Query hooks, Home Dashboard (SVG budget ring, KPI strip, category budgets, recent 5), Transactions feed (search, filters, date groups), 3-mode Add/Edit (`Manual` | `Paste SMS` | `From SMS`), Expense Settings hub & 4 sub-screens (Categories, Payment Sources, Budgets, SMS & Aliases), Insights (`Overview` donut + 5-month trend, `Categories`, `Trends`), and Global Data Export (JSON/CSV). `pnpm verify` green (`56/56` tests).
+- **Next Immediate Step:** Start Metro and verify the Expense Tracker end-to-end on a physical Android device (manual entry, alias learning, Paste SMS, Auto SMS scan/review, budgets, Insights, offline airplane mode, Dark/Light themes, and Data Export), then mark `BOW-02` complete and open PR to `main`.
+- **Open Blockers / Decisions:** Ready for live physical-device verification via Metro.
 
 ## Goal & Definition of Done
 
@@ -21,8 +21,8 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 - [x] Domain models, Zod schemas, Indian SMS parser, merchant recognizer, and analytics aggregators covered by Jest unit tests
 - [x] `ExpensesRepository` interface + Firestore adapter pass the shared repository contract test suite against the Firestore emulator
 - [x] `firestore.rules` updated and all emulator rules unit tests pass (`owner`, `editor`, `viewer`, non-granted/uninvited, invalid payloads)
-- [ ] Home, Transactions, Insights, Add/Edit (`Manual` | `Paste SMS` | `From SMS`), Expense Settings, and Global Data Export wired with semantic tokens, dark/light themes, and all 4 UI states
-- [ ] `pnpm verify` and `pnpm --filter mobile test:rules` pass cleanly; `git status` verified clean with zero exposed secrets
+- [x] Home, Transactions, Insights, Add/Edit (`Manual` | `Paste SMS` | `From SMS`), Expense Settings, and Global Data Export wired with semantic tokens, dark/light themes, and all 4 UI states
+- [x] `pnpm verify` and `pnpm --filter mobile test:rules` pass cleanly; `git status` verified clean with zero exposed secrets
 - [ ] Verified on a physical Android device (online, airplane mode, dark & light themes, and real SMS scan/paste)
 
 ## Task Breakdown
@@ -52,19 +52,19 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 
 ### Phase 3: Local SMS Queue, TanStack Query Hooks & Core Entry/Ledger UI
 
-- [ ] Implement local-only SMS Review Queue store (`src/modules/expenses/sms/localSmsQueue.ts` using `AsyncStorage` scoped by `uid`, watermark, dismissed hashes, scan mode preference `Off` | `Manual` | `On app open`, and `expo-crypto` SHA-256 hashing)
-- [ ] Build TanStack Query hooks (`src/modules/expenses/hooks/`) with `networkMode: 'offlineFirst'` and optimistic updates for transactions, categories, payment sources, aliases, and budgets
-- [ ] Update `app/(tabs)/_layout.tsx` to add Expense Settings sliders button in `ModuleShell`'s `topBarRightSlot` (hidden for `viewer`)
-- [ ] Build **Add / Edit Transaction** screen (`Manual` | `Paste SMS` | `From SMS`) with live alias suggestion chip, one-tap alias learning confirmation, native date picker, payment-source picker, and duplicate SMS warning
-- [ ] Build **Home Dashboard** (`/(tabs)/index`) with month switcher, pending SMS review banner, SVG monthly budget ring, Expenses/Income/Savings KPI strip, Category Budgets bars, Recent 5 transactions, and floating `+ Add Expense` button
-- [ ] Build **Transactions** screen (`/(tabs)/transactions`) with search, type segmented filter, filter modal (Category, Payment Source, Entry Method), date-grouped feed with daily totals, and tap-to-edit / confirm soft-delete
+- [x] Implement local-only SMS Review Queue store (`src/modules/expenses/repositories/localSmsQueue.ts` using `AsyncStorage` scoped by `uid`, watermark, dismissed hashes, scan mode preference `Off` | `Manual` | `On app open`, and `expo-crypto` SHA-256 hashing)
+- [x] Build TanStack Query hooks (`src/modules/expenses/hooks/`) with `networkMode: 'offlineFirst'` and optimistic updates for transactions, categories, payment sources, aliases, and budgets
+- [x] Update `app/(tabs)/_layout.tsx` to add Expense Settings sliders button in `ModuleShell`'s `topBarRightSlot` (hidden for `viewer`)
+- [x] Build **Add / Edit Transaction** screen (`Manual` | `Paste SMS` | `From SMS`) with live alias suggestion chip, one-tap alias learning confirmation, native date picker, payment-source picker, and duplicate SMS warning
+- [x] Build **Home Dashboard** (`/(tabs)/index`) with month switcher, pending SMS review banner, SVG monthly budget ring, Expenses/Income/Savings KPI strip, Category Budgets bars, Recent 5 transactions, and floating `+ Add Expense` button
+- [x] Build **Transactions** screen (`/(tabs)/transactions`) with search, type segmented filter, filter modal (Category, Payment Source, Entry Method), date-grouped feed with daily totals, and tap-to-edit / confirm soft-delete
 
 ### Phase 4: Expense Settings, Insights Analytics, Data Export & Verification
 
-- [ ] Build **Expense Settings** hub (`/expenses/settings`) and sub-screens: Categories (`/expenses/categories`), Payment Sources (`/expenses/payment-sources`), Budgets & Limits (`/expenses/budgets`), and SMS & Merchant Aliases (`/expenses/sms-settings`) with privacy disclosure before `READ_SMS` prompt
-- [ ] Wire local notifications (when new SMS drafts are detected or monthly/category budgets cross configured warning threshold) respecting the master Notifications toggle
-- [ ] Build **Insights** screen (`/(tabs)/insights`) with `TabBar` (`Overview` | `Categories` | `Trends`), SVG donut chart + legend, 5-month bar trend, budget health summary, payment-source breakdown, and top merchants
-- [ ] Implement `src/core/export/` JSON & CSV exporter and enable **Settings → Data Export** in `apps/mobile/app/settings.tsx`
+- [x] Build **Expense Settings** hub (`/expenses/settings`) and sub-screens: Categories (`/expenses/categories`), Payment Sources (`/expenses/payment-sources`), Budgets & Limits (`/expenses/budgets`), and SMS & Merchant Aliases (`/expenses/sms-settings`) with privacy disclosure before `READ_SMS` prompt
+- [x] Wire local notifications (when new SMS drafts are detected or monthly/category budgets cross configured warning threshold) respecting the master Notifications toggle
+- [x] Build **Insights** screen (`/(tabs)/insights`) with `TabBar` (`Overview` | `Categories` | `Trends`), SVG donut chart + legend, 5-month bar trend, budget health summary, payment-source breakdown, and top merchants
+- [x] Implement `src/core/export/` JSON & CSV exporter and enable **Settings → Data Export** in `apps/mobile/app/settings.tsx`
 - [ ] Export public module API in `src/modules/expenses/index.ts`, run `pnpm verify` + `pnpm --filter mobile test:rules` + `git status`, verify live on physical Android device (online & airplane mode), and open PR to `main`
 
 ## Verification Log
@@ -74,6 +74,7 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 | 2026-12-06 | `SPEC-02` & `BOW-02` initialized | Pass | Created `feat/bow-02-expenses`, drafted spec & phased BoW aligned with `ADR-0001`–`ADR-0005`. |
 | 2026-12-06 | Phase 1 `pnpm verify` | Pass | `tsc --noEmit`, ESLint + boundaries (0 warnings), Jest 11/11 suites (50/50 tests), `gitleaks` 0 leaks. |
 | 2026-12-06 | Phase 2 `pnpm verify` + `test:rules` | Pass | Jest 12/12 suites (54/54 tests incl. `ExpensesRepository` contract suite); Firestore emulator rules tests 6/6 passing across all 5 expense collections. |
+| 2026-12-06 | Phase 3 & 4 `pnpm verify` | Pass | `tsc --noEmit`, ESLint + boundaries (0 warnings), Jest 13/13 suites (56/56 tests incl. export formatters), `gitleaks` 0 leaks. |
 
 ## Key Decisions & Notes
 

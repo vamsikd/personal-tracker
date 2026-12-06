@@ -2,3 +2,4 @@ export { runExpensesRepositoryContractTests } from './expenses.repository.contra
 export type { ExpenseListFilter, ExpensesRepository } from './expensesRepository';
 export { firestoreExpensesRepository } from './firestoreExpensesRepository';
 export { createInMemoryExpensesRepository } from './inMemoryExpensesRepository';
+export { hashSmsBody, localSmsQueueRepository } from './localSmsQueue';

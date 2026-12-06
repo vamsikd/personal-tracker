@@ -1,0 +1,13 @@
+export const expenseQueryKeys = {
+  all: (spaceOwnerUid: string) => ['expenses', spaceOwnerUid] as const,
+  list: (spaceOwnerUid: string, startDate?: string, endDate?: string) =>
+    ['expenses', spaceOwnerUid, 'list', startDate ?? 'all', endDate ?? 'all'] as const,
+  detail: (spaceOwnerUid: string, id: string) =>
+    ['expenses', spaceOwnerUid, 'detail', id] as const,
+  categories: (spaceOwnerUid: string) => ['expenses', spaceOwnerUid, 'categories'] as const,
+  paymentSources: (spaceOwnerUid: string) =>
+    ['expenses', spaceOwnerUid, 'paymentSources'] as const,
+  aliases: (spaceOwnerUid: string) => ['expenses', spaceOwnerUid, 'aliases'] as const,
+  budgets: (spaceOwnerUid: string) => ['expenses', spaceOwnerUid, 'budgets'] as const,
+  smsQueue: (userUid: string) => ['expenses', 'localSmsQueue', userUid] as const,
+};
