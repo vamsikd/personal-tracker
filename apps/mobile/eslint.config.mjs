@@ -61,6 +61,11 @@ export default [
               message:
                 'Layer boundary violation: routes, components, module UI, hooks, and domain must not import `@react-native-firebase/*` or `axios`. Go through repository interfaces.',
             },
+            {
+              name: 'expo-notifications',
+              message:
+                'Layer boundary violation: routes, components, module UI, hooks, and domain must not import `expo-notifications` directly. Go through `@/core/notifications`.',
+            },
           ],
           patterns: [
             {
@@ -72,6 +77,11 @@ export default [
               regex: '^(@react-native-firebase/|axios/)',
               message:
                 'Layer boundary violation: routes, components, module UI, hooks, and domain must not import `@react-native-firebase/*` or `axios`. Go through repository interfaces.',
+            },
+            {
+              regex: 'modules/sms-reader',
+              message:
+                'Layer boundary violation: routes, components, module UI, hooks, and domain must not import `modules/sms-reader` directly. Go through `@/core/sms`.',
             },
           ],
         },
