@@ -33,11 +33,16 @@ function mapFirebaseUser(user: User | null): AuthUser | null {
     return null;
   }
 
+  const providerDisplayName =
+    user.providerData?.find((profile) => Boolean(profile?.displayName))?.displayName ?? null;
+  const providerPhotoUrl =
+    user.providerData?.find((profile) => Boolean(profile?.photoURL))?.photoURL ?? null;
+
   return {
     uid: user.uid,
     email: user.email,
-    displayName: user.displayName ?? null,
-    photoUrl: user.photoURL ?? null,
+    displayName: user.displayName ?? providerDisplayName,
+    photoUrl: user.photoURL ?? providerPhotoUrl,
     emailVerified: user.emailVerified,
   };
 }
