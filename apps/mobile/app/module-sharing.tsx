@@ -27,6 +27,7 @@ import {
   SectionCard,
   SegmentedControl,
   Separator,
+  TabBar,
   Text,
   TextField,
 } from '@/components/ui';
@@ -186,21 +187,13 @@ export default function ModuleSharingScreen() {
   const tabOptions = [
     {
       value: 'share' as const,
-      label:
-        pendingIncomingShares.length > 0
-          ? `Share (${pendingIncomingShares.length})`
-          : 'Share',
-      renderIcon: (selected: boolean) => (
-        <Send size={14} color={selected ? palette.primary : palette.mutedForeground} />
-      ),
+      label: 'Share',
+      count: pendingIncomingShares.length,
     },
     {
       value: 'modules' as const,
-      label:
-        sharedModuleCards.length > 0 ? `Modules (${sharedModuleCards.length})` : 'Modules',
-      renderIcon: (selected: boolean) => (
-        <Layers size={14} color={selected ? palette.primary : palette.mutedForeground} />
-      ),
+      label: 'Modules',
+      count: sharedModuleCards.length,
     },
   ];
 
@@ -237,17 +230,15 @@ export default function ModuleSharingScreen() {
           subtitle="Share modules and manage members"
           onBack={() => router.back()}
           backLabel="Back to settings"
-          bordered
+          className="px-4 py-3"
         />
 
-        <View className="px-4 pt-3">
-          <SegmentedControl
-            accessibilityLabel="Module sharing tabs"
-            value={activeTab}
-            onChange={setActiveTab}
-            options={tabOptions}
-          />
-        </View>
+        <TabBar
+          accessibilityLabel="Module sharing tabs"
+          value={activeTab}
+          onChange={setActiveTab}
+          options={tabOptions}
+        />
 
         <ScrollView
           keyboardShouldPersistTaps="handled"
