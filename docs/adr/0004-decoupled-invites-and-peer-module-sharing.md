@@ -28,7 +28,7 @@ Decouple **App Onboarding (`Invites`)** from **Module Sharing (`Module Sharing`)
    - `/invites/{emailLower}` becomes a pure app allowlist: `{ emailLower, invitedByUid, createdAt }` — **no `modules` and no `targetOwnerUid`**.
    - Only Super-Admin (`OWNER_UID`) can create, list, or delete invites via **Settings → Invites & Members** (hidden from all non-admin users).
    - Uninvited Google accounts remain hard-blocked on the `Not Onboarded` screen with zero access to any other Firestore collection.
-   - On an invited user's first Google Sign-In, their phone executes an atomic `writeBatch` creating `/members/{uid}` (`status: 'active'`) and **deleting `/invites/{emailLower}`**. `firestore.rules` allows self-deletion of `/invites/{callerEmailLower()}` **only** when `existsAfter(.../members/$(request.auth.uid))` is true. **Pending Invites** therefore reflects strictly unactivated invites with zero drift.
+   - On an invited user's first Google Sign-In, their phone executes an atomic `writeBatch` creating `/members/{uid}` (`status: 'active'`, copying `invitedByUid` and `invitedAt` from the invite doc for a complete onboarding audit trail alongside `onboardedAt`) and **deleting `/invites/{emailLower}`**. `firestore.rules` verifies `invitedByUid`/`invitedAt` match the invite doc verbatim, makes them immutable on self-update, and allows self-deletion of `/invites/{callerEmailLower()}` **only** when `existsAfter(.../members/$(request.auth.uid))` is true. **Pending Invites** therefore reflects strictly unactivated invites with zero drift and zero audit loss.
 
 2. **Independent Personal Space by Default (Remove `isolatedSpace`):**
    - Remove `isolatedSpace` from `MemberDoc`, `accessRepository`, and `firestore.rules`.

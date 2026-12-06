@@ -74,6 +74,8 @@ function parseMemberDoc(uid: string, raw: Record<string, unknown>): MemberDoc {
     displayName: typeof raw.displayName === 'string' ? raw.displayName : null,
     status: raw.status === 'revoked' ? 'revoked' : 'active',
     sharedModules: normalizeSharedModulesMap(raw.sharedModules),
+    invitedByUid: typeof raw.invitedByUid === 'string' ? raw.invitedByUid : null,
+    invitedAt: typeof raw.invitedAt === 'string' ? raw.invitedAt : null,
     onboardedAt: typeof raw.onboardedAt === 'string' ? raw.onboardedAt : new Date().toISOString(),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
   };
@@ -202,6 +204,8 @@ export const inviteRepository = {
           displayName: user.displayName,
           status: 'active',
           sharedModules: {},
+          invitedByUid: null,
+          invitedAt: null,
           onboardedAt: now,
           updatedAt: now,
         };
@@ -215,12 +219,15 @@ export const inviteRepository = {
         return { status: 'not-onboarded' };
       }
 
+      const invite = parseInviteDoc(emailLower, inviteSnap.data() as Record<string, unknown>);
       const newMember: MemberDoc = {
         uid: user.uid,
         email: emailLower,
         displayName: user.displayName,
         status: 'active',
         sharedModules: {},
+        invitedByUid: invite.invitedByUid,
+        invitedAt: invite.createdAt,
         onboardedAt: now,
         updatedAt: now,
       };
@@ -295,6 +302,8 @@ export const inviteRepository = {
         displayName: params.member.displayName,
         status: 'revoked',
         sharedModules: {},
+        invitedByUid: params.member.invitedByUid,
+        invitedAt: params.member.invitedAt,
         onboardedAt: params.member.onboardedAt,
         updatedAt: now,
       });
@@ -317,6 +326,8 @@ export const inviteRepository = {
         displayName: member.displayName,
         status: 'active',
         sharedModules: {},
+        invitedByUid: member.invitedByUid,
+        invitedAt: member.invitedAt,
         onboardedAt: member.onboardedAt,
         updatedAt: now,
       });

@@ -50,6 +50,10 @@ service cloud.firestore {
       return fromUid + '__' + moduleKey + '__' + toEmailLower;
     }
 
+    function callerInvite() {
+      return get(/databases/$(database)/documents/invites/$(callerEmailLower())).data;
+    }
+
     function validMemberActivation(uid) {
       return isSignedIn()
         && request.auth.uid == uid
@@ -59,6 +63,8 @@ service cloud.firestore {
           'email',
           'status',
           'sharedModules',
+          'invitedByUid',
+          'invitedAt',
           'onboardedAt',
           'updatedAt'
         ])
@@ -67,7 +73,9 @@ service cloud.firestore {
         && request.resource.data.email == callerEmailLower()
         && request.resource.data.status == 'active'
         && request.resource.data.sharedModules is map
-        && request.resource.data.sharedModules.keys().size() == 0;
+        && request.resource.data.sharedModules.keys().size() == 0
+        && request.resource.data.invitedByUid == callerInvite().invitedByUid
+        && request.resource.data.invitedAt == callerInvite().createdAt;
     }
 
     function validMemberSelfUpdate(uid) {
@@ -77,6 +85,8 @@ service cloud.firestore {
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.email == resource.data.email
         && request.resource.data.status == resource.data.status
+        && request.resource.data.get('invitedByUid', null) == resource.data.get('invitedByUid', null)
+        && request.resource.data.get('invitedAt', null) == resource.data.get('invitedAt', null)
         && request.resource.data.onboardedAt == resource.data.onboardedAt
         && request.resource.data.sharedModules is map
         && request.resource.data.updatedAt is string;

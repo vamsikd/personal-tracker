@@ -77,6 +77,8 @@ describe('resolveModuleAccess (ADR-0004 decoupled personal-by-default & peer sha
     displayName: 'Member',
     status: 'active',
     sharedModules: {},
+    invitedByUid: null,
+    invitedAt: null,
     onboardedAt: '2026-12-06T00:00:00.000Z',
     updatedAt: '2026-12-06T00:00:00.000Z',
   };

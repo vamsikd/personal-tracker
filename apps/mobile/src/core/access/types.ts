@@ -37,6 +37,8 @@ export interface MemberDoc {
   displayName: string | null;
   status: MemberStatus;
   sharedModules: SharedModulesMap;
+  invitedByUid: string | null;
+  invitedAt: string | null;
   onboardedAt: string;
   updatedAt: string;
 }

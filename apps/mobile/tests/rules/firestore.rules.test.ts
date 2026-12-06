@@ -52,13 +52,23 @@ function makeExpense(id: string, createdByUid: string) {
   };
 }
 
-function makeMember(uid: string, email: string, status: 'active' | 'revoked' = 'active') {
+function makeMember(
+  uid: string,
+  email: string,
+  status: 'active' | 'revoked' = 'active',
+  audit: { invitedByUid: string | null; invitedAt: string | null } = {
+    invitedByUid: OWNER_UID,
+    invitedAt: NOW,
+  },
+) {
   return {
     uid,
     email,
     displayName: uid,
     status,
     sharedModules: {},
+    invitedByUid: audit.invitedByUid,
+    invitedAt: audit.invitedAt,
     onboardedAt: NOW,
     updatedAt: NOW,
   };
@@ -157,7 +167,19 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
     // Deleting invite WITHOUT creating active member doc MUST fail
     await assertFails(deleteDoc(doc(aliceDb, 'invites', ALICE_EMAIL)));
 
-    // Atomic activation creating members/{uid} AND deleting invites/{email} succeeds
+    // Forging invitedAt audit timestamp during activation MUST fail
+    const forgedBatch = writeBatch(aliceDb);
+    forgedBatch.set(
+      doc(aliceDb, 'members', ALICE_UID),
+      makeMember(ALICE_UID, ALICE_EMAIL, 'active', {
+        invitedByUid: OWNER_UID,
+        invitedAt: '2020-01-01T00:00:00.000Z',
+      }),
+    );
+    forgedBatch.delete(doc(aliceDb, 'invites', ALICE_EMAIL));
+    await assertFails(forgedBatch.commit());
+
+    // Atomic activation copying invite audit fields to members/{uid} AND deleting invites/{email} succeeds
     const activationBatch = writeBatch(aliceDb);
     activationBatch.set(doc(aliceDb, 'members', ALICE_UID), makeMember(ALICE_UID, ALICE_EMAIL));
     activationBatch.delete(doc(aliceDb, 'invites', ALICE_EMAIL));
