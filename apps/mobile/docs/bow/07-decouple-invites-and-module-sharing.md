@@ -9,9 +9,9 @@
 
 ## Session Handoff (Resume Here)
 
-- **Last Completed:** Completed Phases 1–4 and deployed updated `apps/mobile/firestore.rules` to Firebase Spark (`personal-tracker-7ae26`); Metro Dev Client server running on `http://localhost:8081`.
-- **Next Immediate Step:** Verify decoupled **Invites & Members** and **Module Sharing** flows on physical Android device via Expo Dev Client, then close `BOW-07` and open PR.
-- **Open Blockers / Decisions:** Awaiting physical Android device verification.
+- **Last Completed:** Completed `BOW-07` end-to-end — accepted `ADR-0004`, decoupled Super-Admin app onboarding (`/invites` auto-deleted on activation with `invitedByUid`/`invitedAt` copied onto `members/{uid}`) from peer-to-peer opt-in module sharing (`/shareInvites` + `users/{ownerUid}/moduleGrants` + optional `spaceName` + sharer `Owner` mode), consolidated static module metadata in `src/core/modules/`, split Settings into **Invites & Members** (2 tabs) and **Module Sharing** (3 tabs + `Module Members` roster screen), added standard animated `TabBar` + `TabContent` and `InfoTip` UI primitives, unified compact `ScreenHeader` and card proportions, deployed `firestore.rules` to `personal-tracker-7ae26`, and verified on physical Android device.
+- **Next Immediate Step:** Begin `BOW-02` (Expense Tracker + On-Device SMS Review Queue) via the `new-module` skill.
+- **Open Blockers / Decisions:** None. Cut a fresh `preview` APK (`eas build --platform android --profile preview`) whenever ready to distribute standalone builds to family phones.
 
 ## Goal & Definition of Done
 
@@ -25,7 +25,7 @@ Cleanly separate **Super-Admin App Onboarding (`Invites`)** from **Ongoing Modul
 - [x] **Settings** shows two distinct rows: **Invites & Members** (visible to Super-Admin `OWNER_UID` only) and **Module Sharing** (visible to all active users)
 - [x] `pnpm verify` and `pnpm --filter mobile test:rules` pass cleanly; updated `firestore.rules` deployed to Firebase Spark
 - [x] `git status` verified clean with zero exposed secrets and commits authored with GitHub `noreply` email
-- [ ] Verified end-to-end on physical Android device (admin invite, independent user onboarding, peer-to-peer share + accept, role change/leave/revoke)
+- [x] Verified end-to-end on physical Android device (admin invite, independent user onboarding, peer-to-peer share + accept, role change/leave/revoke)
 
 ## Task Breakdown
 
@@ -77,7 +77,7 @@ Cleanly separate **Super-Admin App Onboarding (`Invites`)** from **Ongoing Modul
 - [x] Run `pnpm verify` (typecheck, ESLint + boundaries, Jest, gitleaks) and `pnpm --filter mobile test:rules`
 - [x] Deploy updated `apps/mobile/firestore.rules` to Firebase Spark (`firebase deploy --only firestore:rules`)
 - [x] Verify `git status` clean and no sensitive files tracked
-- [ ] Test end-to-end on physical Android device (Expo Dev Client reload — zero native module changes, so no EAS rebuild required!)
+- [x] Test end-to-end on physical Android device (Expo Dev Client reload — zero native module changes, so no EAS rebuild required!)
 
 ## Verification Log
 
@@ -87,10 +87,14 @@ Cleanly separate **Super-Admin App Onboarding (`Invites`)** from **Ongoing Modul
 | 2026-12-06 | Phase 1 ADR & docs alignment | Pass   | Drafted `ADR-0004` (`Proposed`), synced `01-security-model.md` and `00-mobile-architecture.md`, verified relative links and `git status`. |
 | 2026-12-06 | `pnpm verify` + `pnpm --filter mobile test:rules` (Phases 2–4) | Pass | `tsc --noEmit`, ESLint + boundaries, Jest 6/6 suites (25/25 tests), `gitleaks` 0 leaks, and Firestore emulator rules suite 5/5 tests all green. |
 | 2026-12-06 | `firebase deploy --only firestore:rules --project personal-tracker-7ae26` | Pass | Compiled and released updated `ADR-0004` security rules to Cloud Firestore. |
+| 2026-12-06 | Wrap-up (`spaceName`, 3-tab Sharing + `Module Members`, `TabBar`/`InfoTip`, audit fields, device check, `pnpm verify`, `test:rules`, rules deploy) | Pass | `tsc --noEmit`, ESLint + boundaries (0 warnings), Jest 6/6 suites (26/26 tests), `gitleaks` 0 leaks, emulator rules 5/5 tests, deployed updated `firestore.rules`, and verified UI + invite flow on physical Android phone via Expo Dev Client. |
 
 ## Key Decisions & Notes
 
 - **Why `BOW-07` instead of renumbering `BOW-02`:** Per `docs/book-of-work.md` AI Maintenance Contract, `BOW-NN` IDs are strictly sequential and never reused or renumbered. Execution order is controlled by Priority (`P0`) and Status (`Planned` / `In Progress`), so `BOW-07` runs right before `BOW-02`.
 - **Zero native rebuild needed:** This refactor touches only TypeScript code, UI screens, and `firestore.rules`—no new native modules are added, so testing works immediately on the existing Expo Dev Client APK.
 - **Privacy without enumerating `/members`:** Peer-to-peer sharing uses `/shareInvites` keyed/addressed by `toEmailLower`, so regular users can send a share invite by email without being granted read access to other users' `/members` records.
-- **Minimal top-bar labels:** Keep regular non-shared views clean without extra role badges; show subtle shared indicators (`Shared · Editor` / `Shared · Read-only`) only when viewing a module shared by someone else.
+- **Minimal top-bar labels + optional shared space name:** Unshared modules display `Personal`; shared modules display `<spaceName> · Owner` / `<spaceName> · Editor` / `<spaceName> · Read-only` (defaulting `<spaceName>` to `Shared`). App-level profile cards consistently display `Admin` / `Member`.
+- **Audit trail without invite drift (Pattern 2):** On first sign-in, `invitedByUid` and `invitedAt` are atomically copied onto `members/{uid}` (verified & made immutable in `firestore.rules`) while deleting `/invites/{emailLower}` so **Pending Invites** stays strictly pending.
+- **Reusable UI standards established:** Added `TabBar` + `TabContent` (bottom-bar `tabActive`/`tabInactive` icon + label + slim `1.5px` animated sliding underline + directional content motion), `InfoTip` (`SectionCard.infoTip` tap modal replacing inline helper paragraphs), and compact `ScreenHeader` / `GroupedSection` / `ListRow` / `SectionCard` proportions aligned with `AppTopBar`.
+- **Module ownership transfer deferred to Phase 2:** Keeping `users/{ownerUid}/...` in Phase 1 avoids client-side document migration or `spaces/{spaceId}` indirection; ownership transfer can be added trivially in Phase 2 `.NET` + Neon Postgres if ever needed.

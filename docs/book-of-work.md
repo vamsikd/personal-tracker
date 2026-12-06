@@ -16,7 +16,6 @@ AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 
 | ID       | Initiative / Feature                                            | Scope         | Priority | Status  | Spec | Task Tracker (BoW)                                                                                  | Last Updated |
 | :------- | :-------------------------------------------------------------- | :------------ | :------- | :------ | :--- | :-------------------------------------------------------------------------------------------------- | :----------- |
-| `BOW-07` | Decouple App Invites & Peer-to-Peer Module Sharing              | `apps/mobile` | P0       | In Progress | —    | [07-decouple-invites-and-module-sharing.md](../apps/mobile/docs/bow/07-decouple-invites-and-module-sharing.md) | 2026-12-06   |
 | `BOW-02` | Expense Tracker + On-Device SMS Review Queue (Phase 1 Module)   | `apps/mobile` | P0       | Planned | —    | _Detail via `new-module` skill after `BOW-07`_                                                      | 2026-12-06   |
 | `BOW-03` | `.NET` Web API (Cloud Run) + Neon Postgres Foundation (Phase 2) | `apps/api`    | P1       | Backlog | —    | _Detail via `new-bow` when entering Phase 2_                                                        | 2026-12-04   |
 | `BOW-04` | Expense Tracker Adapter Swap & Firestore → Neon Migration       | Repo-wide     | P1       | Backlog | —    | _Go/no-go decision at Phase 2 entry (may stay on Firestore)_                                        | 2026-12-04   |
@@ -29,6 +28,7 @@ AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 | :------- | :-------------------------------- | :-------- | :--- | :----------------------------------------------------------- | :----------- |
 | `BOW-00` | Workspace & AI-Driven Docs Setup                   | Repo-wide     | —    | [00-workspace-foundation.md](bow/00-workspace-foundation.md)                                                     | 2026-12-04   |
 | `BOW-01` | Mobile App Architecture, Scaffold & First Sideload | `apps/mobile` | —    | [01-mobile-app-architecture-and-scaffold.md](../apps/mobile/docs/bow/01-mobile-app-architecture-and-scaffold.md) | 2026-12-05   |
+| `BOW-07` | Decouple App Invites & Peer-to-Peer Module Sharing | `apps/mobile` | —    | [07-decouple-invites-and-module-sharing.md](../apps/mobile/docs/bow/07-decouple-invites-and-module-sharing.md)   | 2026-12-06   |
 
 ## Status & Priority Legend
 
