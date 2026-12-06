@@ -70,19 +70,20 @@ describe('detectShareChanges', () => {
   });
 });
 
-describe('resolveModuleAccess', () => {
+describe('resolveModuleAccess (ADR-0004 decoupled personal-by-default & peer sharing)', () => {
   const baseMember: MemberDoc = {
     uid: 'member-1',
     email: 'member@example.com',
     displayName: 'Member',
     status: 'active',
-    isolatedSpace: false,
     sharedModules: {},
-    onboardedAt: '2026-12-05T00:00:00.000Z',
-    updatedAt: '2026-12-05T00:00:00.000Z',
+    invitedByUid: null,
+    invitedAt: null,
+    onboardedAt: '2026-12-06T00:00:00.000Z',
+    updatedAt: '2026-12-06T00:00:00.000Z',
   };
 
-  it('grants owner permission in own space for OWNER_UID', () => {
+  it('grants owner permission in own space for Super-Admin even before member doc loads', () => {
     expect(
       resolveModuleAccess({
         callerUid: 'owner-1',
@@ -97,7 +98,41 @@ describe('resolveModuleAccess', () => {
     });
   });
 
-  it('resolves shared editor/viewer space for granted family member', () => {
+  it('grants personal owner space by default to every active member when module is unshared', () => {
+    expect(
+      resolveModuleAccess({
+        callerUid: 'member-1',
+        isOwner: false,
+        member: baseMember,
+        moduleKey: 'expenses',
+      }),
+    ).toEqual({
+      permission: 'owner',
+      spaceOwnerUid: 'member-1',
+      isSharedSpace: false,
+    });
+  });
+
+  it('marks sharer as shared-space owner with optional spaceName when at least one outgoing share is active', () => {
+    expect(
+      resolveModuleAccess({
+        callerUid: 'member-1',
+        isOwner: false,
+        member: baseMember,
+        moduleKey: 'expenses',
+        outgoingShares: {
+          expenses: { activeCount: 1, spaceName: 'Home Expenses' },
+        },
+      }),
+    ).toEqual({
+      permission: 'owner',
+      spaceOwnerUid: 'member-1',
+      isSharedSpace: true,
+      spaceName: 'Home Expenses',
+    });
+  });
+
+  it('resolves shared editor/viewer space when member has accepted a peer share', () => {
     expect(
       resolveModuleAccess({
         callerUid: 'member-1',
@@ -105,24 +140,33 @@ describe('resolveModuleAccess', () => {
         member: {
           ...baseMember,
           sharedModules: {
-            expenses: { ownerUid: 'owner-1', role: 'viewer' },
+            expenses: {
+              ownerUid: 'peer-2',
+              role: 'viewer',
+              ownerEmail: 'peer@example.com',
+              shareInviteId: 'peer-2__expenses__member@example.com',
+              spaceName: 'Family',
+            },
           },
         },
         moduleKey: 'expenses',
       }),
     ).toEqual({
       permission: 'viewer',
-      spaceOwnerUid: 'owner-1',
+      spaceOwnerUid: 'peer-2',
       isSharedSpace: true,
+      ownerEmail: 'peer@example.com',
+      shareInviteId: 'peer-2__expenses__member@example.com',
+      spaceName: 'Family',
     });
   });
 
-  it('returns none when module is not granted or member is revoked', () => {
+  it('returns none when member is missing (non-owner) or revoked', () => {
     expect(
       resolveModuleAccess({
         callerUid: 'member-1',
         isOwner: false,
-        member: baseMember,
+        member: null,
         moduleKey: 'expenses',
       }),
     ).toEqual({
@@ -147,25 +191,6 @@ describe('resolveModuleAccess', () => {
     ).toEqual({
       permission: 'none',
       spaceOwnerUid: 'member-1',
-      isSharedSpace: false,
-    });
-  });
-
-  it('allows isolated onboarded member access to their own space', () => {
-    expect(
-      resolveModuleAccess({
-        callerUid: 'member-2',
-        isOwner: false,
-        member: {
-          ...baseMember,
-          uid: 'member-2',
-          isolatedSpace: true,
-        },
-        moduleKey: 'expenses',
-      }),
-    ).toEqual({
-      permission: 'owner',
-      spaceOwnerUid: 'member-2',
       isSharedSpace: false,
     });
   });

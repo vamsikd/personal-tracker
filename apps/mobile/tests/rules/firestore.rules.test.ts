@@ -13,8 +13,11 @@ import {
   doc,
   getDoc,
   getDocs,
+  query,
   setDoc,
   updateDoc,
+  where,
+  writeBatch,
 } from 'firebase/firestore';
 
 const RULES_PATH = path.resolve(__dirname, '../../firestore.rules');
@@ -23,18 +26,18 @@ const OWNER_UID_MATCH = /function ownerUid\(\)\s*\{\s*return '([^']+)';/.exec(RU
 const OWNER_UID = OWNER_UID_MATCH?.[1] ?? 'REPLACE_WITH_OWNER_UID';
 
 const OWNER_EMAIL = 'owner@example.test';
-const EDITOR_UID = 'editor-uid-1';
-const EDITOR_EMAIL = 'editor@example.test';
-const VIEWER_UID = 'viewer-uid-1';
-const VIEWER_EMAIL = 'viewer@example.test';
-const ISOLATED_UID = 'isolated-uid-1';
-const ISOLATED_EMAIL = 'isolated@example.test';
+const ALICE_UID = 'alice-uid-1';
+const ALICE_EMAIL = 'alice@example.test';
+const BOB_UID = 'bob-uid-1';
+const BOB_EMAIL = 'bob@example.test';
+const CHARLIE_UID = 'charlie-uid-1';
+const CHARLIE_EMAIL = 'charlie@example.test';
 const REVOKED_UID = 'revoked-uid-1';
 const REVOKED_EMAIL = 'revoked@example.test';
 const UNINVITED_UID = 'stranger-uid-1';
 const UNINVITED_EMAIL = 'stranger@example.test';
 
-const NOW = '2026-12-05T10:00:00.000Z';
+const NOW = '2026-12-06T10:00:00.000Z';
 
 function makeExpense(id: string, createdByUid: string) {
   return {
@@ -47,6 +50,32 @@ function makeExpense(id: string, createdByUid: string) {
     amountPaise: 25000,
     note: 'Groceries',
   };
+}
+
+function makeMember(
+  uid: string,
+  email: string,
+  status: 'active' | 'revoked' = 'active',
+  audit: { invitedByUid: string | null; invitedAt: string | null } = {
+    invitedByUid: OWNER_UID,
+    invitedAt: NOW,
+  },
+) {
+  return {
+    uid,
+    email,
+    displayName: uid,
+    status,
+    sharedModules: {},
+    invitedByUid: audit.invitedByUid,
+    invitedAt: audit.invitedAt,
+    onboardedAt: NOW,
+    updatedAt: NOW,
+  };
+}
+
+function shareInviteId(fromUid: string, moduleKey: string, toEmailLower: string) {
+  return `${fromUid}__${moduleKey}__${toEmailLower}`;
 }
 
 let testEnv: RulesTestEnvironment;
@@ -79,11 +108,12 @@ function authedDb(uid: string, email: string, emailVerified = true) {
     .firestore();
 }
 
-describe('firestore.rules (ADR-0003 invite-only & module sharing)', () => {
+describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module sharing)', () => {
   it('hard-denies unauthenticated and unverified users everywhere', async () => {
     const anonDb = testEnv.unauthenticatedContext().firestore();
     await assertFails(getDoc(doc(anonDb, 'invites', UNINVITED_EMAIL)));
     await assertFails(getDoc(doc(anonDb, 'users', OWNER_UID, 'expenses', 'exp-1')));
+    await assertFails(getDocs(collection(anonDb, 'shareInvites')));
 
     const unverifiedDb = authedDb(OWNER_UID, OWNER_EMAIL, false);
     await assertFails(getDoc(doc(unverifiedDb, 'users', OWNER_UID, 'expenses', 'exp-1')));
@@ -92,10 +122,8 @@ describe('firestore.rules (ADR-0003 invite-only & module sharing)', () => {
   it('hard-denies uninvited users from listing invites, activating membership, or reading/writing data', async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
-      await setDoc(doc(db, 'invites', EDITOR_EMAIL), {
-        emailLower: EDITOR_EMAIL,
-        targetOwnerUid: OWNER_UID,
-        modules: { expenses: 'editor' },
+      await setDoc(doc(db, 'invites', ALICE_EMAIL), {
+        emailLower: ALICE_EMAIL,
         invitedByUid: OWNER_UID,
         createdAt: NOW,
       });
@@ -104,33 +132,16 @@ describe('firestore.rules (ADR-0003 invite-only & module sharing)', () => {
 
     const strangerDb = authedDb(UNINVITED_UID, UNINVITED_EMAIL);
 
-    // Self invite check returns empty doc cleanly (get allowed only for own lowercase email)
+    // Self invite lookup succeeds (returns missing doc); reading others or listing fails
     await assertSucceeds(getDoc(doc(strangerDb, 'invites', UNINVITED_EMAIL)));
-    // Cannot read another user's invite or list invites
-    await assertFails(getDoc(doc(strangerDb, 'invites', EDITOR_EMAIL)));
+    await assertFails(getDoc(doc(strangerDb, 'invites', ALICE_EMAIL)));
     await assertFails(getDocs(collection(strangerDb, 'invites')));
 
-    // Cannot self-activate membership without invite
-    await assertFails(
-      setDoc(doc(strangerDb, 'members', UNINVITED_UID), {
-        uid: UNINVITED_UID,
-        email: UNINVITED_EMAIL,
-        status: 'active',
-        isolatedSpace: false,
-        sharedModules: {},
-        onboardedAt: NOW,
-        updatedAt: NOW,
-      }),
-    );
+    // Cannot self-activate without an invite
+    await assertFails(setDoc(doc(strangerDb, 'members', UNINVITED_UID), makeMember(UNINVITED_UID, UNINVITED_EMAIL)));
 
-    // Cannot read or write owner's expenses or own un-onboarded space
+    // Cannot read or write any expenses
     await assertFails(getDoc(doc(strangerDb, 'users', OWNER_UID, 'expenses', 'exp-1')));
-    await assertFails(
-      setDoc(
-        doc(strangerDb, 'users', OWNER_UID, 'expenses', 'exp-2'),
-        makeExpense('exp-2', UNINVITED_UID),
-      ),
-    );
     await assertFails(
       setDoc(
         doc(strangerDb, 'users', UNINVITED_UID, 'expenses', 'exp-self'),
@@ -139,190 +150,242 @@ describe('firestore.rules (ADR-0003 invite-only & module sharing)', () => {
     );
   });
 
-  it('allows invited user first-login activation with exact role and blocks privilege escalation', async () => {
+  it('restricts /invites management to Super-Admin and atomically deletes invite on first sign-in', async () => {
     const ownerDb = authedDb(OWNER_UID, OWNER_EMAIL);
 
+    // Super-Admin writes pure app allowlist invite (no modules)
     await assertSucceeds(
-      setDoc(doc(ownerDb, 'invites', VIEWER_EMAIL), {
-        emailLower: VIEWER_EMAIL,
-        targetOwnerUid: OWNER_UID,
-        modules: { expenses: 'viewer' },
+      setDoc(doc(ownerDb, 'invites', ALICE_EMAIL), {
+        emailLower: ALICE_EMAIL,
         invitedByUid: OWNER_UID,
         createdAt: NOW,
       }),
     );
 
-    const viewerDb = authedDb(VIEWER_UID, VIEWER_EMAIL);
+    const aliceDb = authedDb(ALICE_UID, ALICE_EMAIL);
 
-    // Attempting to escalate viewer -> editor during activation MUST fail
-    await assertFails(
-      setDoc(doc(viewerDb, 'members', VIEWER_UID), {
-        uid: VIEWER_UID,
-        email: VIEWER_EMAIL,
-        status: 'active',
-        isolatedSpace: false,
-        sharedModules: { expenses: { ownerUid: OWNER_UID, role: 'editor' } },
-        onboardedAt: NOW,
-        updatedAt: NOW,
-      }),
-    );
-    await assertFails(
-      setDoc(doc(viewerDb, 'users', OWNER_UID, 'moduleGrants', VIEWER_UID), {
-        granteeUid: VIEWER_UID,
-        email: VIEWER_EMAIL,
-        modules: { expenses: 'editor' },
-        grantedByUid: OWNER_UID,
-        createdAt: NOW,
-        updatedAt: NOW,
-      }),
-    );
+    // Deleting invite WITHOUT creating active member doc MUST fail
+    await assertFails(deleteDoc(doc(aliceDb, 'invites', ALICE_EMAIL)));
 
-    // Exact match to invite succeeds
-    await assertSucceeds(
-      setDoc(doc(viewerDb, 'members', VIEWER_UID), {
-        uid: VIEWER_UID,
-        email: VIEWER_EMAIL,
-        status: 'active',
-        isolatedSpace: false,
-        sharedModules: { expenses: { ownerUid: OWNER_UID, role: 'viewer' } },
-        onboardedAt: NOW,
-        updatedAt: NOW,
+    // Forging invitedAt audit timestamp during activation MUST fail
+    const forgedBatch = writeBatch(aliceDb);
+    forgedBatch.set(
+      doc(aliceDb, 'members', ALICE_UID),
+      makeMember(ALICE_UID, ALICE_EMAIL, 'active', {
+        invitedByUid: OWNER_UID,
+        invitedAt: '2020-01-01T00:00:00.000Z',
       }),
     );
-    await assertSucceeds(
-      setDoc(doc(viewerDb, 'users', OWNER_UID, 'moduleGrants', VIEWER_UID), {
-        granteeUid: VIEWER_UID,
-        email: VIEWER_EMAIL,
-        modules: { expenses: 'viewer' },
-        grantedByUid: OWNER_UID,
+    forgedBatch.delete(doc(aliceDb, 'invites', ALICE_EMAIL));
+    await assertFails(forgedBatch.commit());
+
+    // Atomic activation copying invite audit fields to members/{uid} AND deleting invites/{email} succeeds
+    const activationBatch = writeBatch(aliceDb);
+    activationBatch.set(doc(aliceDb, 'members', ALICE_UID), makeMember(ALICE_UID, ALICE_EMAIL));
+    activationBatch.delete(doc(aliceDb, 'invites', ALICE_EMAIL));
+    await assertSucceeds(activationBatch.commit());
+
+    // Invite is now gone
+    const inviteAfter = await getDoc(doc(ownerDb, 'invites', ALICE_EMAIL));
+    expect(inviteAfter.exists()).toBe(false);
+
+    // Active non-admin member CANNOT create/list/delete app invites or list other members
+    await assertFails(
+      setDoc(doc(aliceDb, 'invites', BOB_EMAIL), {
+        emailLower: BOB_EMAIL,
+        invitedByUid: ALICE_UID,
         createdAt: NOW,
-        updatedAt: NOW,
       }),
     );
+    await assertFails(getDocs(collection(aliceDb, 'invites')));
+    await assertFails(getDocs(collection(aliceDb, 'members')));
+
+    // Active member automatically owns their own independent expenses space
+    await assertSucceeds(
+      setDoc(doc(aliceDb, 'users', ALICE_UID, 'expenses', 'exp-a1'), makeExpense('exp-a1', ALICE_UID)),
+    );
+    await assertSucceeds(deleteDoc(doc(aliceDb, 'users', ALICE_UID, 'expenses', 'exp-a1')));
+    // Cannot read owner's expenses without a share
+    await assertFails(getDoc(doc(aliceDb, 'users', OWNER_UID, 'expenses', 'exp-1')));
   });
 
-  it('grants full access to Owner, read+write to Editor, read-only to Viewer, and denies non-granted collections', async () => {
+  it('supports peer-to-peer share offer, opt-in accept, tamper rejection, editor/viewer enforcement, and leave', async () => {
     const ownerDb = authedDb(OWNER_UID, OWNER_EMAIL);
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', ALICE_UID), makeMember(ALICE_UID, ALICE_EMAIL)));
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', BOB_UID), makeMember(BOB_UID, BOB_EMAIL)));
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', CHARLIE_UID), makeMember(CHARLIE_UID, CHARLIE_EMAIL)));
 
-    // Seed owner expense + editor & viewer grants
+    const aliceDb = authedDb(ALICE_UID, ALICE_EMAIL);
+    const bobDb = authedDb(BOB_UID, BOB_EMAIL);
+    const charlieDb = authedDb(CHARLIE_UID, CHARLIE_EMAIL);
+
+    // Alice creates an expense in her own space
     await assertSucceeds(
-      setDoc(doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-1'), makeExpense('exp-1', OWNER_UID)),
+      setDoc(doc(aliceDb, 'users', ALICE_UID, 'expenses', 'exp-1'), makeExpense('exp-1', ALICE_UID)),
     );
-    await assertSucceeds(
-      setDoc(doc(ownerDb, 'members', EDITOR_UID), {
-        uid: EDITOR_UID,
-        email: EDITOR_EMAIL,
-        status: 'active',
-        isolatedSpace: false,
-        sharedModules: { expenses: { ownerUid: OWNER_UID, role: 'editor' } },
-        onboardedAt: NOW,
-        updatedAt: NOW,
-      }),
-    );
-    await assertSucceeds(
-      setDoc(doc(ownerDb, 'users', OWNER_UID, 'moduleGrants', EDITOR_UID), {
-        granteeUid: EDITOR_UID,
-        email: EDITOR_EMAIL,
-        modules: { expenses: 'editor' },
-        grantedByUid: OWNER_UID,
-        createdAt: NOW,
-        updatedAt: NOW,
-      }),
-    );
-    await assertSucceeds(
-      setDoc(doc(ownerDb, 'members', VIEWER_UID), {
-        uid: VIEWER_UID,
-        email: VIEWER_EMAIL,
-        status: 'active',
-        isolatedSpace: false,
-        sharedModules: { expenses: { ownerUid: OWNER_UID, role: 'viewer' } },
-        onboardedAt: NOW,
-        updatedAt: NOW,
-      }),
-    );
-    await assertSucceeds(
-      setDoc(doc(ownerDb, 'users', OWNER_UID, 'moduleGrants', VIEWER_UID), {
-        granteeUid: VIEWER_UID,
-        email: VIEWER_EMAIL,
-        modules: { expenses: 'viewer' },
-        grantedByUid: OWNER_UID,
+
+    // Alice cannot self-share
+    await assertFails(
+      setDoc(doc(aliceDb, 'shareInvites', shareInviteId(ALICE_UID, 'expenses', ALICE_EMAIL)), {
+        id: shareInviteId(ALICE_UID, 'expenses', ALICE_EMAIL),
+        fromUid: ALICE_UID,
+        fromEmail: ALICE_EMAIL,
+        fromDisplayName: 'Alice',
+        toEmailLower: ALICE_EMAIL,
+        toUid: null,
+        moduleKey: 'expenses',
+        role: 'editor',
+        status: 'pending',
         createdAt: NOW,
         updatedAt: NOW,
       }),
     );
 
-    const editorDb = authedDb(EDITOR_UID, EDITOR_EMAIL);
-    const viewerDb = authedDb(VIEWER_UID, VIEWER_EMAIL);
-
-    // Editor can read, create (with own createdByUid), and soft-delete/update
-    await assertSucceeds(getDoc(doc(editorDb, 'users', OWNER_UID, 'expenses', 'exp-1')));
+    // Alice offers Expenses (viewer) to Bob
+    const bobShareId = shareInviteId(ALICE_UID, 'expenses', BOB_EMAIL);
     await assertSucceeds(
-      setDoc(
-        doc(editorDb, 'users', OWNER_UID, 'expenses', 'exp-2'),
-        makeExpense('exp-2', EDITOR_UID),
-      ),
+      setDoc(doc(aliceDb, 'shareInvites', bobShareId), {
+        id: bobShareId,
+        fromUid: ALICE_UID,
+        fromEmail: ALICE_EMAIL,
+        fromDisplayName: 'Alice',
+        toEmailLower: BOB_EMAIL,
+        toUid: null,
+        moduleKey: 'expenses',
+        role: 'viewer',
+        spaceName: 'Home Expenses',
+        status: 'pending',
+        createdAt: NOW,
+        updatedAt: NOW,
+      }),
+    );
+
+    // Recipient cannot tamper with spaceName when accepting
+    await assertFails(
+      updateDoc(doc(bobDb, 'shareInvites', bobShareId), {
+        status: 'accepted',
+        toUid: BOB_UID,
+        spaceName: 'Tampered Name',
+        updatedAt: NOW,
+      }),
+    );
+
+    // Charlie cannot see Alice -> Bob share invite
+    await assertFails(getDoc(doc(charlieDb, 'shareInvites', bobShareId)));
+
+    // Bob queries his incoming share invites
+    const bobIncoming = await assertSucceeds(
+      getDocs(query(collection(bobDb, 'shareInvites'), where('toEmailLower', '==', BOB_EMAIL))),
+    );
+    expect(bobIncoming.size).toBe(1);
+
+    // Bob CANNOT escalate viewer -> editor while accepting
+    const forgedBatch = writeBatch(bobDb);
+    forgedBatch.update(doc(bobDb, 'shareInvites', bobShareId), {
+      status: 'accepted',
+      toUid: BOB_UID,
+      updatedAt: NOW,
+    });
+    forgedBatch.set(doc(bobDb, 'users', ALICE_UID, 'moduleGrants', BOB_UID), {
+      granteeUid: BOB_UID,
+      email: BOB_EMAIL,
+      modules: { expenses: 'editor' },
+      grantedByUid: ALICE_UID,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    await assertFails(forgedBatch.commit());
+
+    // Bob accepts with the exact offered 'viewer' role
+    const acceptBatch = writeBatch(bobDb);
+    acceptBatch.update(doc(bobDb, 'shareInvites', bobShareId), {
+      status: 'accepted',
+      toUid: BOB_UID,
+      updatedAt: NOW,
+    });
+    acceptBatch.set(doc(bobDb, 'users', ALICE_UID, 'moduleGrants', BOB_UID), {
+      granteeUid: BOB_UID,
+      email: BOB_EMAIL,
+      modules: { expenses: 'viewer' },
+      grantedByUid: ALICE_UID,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    acceptBatch.update(doc(bobDb, 'members', BOB_UID), {
+      sharedModules: {
+        expenses: { ownerUid: ALICE_UID, role: 'viewer', shareInviteId: bobShareId },
+      },
+      updatedAt: NOW,
+    });
+    await assertSucceeds(acceptBatch.commit());
+
+    // Bob (viewer) can read Alice's expense and list moduleGrants roster, but CANNOT write expenses or edit grants
+    await assertSucceeds(getDoc(doc(bobDb, 'users', ALICE_UID, 'expenses', 'exp-1')));
+    await assertSucceeds(getDocs(collection(bobDb, 'users', ALICE_UID, 'moduleGrants')));
+    // Unrelated Charlie CANNOT list Alice's moduleGrants roster
+    await assertFails(getDocs(collection(charlieDb, 'users', ALICE_UID, 'moduleGrants')));
+    await assertFails(
+      setDoc(doc(bobDb, 'users', ALICE_UID, 'expenses', 'exp-2'), makeExpense('exp-2', BOB_UID)),
+    );
+
+    // Alice upgrades Bob from viewer -> editor and updates the space display name
+    const upgradeBatch = writeBatch(aliceDb);
+    upgradeBatch.update(doc(aliceDb, 'users', ALICE_UID, 'moduleGrants', BOB_UID), {
+      modules: { expenses: 'editor' },
+      spaceNames: { expenses: 'Family Budget' },
+      updatedAt: NOW,
+    });
+    upgradeBatch.update(doc(aliceDb, 'shareInvites', bobShareId), {
+      role: 'editor',
+      spaceName: 'Family Budget',
+      updatedAt: NOW,
+    });
+    await assertSucceeds(upgradeBatch.commit());
+
+    // Bob (editor) can now create and soft-delete, but cannot spoof createdByUid or hard-delete
+    await assertSucceeds(
+      setDoc(doc(bobDb, 'users', ALICE_UID, 'expenses', 'exp-2'), makeExpense('exp-2', BOB_UID)),
     );
     await assertSucceeds(
-      updateDoc(doc(editorDb, 'users', OWNER_UID, 'expenses', 'exp-2'), {
+      updateDoc(doc(bobDb, 'users', ALICE_UID, 'expenses', 'exp-2'), {
         deletedAt: NOW,
         updatedAt: NOW,
       }),
     );
-    // Editor cannot spoof createdByUid or hard-delete
     await assertFails(
-      setDoc(
-        doc(editorDb, 'users', OWNER_UID, 'expenses', 'exp-spoof'),
-        makeExpense('exp-spoof', OWNER_UID),
-      ),
+      setDoc(doc(bobDb, 'users', ALICE_UID, 'expenses', 'exp-spoof'), makeExpense('exp-spoof', ALICE_UID)),
     );
-    await assertFails(deleteDoc(doc(editorDb, 'users', OWNER_UID, 'expenses', 'exp-2')));
-    // Editor cannot access non-granted collections under owner space
-    await assertFails(getDoc(doc(editorDb, 'users', OWNER_UID, 'privateNotes', 'n-1')));
+    await assertFails(deleteDoc(doc(bobDb, 'users', ALICE_UID, 'expenses', 'exp-2')));
 
-    // Viewer can read granted module, cannot write
-    await assertSucceeds(getDoc(doc(viewerDb, 'users', OWNER_UID, 'expenses', 'exp-1')));
-    await assertFails(
-      setDoc(
-        doc(viewerDb, 'users', OWNER_UID, 'expenses', 'exp-v'),
-        makeExpense('exp-v', VIEWER_UID),
-      ),
-    );
-    await assertFails(
-      updateDoc(doc(viewerDb, 'users', OWNER_UID, 'expenses', 'exp-1'), {
-        updatedAt: NOW,
-      }),
+    // Bob leaves the share atomically
+    const leaveBatch = writeBatch(bobDb);
+    leaveBatch.delete(doc(bobDb, 'users', ALICE_UID, 'moduleGrants', BOB_UID));
+    leaveBatch.update(doc(bobDb, 'shareInvites', bobShareId), {
+      status: 'revoked',
+      updatedAt: NOW,
+    });
+    leaveBatch.update(doc(bobDb, 'members', BOB_UID), {
+      sharedModules: {},
+      updatedAt: NOW,
+    });
+    await assertSucceeds(leaveBatch.commit());
+
+    // Bob can no longer read Alice's expenses, but still owns his own personal space
+    await assertFails(getDoc(doc(bobDb, 'users', ALICE_UID, 'expenses', 'exp-1')));
+    await assertSucceeds(
+      setDoc(doc(bobDb, 'users', BOB_UID, 'expenses', 'exp-bob-1'), makeExpense('exp-bob-1', BOB_UID)),
     );
   });
 
-  it('isolates non-family onboarded users to their own space and blocks revoked members everywhere', async () => {
+  it('blocks revoked members everywhere even if stale grants exist and prevents self-unrevoke', async () => {
     const ownerDb = authedDb(OWNER_UID, OWNER_EMAIL);
 
     await assertSucceeds(
       setDoc(doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-1'), makeExpense('exp-1', OWNER_UID)),
     );
     await assertSucceeds(
-      setDoc(doc(ownerDb, 'members', ISOLATED_UID), {
-        uid: ISOLATED_UID,
-        email: ISOLATED_EMAIL,
-        status: 'active',
-        isolatedSpace: true,
-        sharedModules: {},
-        onboardedAt: NOW,
-        updatedAt: NOW,
-      }),
+      setDoc(doc(ownerDb, 'members', REVOKED_UID), makeMember(REVOKED_UID, REVOKED_EMAIL, 'revoked')),
     );
-    await assertSucceeds(
-      setDoc(doc(ownerDb, 'members', REVOKED_UID), {
-        uid: REVOKED_UID,
-        email: REVOKED_EMAIL,
-        status: 'revoked',
-        isolatedSpace: false,
-        sharedModules: {},
-        onboardedAt: NOW,
-        updatedAt: NOW,
-      }),
-    );
-    // Even if a stale grant doc existed, status == 'revoked' MUST still deny access
     await assertSucceeds(
       setDoc(doc(ownerDb, 'users', OWNER_UID, 'moduleGrants', REVOKED_UID), {
         granteeUid: REVOKED_UID,
@@ -334,28 +397,38 @@ describe('firestore.rules (ADR-0003 invite-only & module sharing)', () => {
       }),
     );
 
-    const isolatedDb = authedDb(ISOLATED_UID, ISOLATED_EMAIL);
-    await assertSucceeds(
-      setDoc(
-        doc(isolatedDb, 'users', ISOLATED_UID, 'expenses', 'exp-iso'),
-        makeExpense('exp-iso', ISOLATED_UID),
-      ),
-    );
-    await assertFails(getDoc(doc(isolatedDb, 'users', OWNER_UID, 'expenses', 'exp-1')));
-
     const revokedDb = authedDb(REVOKED_UID, REVOKED_EMAIL);
-    await assertFails(getDoc(doc(revokedDb, 'users', OWNER_UID, 'expenses', 'exp-1')));
+
+    // Cannot un-revoke self
     await assertFails(
-      setDoc(
-        doc(revokedDb, 'users', OWNER_UID, 'expenses', 'exp-rev'),
-        makeExpense('exp-rev', REVOKED_UID),
-      ),
+      updateDoc(doc(revokedDb, 'members', REVOKED_UID), {
+        status: 'active',
+        updatedAt: NOW,
+      }),
     );
+    // Denied on owner expenses, own expenses, and creating share invites
+    await assertFails(getDoc(doc(revokedDb, 'users', OWNER_UID, 'expenses', 'exp-1')));
     await assertFails(
       setDoc(
         doc(revokedDb, 'users', REVOKED_UID, 'expenses', 'exp-rev-self'),
         makeExpense('exp-rev-self', REVOKED_UID),
       ),
+    );
+    await assertFails(
+      setDoc(doc(revokedDb, 'shareInvites', shareInviteId(REVOKED_UID, 'expenses', ALICE_EMAIL)), {
+        id: shareInviteId(REVOKED_UID, 'expenses', ALICE_EMAIL),
+        fromUid: REVOKED_UID,
+        fromEmail: REVOKED_EMAIL,
+        fromDisplayName: 'Revoked',
+        toEmailLower: ALICE_EMAIL,
+        toUid: null,
+        moduleKey: 'expenses',
+        role: 'viewer',
+        spaceName: null,
+        status: 'pending',
+        createdAt: NOW,
+        updatedAt: NOW,
+      }),
     );
   });
 });

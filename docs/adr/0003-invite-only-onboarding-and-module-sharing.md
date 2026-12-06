@@ -4,7 +4,7 @@
 - **Date:** 2026-12-04
 - **Scope:** Repo-wide
 - **Related BoW:** [01-mobile-app-architecture-and-scaffold.md](../../apps/mobile/docs/bow/01-mobile-app-architecture-and-scaffold.md)
-- **Supersedes / Superseded By:** None
+- **Supersedes / Superseded By:** Partially superseded by [ADR-0004](0004-decoupled-invites-and-peer-module-sharing.md) (decoupled invites & peer-to-peer sharing)
 
 ## Context
 

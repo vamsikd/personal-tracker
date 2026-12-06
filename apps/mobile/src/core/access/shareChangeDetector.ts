@@ -2,13 +2,14 @@ import {
   KNOWN_MODULES,
   type MemberDoc,
   type ModuleKey,
+  type OutgoingSharesByModule,
   type ResolvedModuleAccess,
   type ShareChangeItem,
   type SharedModulesMap,
 } from './types';
 
 /**
- * Compares the previously acknowledged `sharedModules` snapshot against the latest server state.
+ * Compares the previously acknowledged `sharedModules` snapshot against the latest reconciled server state.
  * Returns `[]` on initial onboarding (`previous === null`) so first-time users do not see
  * a spurious mid-flight change dialog.
  */
@@ -57,25 +58,35 @@ export function detectShareChanges(
 }
 
 /**
- * Resolves the effective permission and target data space (`spaceOwnerUid`) for a module.
+ * Resolves the effective permission and target data space (`spaceOwnerUid`) for a module (ADR-0004).
+ * Every active member owns their personal `users/{callerUid}/*` space by default unless
+ * they have accepted a peer-to-peer share pointer for that module.
  */
 export function resolveModuleAccess(params: {
   callerUid: string;
   isOwner: boolean;
   member: MemberDoc | null;
   moduleKey: ModuleKey;
+  outgoingShares?: OutgoingSharesByModule;
 }): ResolvedModuleAccess {
-  const { callerUid, isOwner, member, moduleKey } = params;
+  const { callerUid, isOwner, member, moduleKey, outgoingShares } = params;
 
-  if (isOwner) {
+  if (!member) {
+    if (isOwner) {
+      return {
+        permission: 'owner',
+        spaceOwnerUid: callerUid,
+        isSharedSpace: false,
+      };
+    }
     return {
-      permission: 'owner',
+      permission: 'none',
       spaceOwnerUid: callerUid,
       isSharedSpace: false,
     };
   }
 
-  if (!member || member.status !== 'active') {
+  if (member.status !== 'active') {
     return {
       permission: 'none',
       spaceOwnerUid: callerUid,
@@ -84,24 +95,29 @@ export function resolveModuleAccess(params: {
   }
 
   const sharedPointer = member.sharedModules[moduleKey];
-  if (sharedPointer) {
+  if (sharedPointer && sharedPointer.ownerUid !== callerUid) {
     return {
       permission: sharedPointer.role,
       spaceOwnerUid: sharedPointer.ownerUid,
-      isSharedSpace: sharedPointer.ownerUid !== callerUid,
+      isSharedSpace: true,
+      ownerEmail: sharedPointer.ownerEmail,
+      shareInviteId: sharedPointer.shareInviteId,
+      spaceName: sharedPointer.spaceName,
     };
   }
 
-  if (member.isolatedSpace) {
+  const outgoingSummary = outgoingShares?.[moduleKey];
+  if (outgoingSummary && outgoingSummary.activeCount > 0) {
     return {
       permission: 'owner',
       spaceOwnerUid: callerUid,
-      isSharedSpace: false,
+      isSharedSpace: true,
+      spaceName: outgoingSummary.spaceName,
     };
   }
 
   return {
-    permission: 'none',
+    permission: 'owner',
     spaceOwnerUid: callerUid,
     isSharedSpace: false,
   };

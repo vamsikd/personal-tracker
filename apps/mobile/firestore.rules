@@ -2,7 +2,7 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Opaque Firebase Auth UID of the Owner (Admin). Never place personal email addresses here.
+    // Opaque Firebase Auth UID of the Super-Admin (Owner). Never place personal email addresses here.
     function ownerUid() {
       return '1BBADogOLYOhQlWPBLuklLaRqAD3';
     }
@@ -26,29 +26,32 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/members/$(uid)).data.status == 'active';
     }
 
+    function isTenantOwner(targetOwnerUid) {
+      return isSignedIn() && (
+        (isOwner() && targetOwnerUid == ownerUid())
+        || (request.auth.uid == targetOwnerUid && isActiveMember(targetOwnerUid))
+      );
+    }
+
+    function isKnownModule(moduleKey) {
+      return moduleKey in ['expenses'];
+    }
+
+    function isShareRole(role) {
+      return role in ['viewer', 'editor'];
+    }
+
     function hasValidInvite() {
       return isSignedIn()
         && exists(/databases/$(database)/documents/invites/$(callerEmailLower()));
     }
 
-    function callerInvite() {
-      return get(/databases/$(database)/documents/invites/$(callerEmailLower())).data;
+    function expectedShareInviteId(fromUid, moduleKey, toEmailLower) {
+      return fromUid + '__' + moduleKey + '__' + toEmailLower;
     }
 
-    function validSharedModulesForInvite(sharedModules, invite) {
-      return (invite.targetOwnerUid == null && sharedModules.keys().size() == 0)
-        || (
-          invite.targetOwnerUid is string
-          && sharedModules.keys().hasOnly(invite.modules.keys())
-          && sharedModules.keys().hasAll(invite.modules.keys())
-          && (
-            !('expenses' in invite.modules)
-            || (
-              sharedModules.expenses.ownerUid == invite.targetOwnerUid
-              && sharedModules.expenses.role == invite.modules.expenses
-            )
-          )
-        );
+    function callerInvite() {
+      return get(/databases/$(database)/documents/invites/$(callerEmailLower())).data;
     }
 
     function validMemberActivation(uid) {
@@ -59,33 +62,204 @@ service cloud.firestore {
           'uid',
           'email',
           'status',
-          'isolatedSpace',
           'sharedModules',
+          'invitedByUid',
+          'invitedAt',
           'onboardedAt',
           'updatedAt'
         ])
+        && !('isolatedSpace' in request.resource.data)
         && request.resource.data.uid == uid
         && request.resource.data.email == callerEmailLower()
         && request.resource.data.status == 'active'
-        && request.resource.data.isolatedSpace == (callerInvite().targetOwnerUid == null)
-        && validSharedModulesForInvite(request.resource.data.sharedModules, callerInvite());
+        && request.resource.data.sharedModules is map
+        && request.resource.data.sharedModules.keys().size() == 0
+        && request.resource.data.invitedByUid == callerInvite().invitedByUid
+        && request.resource.data.invitedAt == callerInvite().createdAt;
     }
 
-    function validGrantActivation(targetOwnerUid, granteeUid) {
+    function validMemberSelfUpdate(uid) {
+      return isSignedIn()
+        && request.auth.uid == uid
+        && isActiveMember(uid)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.get('invitedByUid', null) == resource.data.get('invitedByUid', null)
+        && request.resource.data.get('invitedAt', null) == resource.data.get('invitedAt', null)
+        && request.resource.data.onboardedAt == resource.data.onboardedAt
+        && request.resource.data.sharedModules is map
+        && request.resource.data.updatedAt is string;
+    }
+
+    function validOptionalSpaceName(data) {
+      return !('spaceName' in data)
+        || data.spaceName == null
+        || (data.spaceName is string && data.spaceName.size() <= 40);
+    }
+
+    function validShareInviteCreate(shareId) {
+      return isSignedIn()
+        && isActiveMember(request.auth.uid)
+        && request.resource.data.keys().hasAll([
+          'id',
+          'fromUid',
+          'fromEmail',
+          'toEmailLower',
+          'toUid',
+          'moduleKey',
+          'role',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && validOptionalSpaceName(request.resource.data)
+        && request.resource.data.id == shareId
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.fromEmail == callerEmailLower()
+        && request.resource.data.toEmailLower is string
+        && request.resource.data.toEmailLower != callerEmailLower()
+        && request.resource.data.toUid == null
+        && isKnownModule(request.resource.data.moduleKey)
+        && isShareRole(request.resource.data.role)
+        && request.resource.data.status == 'pending'
+        && shareId == expectedShareInviteId(
+          request.resource.data.fromUid,
+          request.resource.data.moduleKey,
+          request.resource.data.toEmailLower
+        )
+        && request.resource.data.createdAt is string
+        && request.resource.data.updatedAt is string;
+    }
+
+    function validShareInviteSenderUpdate(shareId) {
+      return isSignedIn()
+        && isActiveMember(request.auth.uid)
+        && resource.data.fromUid == request.auth.uid
+        && request.resource.data.id == shareId
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.fromUid == resource.data.fromUid
+        && request.resource.data.fromEmail == resource.data.fromEmail
+        && request.resource.data.toEmailLower == resource.data.toEmailLower
+        && request.resource.data.moduleKey == resource.data.moduleKey
+        && request.resource.data.createdAt == resource.data.createdAt
+        && validOptionalSpaceName(request.resource.data)
+        && isShareRole(request.resource.data.role)
+        && request.resource.data.updatedAt is string
+        && (
+          // Update role while keeping status and recipient unchanged
+          (
+            request.resource.data.status == resource.data.status
+            && request.resource.data.toUid == resource.data.toUid
+          )
+          // Revoke a pending or accepted share
+          || (
+            resource.data.status in ['pending', 'accepted']
+            && request.resource.data.status == 'revoked'
+            && request.resource.data.toUid == resource.data.toUid
+          )
+          // Re-offer a previously declined or revoked share
+          || (
+            resource.data.status in ['declined', 'revoked']
+            && request.resource.data.status == 'pending'
+            && request.resource.data.toUid == null
+          )
+        );
+    }
+
+    function validShareInviteRecipientUpdate(shareId) {
+      return isSignedIn()
+        && isActiveMember(request.auth.uid)
+        && resource.data.toEmailLower == callerEmailLower()
+        && request.resource.data.id == shareId
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.fromUid == resource.data.fromUid
+        && request.resource.data.fromEmail == resource.data.fromEmail
+        && request.resource.data.fromDisplayName == resource.data.fromDisplayName
+        && request.resource.data.toEmailLower == resource.data.toEmailLower
+        && request.resource.data.moduleKey == resource.data.moduleKey
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.get('spaceName', null) == resource.data.get('spaceName', null)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt is string
+        && (
+          // Accept or decline a pending offer
+          (
+            resource.data.status == 'pending'
+            && request.resource.data.status in ['accepted', 'declined']
+            && request.resource.data.toUid == request.auth.uid
+          )
+          // Leave an accepted share
+          || (
+            resource.data.status == 'accepted'
+            && resource.data.toUid == request.auth.uid
+            && request.resource.data.status == 'revoked'
+            && request.resource.data.toUid == request.auth.uid
+          )
+        );
+    }
+
+    function hasAcceptedShareOffer(targetOwnerUid, granteeUid, moduleKey, expectedRole) {
+      let shareId = expectedShareInviteId(targetOwnerUid, moduleKey, callerEmailLower());
+      let beforePath = /databases/$(database)/documents/shareInvites/$(shareId);
+      return exists(beforePath)
+        && get(beforePath).data.status == 'pending'
+        && get(beforePath).data.fromUid == targetOwnerUid
+        && get(beforePath).data.toEmailLower == callerEmailLower()
+        && get(beforePath).data.moduleKey == moduleKey
+        && get(beforePath).data.role == expectedRole
+        && getAfter(beforePath).data.status == 'accepted'
+        && getAfter(beforePath).data.toUid == granteeUid;
+    }
+
+    function validShareGrantCreate(targetOwnerUid, granteeUid) {
       return isSignedIn()
         && request.auth.uid == granteeUid
-        && hasValidInvite()
-        && callerInvite().targetOwnerUid == targetOwnerUid
+        && isActiveMember(granteeUid)
+        && targetOwnerUid != granteeUid
         && request.resource.data.granteeUid == granteeUid
         && request.resource.data.email == callerEmailLower()
-        && request.resource.data.grantedByUid == callerInvite().invitedByUid
-        && request.resource.data.modules == callerInvite().modules;
+        && request.resource.data.grantedByUid == targetOwnerUid
+        && request.resource.data.modules is map
+        && request.resource.data.modules.keys().hasOnly(['expenses'])
+        && request.resource.data.modules.keys().size() == 1
+        && hasAcceptedShareOffer(
+          targetOwnerUid,
+          granteeUid,
+          'expenses',
+          request.resource.data.modules.expenses
+        );
+    }
+
+    function validShareGrantUpdate(targetOwnerUid, granteeUid) {
+      return isSignedIn()
+        && request.auth.uid == granteeUid
+        && isActiveMember(granteeUid)
+        && targetOwnerUid != granteeUid
+        && request.resource.data.granteeUid == resource.data.granteeUid
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.grantedByUid == resource.data.grantedByUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.modules is map
+        && request.resource.data.modules.keys().hasOnly(['expenses'])
+        && (
+          !('expenses' in request.resource.data.modules)
+          || (
+            'expenses' in resource.data.modules
+            && request.resource.data.modules.expenses == resource.data.modules.expenses
+          )
+          || hasAcceptedShareOffer(
+            targetOwnerUid,
+            granteeUid,
+            'expenses',
+            request.resource.data.modules.expenses
+          )
+        );
     }
 
     function hasModuleRead(targetOwnerUid, moduleKey) {
       return isSignedIn() && (
-        (isOwner() && targetOwnerUid == ownerUid())
-        || (request.auth.uid == targetOwnerUid && isActiveMember(targetOwnerUid))
+        isTenantOwner(targetOwnerUid)
         || (
           isActiveMember(request.auth.uid)
           && exists(/databases/$(database)/documents/users/$(targetOwnerUid)/moduleGrants/$(request.auth.uid))
@@ -96,8 +270,7 @@ service cloud.firestore {
 
     function hasModuleWrite(targetOwnerUid, moduleKey) {
       return isSignedIn() && (
-        (isOwner() && targetOwnerUid == ownerUid())
-        || (request.auth.uid == targetOwnerUid && isActiveMember(targetOwnerUid))
+        isTenantOwner(targetOwnerUid)
         || (
           isActiveMember(request.auth.uid)
           && exists(/databases/$(database)/documents/users/$(targetOwnerUid)/moduleGrants/$(request.auth.uid))
@@ -126,17 +299,55 @@ service cloud.firestore {
         && request.resource.data.schemaVersion >= resource.data.schemaVersion;
     }
 
-    // Invite allowlist (runtime-only; listing/enumeration is strictly Owner-only)
+    // Super-Admin one-time app onboarding allowlist (auto-deleted atomically on first sign-in)
     match /invites/{emailLower} {
       allow read, write: if isOwner();
       allow get: if isSignedIn() && emailLower == callerEmailLower();
+      allow delete: if isSignedIn()
+        && emailLower == callerEmailLower()
+        && existsAfter(/databases/$(database)/documents/members/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.status == 'active';
     }
 
-    // Active / revoked members directory
+    // Active / revoked members directory (each active member owns users/{uid}/* by default)
     match /members/{uid} {
       allow read, write: if isOwner();
       allow get: if isSignedIn() && request.auth.uid == uid;
       allow create: if validMemberActivation(uid);
+      allow update: if validMemberSelfUpdate(uid);
+    }
+
+    // Peer-to-peer module share offers (scoped to sender or addressed recipient only)
+    match /shareInvites/{shareId} {
+      allow get: if isOwner()
+        || (
+          isSignedIn()
+          && isActiveMember(request.auth.uid)
+          && (
+            resource == null
+            || resource.data.fromUid == request.auth.uid
+            || resource.data.toEmailLower == callerEmailLower()
+          )
+        );
+      allow list: if isOwner()
+        || (
+          isSignedIn()
+          && isActiveMember(request.auth.uid)
+          && (
+            resource.data.fromUid == request.auth.uid
+            || resource.data.toEmailLower == callerEmailLower()
+          )
+        );
+      allow create: if validShareInviteCreate(shareId);
+      allow update: if isOwner()
+        || validShareInviteSenderUpdate(shareId)
+        || validShareInviteRecipientUpdate(shareId);
+      allow delete: if isOwner()
+        || (
+          isSignedIn()
+          && isActiveMember(request.auth.uid)
+          && resource.data.fromUid == request.auth.uid
+        );
     }
 
     // Per-owner module grants & module collections
@@ -144,16 +355,22 @@ service cloud.firestore {
       allow read, write: if false;
 
       match /moduleGrants/{granteeUid} {
-        allow read, write: if isOwner() && targetOwnerUid == ownerUid();
+        allow read, write: if isTenantOwner(targetOwnerUid);
+        allow read: if isSignedIn()
+          && isActiveMember(request.auth.uid)
+          && exists(/databases/$(database)/documents/users/$(targetOwnerUid)/moduleGrants/$(request.auth.uid));
+        allow delete: if isOwner()
+          || (isSignedIn() && request.auth.uid == granteeUid && isActiveMember(granteeUid));
         allow get: if isSignedIn() && request.auth.uid == granteeUid;
-        allow create: if validGrantActivation(targetOwnerUid, granteeUid);
+        allow create: if validShareGrantCreate(targetOwnerUid, granteeUid);
+        allow update: if validShareGrantUpdate(targetOwnerUid, granteeUid);
       }
 
       match /expenses/{docId} {
         allow read: if hasModuleRead(targetOwnerUid, 'expenses');
         allow create: if hasModuleWrite(targetOwnerUid, 'expenses') && validBaseEntityCreate(docId);
         allow update: if hasModuleWrite(targetOwnerUid, 'expenses') && validBaseEntityUpdate();
-        allow delete: if isOwner() && targetOwnerUid == ownerUid();
+        allow delete: if isTenantOwner(targetOwnerUid);
       }
     }
 

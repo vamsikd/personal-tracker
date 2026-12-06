@@ -25,12 +25,12 @@ sequenceDiagram
   Auth-->>App: Firebase User (uid, email)
   App->>FS: Read members/{uid}
   alt Already onboarded
-    FS-->>App: Active member + module grants
+    FS-->>App: Active member (own users/{uid}/* + accepted shares)
   else First login
     App->>FS: Read invites/{emailLower} (self-only rule)
     alt Invite exists
-      App->>FS: Activate members/{uid} + moduleGrants/{uid}
-      FS-->>App: Access granted (viewer / editor per module)
+      App->>FS: Atomic batch: create members/{uid} + delete invites/{emailLower}
+      FS-->>App: Active member (own independent users/{uid}/* workspace)
     else No invite
       FS-->>App: Not found (all other paths hard-denied)
       App-->>User: Show "Reach out to get onboarded first"
@@ -39,16 +39,18 @@ sequenceDiagram
 ```
 
 - **Identity Provider:** Google Sign-In via Firebase Authentication (`email_verified == true` required by rules).
-- **Admin Pin (`OWNER_UID`) & Zero PII in Git:** Only the opaque `OWNER_UID` is pinned in tracked `firestore.rules`. Invited family Gmail addresses are stored **only inside Firestore documents at runtime** (`invites/{emailLower}`), never in tracked rules or source files.
-- **Invite-Only Onboarding Gate:** Uninvited Google accounts can read only their own `invites/{emailLower}` check (which does not exist) and are **hard-denied** from reading or writing any other collection—preventing Spark quota abuse and showing a friendly "reach out to get onboarded" screen.
-- **Google-Doc-Style Per-Module Sharing (`users/{ownerUid}/moduleGrants/{granteeUid}`):**
-  - All module data lives under `users/{ownerUid}/<collection>/{id}`.
-  - Rules deny by default and allow access only when:
-    - **Owner:** `request.auth.uid == ownerUid` (full read/write + exclusive admin control over invites and grants), OR
-    - **Granted Member:** `moduleGrants/{request.auth.uid}` grants `'viewer'` (read-only) or `'editor'` (read + add/edit/soft-delete) for that specific module key.
-  - Modules not listed in a member's grant doc are hidden in UI and hard-denied in rules.
+- **Super-Admin Pin (`OWNER_UID`) & Zero PII in Git:** Only the opaque `OWNER_UID` is pinned in tracked `firestore.rules`. Invited Gmail addresses are stored **only inside Firestore documents at runtime** (`invites/{emailLower}`), never in tracked rules or source files.
+- **Super-Admin One-Time Invite Gate (`/invites/{emailLower}`):** Only `OWNER_UID` can create, list, or delete app invites (**Settings → Invites & Members**, hidden from non-admin users). Uninvited Google accounts can read only their own `invites/{emailLower}` check (which does not exist) and are **hard-denied** from all other collections. On first sign-in, the invited user atomically creates `members/{uid}` and deletes `invites/{emailLower}` (enforced by `existsAfter` in rules).
+- **Independent Personal Space by Default:** Every active member (`members/{uid}.status == 'active'`) automatically owns their own isolated data paths under `users/{uid}/<collection>/{id}` and manages their own `users/{uid}/moduleGrants/*`.
+- **Peer-to-Peer Opt-In Module Sharing (`/shareInvites/{shareId}` → `users/{ownerUid}/moduleGrants/{granteeUid}`):**
+  - Any active member can offer to share one of their modules (`viewer` or `editor`) via **Settings → Module Sharing** by creating a `/shareInvites/{fromUid}__{moduleKey}__{toEmailLower}` document—without needing read access to `/members`.
+  - Recipients read only incoming offers addressed to their own verified email (`toEmailLower == callerEmailLower()`). Tapping **Accept** atomically updates the `shareInvite` to `'accepted'` and writes `users/{fromUid}/moduleGrants/{granteeUid}` (server-validated against the pending offer so roles cannot be forged).
+  - Rules deny by default and allow module access only when:
+    - **Tenant Owner:** `request.auth.uid == targetOwnerUid` (and active member or `OWNER_UID`), OR
+    - **Granted Member:** `users/{targetOwnerUid}/moduleGrants/{request.auth.uid}` grants `'viewer'` (read-only) or `'editor'` (read + add/edit/soft-delete) for that specific module key.
+  - Sharers can change roles or revoke grants directly; recipients can leave a shared module anytime and return to their untouched personal `users/{theirUid}/<collection>` space.
 - **Field & Type Validation in Rules:** With no backend in Phase 1, rules are the only server-side validation—check required keys, types (e.g., `amountPaise is int`), and immutable fields (`id`, `createdByUid`, `createdAt`) on writes.
-- **Rules Are Tested:** Every rules change must pass `@firebase/rules-unit-testing` suites against the local emulator covering uninvited deny, invited activation, owner allow, editor allow, viewer read-only (write deny), non-granted module deny, and revoked member deny.
+- **Rules Are Tested:** Every rules change must pass `@firebase/rules-unit-testing` suites against the local emulator covering uninvited deny, non-admin invite deny, invited activation + invite auto-delete, independent member isolation, peer-to-peer share offer/accept/tamper-reject, editor allow, viewer read-only (write deny), leave/revoke, and revoked member deny.
 
 ## 3. Phase 2 Backend Security (`apps/api` on Cloud Run + Neon Postgres)
 

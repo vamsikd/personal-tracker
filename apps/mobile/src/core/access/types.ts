@@ -1,19 +1,32 @@
 import type { ModulePermission } from '@/core/domain';
+import { KNOWN_MODULES, MODULE_LABELS, type ModuleKey } from '@/core/modules';
 
-export const KNOWN_MODULES = ['expenses'] as const;
-export type ModuleKey = (typeof KNOWN_MODULES)[number];
-
-export const MODULE_LABELS: Record<ModuleKey, string> = {
-  expenses: 'Expense Tracker',
-};
+export { KNOWN_MODULES, MODULE_LABELS, type ModuleKey };
 
 export type ShareRole = 'viewer' | 'editor';
 export type MemberStatus = 'active' | 'revoked';
+export type ShareInviteStatus = 'pending' | 'accepted' | 'declined' | 'revoked';
 
 export interface SharedModulePointer {
   ownerUid: string;
   role: ShareRole;
+  shareInviteId?: string;
+  ownerEmail?: string;
+  spaceName?: string;
 }
+
+export interface OutgoingShareSummary {
+  activeCount: number;
+  spaceName?: string;
+}
+
+export interface SharedModuleMemberEntry {
+  uid: string;
+  email: string;
+  role: ShareRole;
+}
+
+export type OutgoingSharesByModule = Partial<Record<ModuleKey, OutgoingShareSummary>>;
 
 export type SharedModulesMap = Partial<Record<ModuleKey, SharedModulePointer>>;
 export type ModuleRolesMap = Partial<Record<ModuleKey, ShareRole>>;
@@ -23,18 +36,32 @@ export interface MemberDoc {
   email: string;
   displayName: string | null;
   status: MemberStatus;
-  isolatedSpace: boolean;
   sharedModules: SharedModulesMap;
+  invitedByUid: string | null;
+  invitedAt: string | null;
   onboardedAt: string;
   updatedAt: string;
 }
 
 export interface InviteDoc {
   emailLower: string;
-  targetOwnerUid: string | null;
-  modules: ModuleRolesMap;
   invitedByUid: string;
   createdAt: string;
+}
+
+export interface ShareInviteDoc {
+  id: string;
+  fromUid: string;
+  fromEmail: string;
+  fromDisplayName: string | null;
+  toEmailLower: string;
+  toUid: string | null;
+  moduleKey: ModuleKey;
+  role: ShareRole;
+  spaceName: string | null;
+  status: ShareInviteStatus;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ModuleGrantDoc {
@@ -62,4 +89,7 @@ export interface ResolvedModuleAccess {
   permission: ModulePermission;
   spaceOwnerUid: string;
   isSharedSpace: boolean;
+  ownerEmail?: string;
+  shareInviteId?: string;
+  spaceName?: string;
 }

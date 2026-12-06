@@ -153,7 +153,7 @@ export function AppDrawer({
             <ProfileRow
               name={user?.displayName}
               email={user?.email}
-              badgeLabel={isOwner ? 'Owner' : 'Member'}
+              badgeLabel={isOwner ? 'Admin' : 'Member'}
               badgeVariant={isOwner ? 'primary' : 'default'}
               avatarSize="sm"
             />
@@ -173,8 +173,10 @@ export function AppDrawer({
             ) : (
               visibleModules.map((mod) => {
                 const selected = mod.key === activeModule;
+                const access = getModuleAccess(mod.key);
                 const modeMeta = getWorkspaceModeMeta(
-                  resolveWorkspaceMode(getModuleAccess(mod.key)),
+                  resolveWorkspaceMode(access),
+                  access.spaceName,
                 );
                 const Icon = mod.Icon;
 
@@ -221,14 +223,14 @@ export function AppDrawer({
                         >
                           {mod.title}
                         </Text>
-                        {modeMeta.isFamily ? (
+                        {modeMeta.isShared ? (
                           <Users size={15} color={modeIconColor} />
                         ) : (
                           <User size={15} color={modeIconColor} />
                         )}
                       </View>
                       <Text variant="caption" numberOfLines={1}>
-                        {modeMeta.isFamily ? modeMeta.label : mod.subtitle}
+                        {modeMeta.isShared ? modeMeta.label : mod.subtitle}
                       </Text>
                     </View>
                   </Pressable>
@@ -254,7 +256,7 @@ export function AppDrawer({
                 <Text variant="body" className="font-medium">
                   Settings
                 </Text>
-                <Text variant="caption">Appearance & family access</Text>
+                <Text variant="caption">Appearance, invites & sharing</Text>
               </View>
               <ChevronRight size={18} color={palette.mutedForeground} />
             </Pressable>

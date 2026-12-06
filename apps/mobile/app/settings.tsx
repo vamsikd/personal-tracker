@@ -1,12 +1,13 @@
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
-import { CircleHelp, Download, LogOut, Palette, Users } from 'lucide-react-native';
+import { CircleHelp, Download, LogOut, Palette, Share2, UserPlus } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ConfirmDialog } from '@/components/feedback';
 import {
+  Badge,
   Button,
   Card,
   GroupedSection,
@@ -24,7 +25,7 @@ export default function SettingsScreen() {
   const router = useRouter();
   const { preference, resolvedTheme, palette } = useTheme();
   const { user, signOut } = useAuth();
-  const { isOwner } = useAccess();
+  const { isOwner, pendingIncomingShares } = useAccess();
   const [confirmSignOut, setConfirmSignOut] = useState(false);
 
   const appVersion = Constants.expoConfig?.version ?? '0.1.0';
@@ -35,8 +36,14 @@ export default function SettingsScreen() {
         ? 'Dark'
         : 'Light';
 
+  const incomingCount = pendingIncomingShares.length;
+  const sharingSubtitle =
+    incomingCount > 0
+      ? `${incomingCount} incoming share ${incomingCount === 1 ? 'invite' : 'invites'} pending`
+      : 'Share modules or accept invites';
+
   return (
-    <SafeAreaView className="flex-1 bg-background">
+    <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
       <ScreenHeader
         title="Settings"
         subtitle="Preferences and account"
@@ -45,20 +52,20 @@ export default function SettingsScreen() {
         bordered
       />
 
-      <ScrollView contentContainerClassName="gap-4 px-4 pb-8 pt-3">
-        <Card className="p-3.5">
+      <ScrollView contentContainerClassName="gap-3 px-4 pb-8 pt-3">
+        <Card className="px-3 py-2">
           <ProfileRow
             name={user?.displayName}
             email={user?.email}
-            badgeLabel={isOwner ? 'Owner' : 'Member'}
+            badgeLabel={isOwner ? 'Admin' : 'Member'}
             badgeVariant={isOwner ? 'primary' : 'default'}
-            avatarSize="md"
+            avatarSize="sm"
           />
         </Card>
 
         <GroupedSection title="Preferences">
           <ListRow
-            icon={<Palette size={20} color={palette.primary} />}
+            icon={<Palette size={18} color={palette.primary} />}
             title="Appearance"
             subtitle={`Theme: ${themeSummary}`}
             showChevron
@@ -66,22 +73,42 @@ export default function SettingsScreen() {
           />
         </GroupedSection>
 
-        <GroupedSection title="Family & Data">
+        <GroupedSection title="Access & Sharing">
           {isOwner ? (
             <>
               <ListRow
-                icon={<Users size={20} color={palette.primary} />}
-                title="Family & Access"
-                subtitle="Invite family members"
+                icon={<UserPlus size={18} color={palette.primary} />}
+                title="Invites & Members"
+                subtitle="Onboard users to the app"
                 showChevron
-                onPress={() => router.push('/access-family')}
+                onPress={() => router.push('/admin-invites')}
               />
               <Separator />
             </>
           ) : null}
 
           <ListRow
-            icon={<Download size={20} color={palette.mutedForeground} />}
+            icon={<Share2 size={18} color={palette.primary} />}
+            title="Module Sharing"
+            subtitle={sharingSubtitle}
+            rightSlot={
+              incomingCount > 0 ? (
+                <Badge label={`${incomingCount} new`} variant="primary" />
+              ) : undefined
+            }
+            showChevron
+            onPress={() =>
+              router.push({
+                pathname: '/module-sharing',
+                params: { tab: incomingCount > 0 ? 'invites' : 'share' },
+              })
+            }
+          />
+
+          <Separator />
+
+          <ListRow
+            icon={<Download size={18} color={palette.mutedForeground} />}
             title="Data Export"
             subtitle="Back up your data · Coming soon"
           />
@@ -89,7 +116,7 @@ export default function SettingsScreen() {
 
         <GroupedSection title="Help">
           <ListRow
-            icon={<CircleHelp size={20} color={palette.mutedForeground} />}
+            icon={<CircleHelp size={18} color={palette.mutedForeground} />}
             title="FAQs"
             subtitle="Common questions · Coming soon"
           />

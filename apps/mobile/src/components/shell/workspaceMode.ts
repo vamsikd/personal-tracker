@@ -1,29 +1,36 @@
 import { type ResolvedModuleAccess } from '@/core/access';
 
-export type WorkspaceMode = 'personal' | 'family-editor' | 'family-viewer';
+export type WorkspaceMode = 'personal' | 'shared-owner' | 'shared-editor' | 'shared-viewer';
 
 export interface WorkspaceModeMeta {
   label: string;
-  isFamily: boolean;
+  isShared: boolean;
   tone: 'muted' | 'primary' | 'warning';
 }
 
 export function resolveWorkspaceMode(access: ResolvedModuleAccess): WorkspaceMode {
+  if (access.isSharedSpace && access.permission === 'owner') {
+    return 'shared-owner';
+  }
   if (access.isSharedSpace && access.permission === 'editor') {
-    return 'family-editor';
+    return 'shared-editor';
   }
   if (access.isSharedSpace && access.permission === 'viewer') {
-    return 'family-viewer';
+    return 'shared-viewer';
   }
   return 'personal';
 }
 
-export function getWorkspaceModeMeta(mode: WorkspaceMode): WorkspaceModeMeta {
-  if (mode === 'family-editor') {
-    return { label: 'Family · Editor', isFamily: true, tone: 'primary' };
+export function getWorkspaceModeMeta(mode: WorkspaceMode, spaceName?: string): WorkspaceModeMeta {
+  const prefix = spaceName?.trim() ? spaceName.trim() : 'Shared';
+  if (mode === 'shared-owner') {
+    return { label: `${prefix} · Owner`, isShared: true, tone: 'primary' };
   }
-  if (mode === 'family-viewer') {
-    return { label: 'Family · Read-only', isFamily: true, tone: 'warning' };
+  if (mode === 'shared-editor') {
+    return { label: `${prefix} · Editor`, isShared: true, tone: 'primary' };
   }
-  return { label: 'Personal', isFamily: false, tone: 'muted' };
+  if (mode === 'shared-viewer') {
+    return { label: `${prefix} · Read-only`, isShared: true, tone: 'warning' };
+  }
+  return { label: 'Personal', isShared: false, tone: 'muted' };
 }

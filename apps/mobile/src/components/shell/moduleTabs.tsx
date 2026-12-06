@@ -27,6 +27,7 @@ export function useModuleTabScreenOptions(): ComponentProps<typeof Tabs>['screen
 
   return {
     headerShown: false,
+    animation: 'shift',
     sceneStyle: { backgroundColor: palette.background },
     tabBarActiveTintColor: palette.tabActive,
     tabBarInactiveTintColor: palette.tabInactive,
