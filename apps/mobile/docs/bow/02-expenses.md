@@ -9,8 +9,8 @@
 
 ## Session Handoff (Resume Here)
 
-- **Last Completed:** Phase 0 complete — `SPEC-02` approved by user and `BOW-02` initialized on branch `feat/bow-02-expenses`.
-- **Next Immediate Step:** Implement Phase 1 (domain entities, Zod schemas, built-in Indian categories/merchants, SMS parser, merchant recognizer, analytics calculators, and Jest tests).
+- **Last Completed:** Phase 1 complete — domain models, Zod schemas, curated Indian defaults, deterministic merchant recognizer, Indian bank/UPI/card SMS parser, analytics calculators, and Jest unit tests (`50/50` passing).
+- **Next Immediate Step:** Implement Phase 2 (`ExpensesRepository` interface, shared contract test suite, Firestore adapter, `src/core/di/repositories.ts`, and `firestore.rules` + emulator rules tests).
 - **Open Blockers / Decisions:** None.
 
 ## Goal & Definition of Done
@@ -18,7 +18,7 @@
 Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/modules/expenses/`)—fast manual entry with deterministic merchant-alias learning, configurable categories/payment sources/monthly budgets inside module-scoped Expense Settings, on-device Indian bank SMS capture (auto-scan + paste SMS) into a local-only review queue, date-grouped Transactions feed, SVG-backed Insights analytics, and JSON/CSV Data Export—verified end-to-end on a physical Android phone at **₹0 infrastructure cost**.
 
 - [x] `SPEC-02` approved by user (`Status: Approved`)
-- [ ] Domain models, Zod schemas, Indian SMS parser, merchant recognizer, and analytics aggregators covered by Jest unit tests
+- [x] Domain models, Zod schemas, Indian SMS parser, merchant recognizer, and analytics aggregators covered by Jest unit tests
 - [ ] `ExpensesRepository` interface + Firestore adapter pass the shared repository contract test suite against the Firestore emulator
 - [ ] `firestore.rules` updated and all emulator rules unit tests pass (`owner`, `editor`, `viewer`, non-granted/uninvited, invalid payloads)
 - [ ] Home, Transactions, Insights, Add/Edit (`Manual` | `Paste SMS` | `From SMS`), Expense Settings, and Global Data Export wired with semantic tokens, dark/light themes, and all 4 UI states
@@ -35,12 +35,12 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 
 ### Phase 1: Domain Models, Merchant Recognizer, SMS Parser & Analytics Logic
 
-- [ ] Define pure domain entities (`Expense`, `ExpenseCategory`, `PaymentSource`, `MerchantAlias`, `BudgetConfig`, `LocalSmsDraft`) extending `BaseEntity` and matching Zod schemas in `src/modules/expenses/domain/`
-- [ ] Add curated Indian default categories, payment sources (`Cash`, `UPI`, `Other`), and built-in merchant/keyword dictionary
-- [ ] Implement deterministic merchant & category recognizer (exact user alias → built-in merchant dictionary → keyword rules → null)
-- [ ] Implement pure-TS Indian bank/UPI/card SMS parser + payment source matcher (last-4 matching with `Other` fallback) + normalized SMS hash helper
-- [ ] Implement pure-TS analytics & budget calculators (monthly totals, budget utilization/thresholds, category breakdown, 5-month trend, payment-source breakdown, top merchants, previous-month delta)
-- [ ] Add comprehensive Jest unit tests for domain validation, SMS parsing (HDFC/ICICI/SBI/Axis/UPI/refund/transfer/OTP ignore), merchant recognition, and analytics calculations
+- [x] Define pure domain entities (`Expense`, `ExpenseCategory`, `PaymentSource`, `MerchantAlias`, `BudgetConfig`, `LocalSmsDraft`) extending `BaseEntity` and matching Zod schemas in `src/modules/expenses/domain/`
+- [x] Add curated Indian default categories, payment sources (`Cash`, `UPI`, `Other`), and built-in merchant/keyword dictionary
+- [x] Implement deterministic merchant & category recognizer (exact user alias → built-in merchant dictionary → keyword rules → null)
+- [x] Implement pure-TS Indian bank/UPI/card SMS parser + payment source matcher (last-4 matching with `Other` fallback) + normalized SMS hash helper
+- [x] Implement pure-TS analytics & budget calculators (monthly totals, budget utilization/thresholds, category breakdown, 5-month trend, payment-source breakdown, top merchants, previous-month delta)
+- [x] Add comprehensive Jest unit tests for domain validation, SMS parsing (HDFC/ICICI/SBI/Axis/UPI/refund/transfer/OTP ignore), merchant recognition, and analytics calculations
 
 ### Phase 2: Repository Contract, Firestore Adapter, DI & Security Rules
 
@@ -72,6 +72,7 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 | Date       | Check / Command | Result | Notes |
 | :--------- | :-------------- | :----- | :---- |
 | 2026-12-06 | `SPEC-02` & `BOW-02` initialized | Pass | Created `feat/bow-02-expenses`, drafted spec & phased BoW aligned with `ADR-0001`–`ADR-0005`. |
+| 2026-12-06 | Phase 1 `pnpm verify` | Pass | `tsc --noEmit`, ESLint + boundaries (0 warnings), Jest 11/11 suites (50/50 tests), `gitleaks` 0 leaks. |
 
 ## Key Decisions & Notes
 
