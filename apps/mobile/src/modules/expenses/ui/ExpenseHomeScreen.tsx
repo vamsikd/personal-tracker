@@ -5,7 +5,6 @@ import {
   ChevronRight,
   MessageSquareText,
   PiggyBank,
-  Plus,
   Receipt,
   SlidersHorizontal,
   Wallet,
@@ -14,7 +13,14 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 
 import { CardSkeleton, EmptyState, ErrorBanner } from '@/components/feedback';
-import { Badge, Card, SectionCard, Separator, Text } from '@/components/ui';
+import {
+  Badge,
+  Card,
+  FloatingActionButton,
+  SectionCard,
+  Separator,
+  Text,
+} from '@/components/ui';
 import { useTheme } from '@/core/theme';
 import { formatPaise } from '@/core/utils';
 
@@ -114,9 +120,9 @@ export function ExpenseHomeScreen() {
             accessibilityRole="button"
             accessibilityLabel="Review detected SMS expenses"
             onPress={() =>
-              router.push({
-                pathname: '/expenses/entry',
-                params: { mode: 'sms' },
+              router.navigate({
+                pathname: '/(tabs)/transactions',
+                params: { tab: 'review', ts: String(Date.now()) },
               })
             }
             className="flex-row items-center gap-3 rounded-2xl border border-primary-soft-border bg-primary-soft px-3.5 py-3 active:opacity-80"
@@ -126,7 +132,7 @@ export function ExpenseHomeScreen() {
             </View>
             <View className="flex-1 gap-0.5">
               <Text variant="body" className="font-semibold text-foreground">
-                {`${smsQueue.pendingCount} bank ${smsQueue.pendingCount === 1 ? 'SMS' : 'SMS messages'} to review`}
+                {`${smsQueue.pendingCount} ${smsQueue.pendingCount === 1 ? 'transaction' : 'transactions'} to review`}
               </Text>
               <Text variant="caption">Tap to approve, edit, or dismiss on-device drafts</Text>
             </View>
@@ -377,19 +383,10 @@ export function ExpenseHomeScreen() {
       </ScrollView>
 
       {canWrite ? (
-        <View className="absolute bottom-4 left-0 right-0 items-center" pointerEvents="box-none">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Add expense"
-            onPress={() => router.push('/expenses/entry')}
-            className="h-12 flex-row items-center gap-2 rounded-full bg-primary px-5 shadow-md active:opacity-85"
-          >
-            <Plus size={18} color={palette.primaryForeground} strokeWidth={2.5} />
-            <Text variant="body" className="font-semibold text-primary-foreground">
-              Add Expense
-            </Text>
-          </Pressable>
-        </View>
+        <FloatingActionButton
+          accessibilityLabel="Add expense"
+          onPress={() => router.push('/expenses/entry')}
+        />
       ) : null}
     </View>
   );

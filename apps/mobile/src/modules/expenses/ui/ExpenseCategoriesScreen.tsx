@@ -1,13 +1,16 @@
 import { useRouter } from 'expo-router';
-import { Pencil, Plus, X } from 'lucide-react-native';
+import { Pencil } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorBanner } from '@/components/feedback';
 import {
+  Badge,
+  BottomSheet,
   Button,
   Card,
+  FloatingActionButton,
   ListRow,
   ScreenHeader,
   Separator,
@@ -36,7 +39,8 @@ import { CategoryBadge, getCategorySwatch } from './categoryVisuals';
 export function ExpenseCategoriesScreen() {
   const router = useRouter();
   const { palette, resolvedTheme } = useTheme();
-  const { userUid } = useExpenseSpace();
+  const { userUid, canWrite } = useExpenseSpace();
+  const readOnly = !canWrite;
   const { categories } = useExpenseCategories();
   const upsertMutation = useUpsertCategory();
 
@@ -115,19 +119,10 @@ export function ExpenseCategoriesScreen() {
     <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
       <ScreenHeader
         title="Categories"
-        subtitle="Enable, disable, or add custom categories"
+        subtitle={readOnly ? 'Shared space categories (read-only)' : 'Enable, disable, or add custom categories'}
         onBack={() => router.back()}
         backLabel="Back"
-        rightSlot={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Add category"
-            onPress={openCreateModal}
-            className="h-10 w-10 items-center justify-center rounded-xl active:opacity-75"
-          >
-            <Plus size={20} color={palette.primary} />
-          </Pressable>
-        }
+        rightSlot={readOnly ? <Badge label="Read-only" variant="warning" /> : undefined}
       />
 
       <TabBar
@@ -140,7 +135,7 @@ export function ExpenseCategoriesScreen() {
         ]}
       />
 
-      <ScrollView contentContainerClassName="gap-3 px-4 pb-8 pt-3">
+      <ScrollView contentContainerClassName="gap-3 px-4 pb-24 pt-3">
         {upsertMutation.error ? (
           <ErrorBanner
             message={
@@ -161,22 +156,29 @@ export function ExpenseCategoriesScreen() {
                   title={cat.name}
                   subtitle={cat.isActive ? (cat.isDefault ? 'Default' : 'Custom') : 'Disabled'}
                   rightSlot={
-                    <View className="flex-row items-center gap-2">
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Edit ${cat.name}`}
-                        onPress={() => openEditModal(cat)}
-                        className="h-9 w-9 items-center justify-center rounded-xl bg-muted active:opacity-75"
-                      >
-                        <Pencil size={15} color={palette.foreground} />
-                      </Pressable>
-                      <Toggle
-                        accessibilityLabel={`Toggle ${cat.name}`}
-                        value={cat.isActive}
-                        disabled={upsertMutation.isPending}
-                        onValueChange={(next) => void handleToggleActive(cat, next)}
+                    readOnly ? (
+                      <Badge
+                        label={cat.isActive ? 'Active' : 'Disabled'}
+                        variant={cat.isActive ? 'success' : 'default'}
                       />
-                    </View>
+                    ) : (
+                      <View className="flex-row items-center gap-2">
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Edit ${cat.name}`}
+                          onPress={() => openEditModal(cat)}
+                          className="h-9 w-9 items-center justify-center rounded-xl bg-muted active:opacity-75"
+                        >
+                          <Pencil size={15} color={palette.foreground} />
+                        </Pressable>
+                        <Toggle
+                          accessibilityLabel={`Toggle ${cat.name}`}
+                          value={cat.isActive}
+                          disabled={upsertMutation.isPending}
+                          onValueChange={(next) => void handleToggleActive(cat, next)}
+                        />
+                      </View>
+                    )
                   }
                 />
               </React.Fragment>
@@ -185,91 +187,88 @@ export function ExpenseCategoriesScreen() {
         </TabContent>
       </ScrollView>
 
-      <Modal
+      {!readOnly ? (
+        <FloatingActionButton
+          accessibilityLabel="Add category"
+          onPress={openCreateModal}
+          respectSafeArea
+        />
+      ) : null}
+
+      <BottomSheet
         visible={modalOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setModalOpen(false)}
+        onClose={() => setModalOpen(false)}
+        title={
+          editing
+            ? 'Edit Category'
+            : `New ${activeKind === 'income' ? 'Income' : 'Expense'} Category`
+        }
+        footer={
+          <Button
+            label={upsertMutation.isPending ? 'Saving...' : 'Save Category'}
+            loading={upsertMutation.isPending}
+            onPress={() => void handleSave()}
+          />
+        }
       >
-        <View className="flex-1 justify-end bg-black/60">
-          <View className="max-h-[85%] gap-3 rounded-t-3xl border-t border-border bg-card px-4 pb-6 pt-4">
-            <View className="flex-row items-center justify-between">
-              <Text variant="heading">
-                {editing ? 'Edit Category' : `New ${activeKind === 'income' ? 'Income' : 'Expense'} Category`}
-              </Text>
-              <Pressable onPress={() => setModalOpen(false)} className="p-2">
-                <X size={20} color={palette.mutedForeground} />
-              </Pressable>
-            </View>
+        {formError ? <ErrorBanner message={formError} /> : null}
 
-            <ScrollView contentContainerClassName="gap-4 pb-2">
-              {formError ? <ErrorBanner message={formError} /> : null}
+        <TextField
+          label="Category name"
+          value={nameInput}
+          onChangeText={setNameInput}
+          placeholder="e.g., Pet Care, Fitness, Freelance"
+          maxLength={40}
+        />
 
-              <TextField
-                label="Category name"
-                value={nameInput}
-                onChangeText={setNameInput}
-                placeholder="e.g., Pet Care, Fitness, Freelance"
-                maxLength={40}
-              />
-
-              <View className="gap-2">
-                <Text variant="caption" className="font-medium">
-                  Color
-                </Text>
-                <View className="flex-row flex-wrap gap-2">
-                  {CATEGORY_COLOR_TOKENS.map((token) => {
-                    const swatch = getCategorySwatch(token, resolvedTheme);
-                    const selected = token === colorInput;
-                    return (
-                      <Pressable
-                        key={token}
-                        onPress={() => setColorInput(token)}
-                        style={{
-                          width: 34,
-                          height: 34,
-                          borderRadius: 17,
-                          backgroundColor: swatch.fg,
-                          borderWidth: selected ? 3 : 0,
-                          borderColor: palette.foreground,
-                        }}
-                      />
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View className="gap-2">
-                <Text variant="caption" className="font-medium">
-                  Icon
-                </Text>
-                <View className="flex-row flex-wrap gap-2">
-                  {CATEGORY_ICON_KEYS.map((key) => {
-                    const selected = key === iconInput;
-                    return (
-                      <Pressable
-                        key={key}
-                        onPress={() => setIconInput(key)}
-                        className={`rounded-xl p-1 ${
-                          selected ? 'border-2 border-primary' : 'border border-transparent'
-                        }`}
-                      >
-                        <CategoryBadge icon={key} colorToken={colorInput} size="sm" />
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            </ScrollView>
-
-            <Button
-              label={upsertMutation.isPending ? 'Saving...' : 'Save Category'}
-              disabled={upsertMutation.isPending}
-              onPress={() => void handleSave()}
-            />
+        <View className="gap-2">
+          <Text variant="caption" className="font-medium">
+            Color
+          </Text>
+          <View className="flex-row flex-wrap gap-2">
+            {CATEGORY_COLOR_TOKENS.map((token) => {
+              const swatch = getCategorySwatch(token, resolvedTheme);
+              const selected = token === colorInput;
+              return (
+                <Pressable
+                  key={token}
+                  onPress={() => setColorInput(token)}
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 17,
+                    backgroundColor: swatch.fg,
+                    borderWidth: selected ? 3 : 0,
+                    borderColor: palette.foreground,
+                  }}
+                />
+              );
+            })}
           </View>
         </View>
-      </Modal>
+
+        <View className="gap-2">
+          <Text variant="caption" className="font-medium">
+            Icon
+          </Text>
+          <View className="flex-row flex-wrap gap-2">
+            {CATEGORY_ICON_KEYS.map((key) => {
+              const selected = key === iconInput;
+              return (
+                <Pressable
+                  key={key}
+                  onPress={() => setIconInput(key)}
+                  className={`rounded-xl p-1 ${
+                    selected ? 'border-2 border-primary' : 'border border-transparent'
+                  }`}
+                >
+                  <CategoryBadge icon={key} colorToken={colorInput} size="sm" />
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      </BottomSheet>
     </SafeAreaView>
   );
 }

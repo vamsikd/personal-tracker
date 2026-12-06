@@ -3,6 +3,7 @@ import {
   Briefcase,
   Building2,
   Car,
+  CreditCard,
   Film,
   Fuel,
   Gift,
@@ -18,6 +19,7 @@ import {
   Sparkles,
   Tag,
   TrendingUp,
+  Users,
   Utensils,
   Wallet,
   Zap,
@@ -58,6 +60,8 @@ export const CATEGORY_ICON_MAP: Record<CategoryIconKey, CategoryLucideIcon> = {
   fuel: Fuel,
   smartphone: Smartphone,
   gift: Gift,
+  'credit-card': CreditCard,
+  users: Users,
 };
 
 interface CategoryVisualSwatch {

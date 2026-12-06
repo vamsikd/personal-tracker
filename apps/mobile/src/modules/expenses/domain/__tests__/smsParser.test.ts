@@ -1,6 +1,11 @@
 import { buildBuiltInPaymentSources, buildDefaultCategories } from '../defaults';
-import { normalizeSmsForHash, parseFinancialSms } from '../smsParser';
-import { EXPENSE_SCHEMA_VERSION, type MerchantAlias, type PaymentSource } from '../types';
+import { normalizeSmsForHash, parseFinancialSms, reconcileSmsDraft } from '../smsParser';
+import {
+  EXPENSE_SCHEMA_VERSION,
+  type LocalSmsDraft,
+  type MerchantAlias,
+  type PaymentSource,
+} from '../types';
 
 const categories = buildDefaultCategories('u1');
 const baseSources = buildBuiltInPaymentSources('u1');
@@ -89,7 +94,7 @@ describe('parseFinancialSms', () => {
     expect(result?.transactionDate).toBe('2026-12-06');
   });
 
-  it('parses UPI debit and assigns UPI source when card is not configured', () => {
+  it('parses UPI debit and falls back to Other when card/account is not configured', () => {
     const result = parseFinancialSms({
       body: 'INR 620.00 debited from A/c **9999 via UPI to SWIGGY on 05/12/2026. UTR 434567890.',
       paymentSources: customSources,
@@ -101,8 +106,8 @@ describe('parseFinancialSms', () => {
     expect(result?.amountPaise).toBe(62000);
     expect(result?.merchant).toBe('Swiggy');
     expect(result?.cardLastFour).toBe('9999');
-    expect(result?.paymentSourceId).toBe('src_upi');
-    expect(result?.sourceType).toBe('upi');
+    expect(result?.paymentSourceId).toBe('src_other');
+    expect(result?.sourceType).toBe('other');
     expect(result?.suggestedCategoryId).toBe('cat_food');
     expect(result?.transactionDate).toBe('2026-12-05');
   });
@@ -120,7 +125,7 @@ describe('parseFinancialSms', () => {
     expect(result?.cardLastFour).toBe('7788');
     expect(result?.paymentSourceId).toBe('src_other');
     expect(result?.paymentSourceName).toBe('Other');
-    expect(result?.suggestedCategoryId).toBe('cat_transport');
+    expect(result?.suggestedCategoryId).toBe('cat_travel');
     expect(result?.transactionDate).toBe('2026-12-04');
   });
 
@@ -170,5 +175,68 @@ describe('parseFinancialSms', () => {
     const a = normalizeSmsForHash('  Rs. 500   debited at  Swiggy \n on 06-Dec-2026 ');
     const b = normalizeSmsForHash('rs. 500 debited at swiggy on 06-dec-2026');
     expect(a).toBe(b);
+  });
+});
+
+describe('reconcileSmsDraft', () => {
+  const staleUpiDraft: LocalSmsDraft = {
+    messageHash: 'hash_6004',
+    sender: 'VM-HDFCBK',
+    receivedAt: '2026-12-06T10:00:00.000Z',
+    parsedAmountPaise: 54000,
+    parsedType: 'expense',
+    parsedMerchant: 'BB',
+    parsedLastFour: '6004',
+    parsedDate: '2026-12-06',
+    suggestedCategoryId: null,
+    matchedPaymentSourceId: 'src_upi',
+    matchedPaymentSourceName: 'UPI',
+    matchedSourceType: 'upi',
+    status: 'pending',
+  };
+
+  it('re-matches a cached draft to a newly added card by last 4 digits and applies aliases', () => {
+    const updatedSources: PaymentSource[] = [
+      ...customSources,
+      {
+        id: 'card_6004',
+        friendlyName: 'HDFC Tata Neu RuPay',
+        institutionName: 'HDFC Bank',
+        sourceType: 'credit_card',
+        lastFourDigits: '6004',
+        isActive: true,
+        createdByUid: 'u1',
+        createdAt: '2026-12-06T12:00:00.000Z',
+        updatedAt: '2026-12-06T12:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+    ];
+
+    const reconciled = reconcileSmsDraft({
+      draft: staleUpiDraft,
+      paymentSources: updatedSources,
+      aliases: userAliases,
+      categories,
+    });
+
+    expect(reconciled.matchedPaymentSourceId).toBe('card_6004');
+    expect(reconciled.matchedPaymentSourceName).toBe('HDFC Tata Neu RuPay');
+    expect(reconciled.matchedSourceType).toBe('credit_card');
+    expect(reconciled.parsedMerchant).toBe('BigBasket');
+    expect(reconciled.suggestedCategoryId).toBe('cat_groceries');
+  });
+
+  it('falls back stale src_upi drafts to Other when no card matches last 4 digits', () => {
+    const reconciled = reconcileSmsDraft({
+      draft: staleUpiDraft,
+      paymentSources: customSources,
+      aliases: [],
+      categories,
+    });
+
+    expect(reconciled.matchedPaymentSourceId).toBe('src_other');
+    expect(reconciled.matchedPaymentSourceName).toBe('Other');
+    expect(reconciled.matchedSourceType).toBe('other');
   });
 });

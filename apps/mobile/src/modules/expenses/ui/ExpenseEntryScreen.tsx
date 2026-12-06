@@ -1,23 +1,25 @@
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
   Calendar,
   Check,
   CheckCircle2,
   ChevronRight,
+  ClipboardPaste,
   CreditCard,
   MessageSquareText,
   Pencil,
-  RefreshCw,
-  ShieldCheck,
+  RotateCcw,
   Sparkles,
-  Trash2,
   X,
 } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -26,9 +28,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { CardSkeleton, ConfirmDialog, EmptyState, ErrorBanner } from '@/components/feedback';
+import { CardSkeleton, ConfirmDialog, ErrorBanner } from '@/components/feedback';
 import {
   Badge,
+  BottomSheet,
   Button,
   Card,
   ListRow,
@@ -36,24 +39,21 @@ import {
   SectionCard,
   SegmentedControl,
   Separator,
+  TabBar,
+  TabContent,
   Text,
   Toggle,
 } from '@/components/ui';
-import {
-  getSmsPermissionStatus,
-  isSmsIngestionSupported,
-  requestSmsReadPermission,
-} from '@/core/sms';
 import { useTheme } from '@/core/theme';
 import { formatDisplayDate, formatPaise, generateId, rupeesToPaise } from '@/core/utils';
 
 import {
   type EntryMethod,
   EXPENSE_SCHEMA_VERSION,
+  EXPENSE_TYPES,
   type Expense,
   type ExpenseType,
   formatLocalDateIso,
-  type LocalSmsDraft,
   normalizeAliasKey,
   parseFinancialSms,
   recognizeMerchantAndCategory,
@@ -73,7 +73,23 @@ import {
 
 import { CategoryBadge } from './categoryVisuals';
 
-type EntryTabMode = 'manual' | 'paste' | 'sms';
+type EntryTabMode = 'manual' | 'paste';
+const ENTRY_TAB_ORDER: readonly EntryTabMode[] = ['manual', 'paste'];
+
+interface DraftPrefill {
+  draftHash: string;
+  amount: string;
+  type: ExpenseType;
+  merchant: string;
+  categoryId: string | null;
+  date: string;
+  paymentSourceId: string;
+  cardLastFour: string | null;
+}
+
+function firstParam(raw: string | string[] | undefined): string | undefined {
+  return Array.isArray(raw) ? raw[0] : raw;
+}
 
 function parseIsoDateToLocal(dateIso: string): Date {
   const [y, m, d] = dateIso.split('-').map(Number);
@@ -83,18 +99,43 @@ function parseIsoDateToLocal(dateIso: string): Date {
   return new Date();
 }
 
-function parseInitialMode(raw: string | string[] | undefined): EntryTabMode {
-  const val = Array.isArray(raw) ? raw[0] : raw;
-  if (val === 'paste' || val === 'sms') {
-    return val;
+function parseExpenseType(raw: string | undefined): ExpenseType {
+  if (raw && (EXPENSE_TYPES as readonly string[]).includes(raw)) {
+    return raw as ExpenseType;
   }
-  return 'manual';
+  return 'expense';
 }
 
 export function ExpenseEntryScreen() {
-  const params = useLocalSearchParams<{ id?: string; mode?: string }>();
-  const expenseId = Array.isArray(params.id) ? params.id[0] : params.id;
-  const initialMode = parseInitialMode(params.mode);
+  const params = useLocalSearchParams<{
+    id?: string;
+    mode?: string;
+    draftHash?: string;
+    prefillAmount?: string;
+    prefillType?: string;
+    prefillMerchant?: string;
+    prefillCategoryId?: string;
+    prefillDate?: string;
+    prefillSourceId?: string;
+    prefillLastFour?: string;
+  }>();
+
+  const expenseId = firstParam(params.id);
+  const initialMode: EntryTabMode = firstParam(params.mode) === 'paste' ? 'paste' : 'manual';
+  const draftHash = firstParam(params.draftHash);
+
+  const prefill: DraftPrefill | null = draftHash
+    ? {
+        draftHash,
+        amount: firstParam(params.prefillAmount) ?? '',
+        type: parseExpenseType(firstParam(params.prefillType)),
+        merchant: firstParam(params.prefillMerchant) ?? '',
+        categoryId: firstParam(params.prefillCategoryId) ?? null,
+        date: firstParam(params.prefillDate) ?? formatLocalDateIso(new Date()),
+        paymentSourceId: firstParam(params.prefillSourceId) ?? 'src_other',
+        cardLastFour: firstParam(params.prefillLastFour) ?? null,
+      }
+    : null;
 
   const existingQuery = useExpenseById(expenseId ?? null);
 
@@ -110,8 +151,9 @@ export function ExpenseEntryScreen() {
 
   return (
     <ExpenseEntryForm
-      key={existingQuery.data?.id ?? `new-${initialMode}`}
+      key={existingQuery.data?.id ?? prefill?.draftHash ?? `new-${initialMode}`}
       existing={existingQuery.data ?? null}
+      prefill={prefill}
       initialMode={initialMode}
     />
   );
@@ -119,13 +161,14 @@ export function ExpenseEntryScreen() {
 
 interface ExpenseEntryFormProps {
   existing: Expense | null;
+  prefill: DraftPrefill | null;
   initialMode: EntryTabMode;
 }
 
-function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
+function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormProps) {
   const router = useRouter();
   const { palette } = useTheme();
-  const { userUid, permission, canWrite } = useExpenseSpace();
+  const { userUid, canWrite } = useExpenseSpace();
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const { data: aliases = [] } = useMerchantAliases();
@@ -139,35 +182,44 @@ function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
   const isEditing = Boolean(existing);
   const readOnly = !canWrite;
   const todayIso = useMemo(() => formatLocalDateIso(new Date()), []);
+  const amountInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
-  const [mode, setMode] = useState<EntryTabMode>(isEditing ? 'manual' : initialMode);
-  const [amountInput, setAmountInput] = useState(
-    existing ? String(existing.amountPaise / 100) : '',
+  const [mode, setMode] = useState<EntryTabMode>(
+    isEditing || prefill ? 'manual' : initialMode,
   );
-  const [type, setType] = useState<ExpenseType>(existing?.type ?? 'expense');
+  const [amountInput, setAmountInput] = useState(
+    existing ? String(existing.amountPaise / 100) : (prefill?.amount ?? ''),
+  );
+  const [type, setType] = useState<ExpenseType>(
+    existing?.type ?? prefill?.type ?? 'expense',
+  );
   const [notesInput, setNotesInput] = useState(
-    existing?.merchant ?? existing?.notes ?? '',
+    existing?.merchant ?? existing?.notes ?? prefill?.merchant ?? '',
   );
   const [categoryId, setCategoryId] = useState<string>(
-    existing?.categoryId ?? 'cat_groceries',
+    existing?.categoryId ?? prefill?.categoryId ?? 'cat_groceries',
   );
-  const [categoryTouched, setCategoryTouched] = useState(Boolean(existing));
+  const [categoryTouched, setCategoryTouched] = useState(
+    Boolean(existing || prefill?.categoryId),
+  );
   const [transactionDate, setTransactionDate] = useState<string>(
-    existing?.transactionDate ?? todayIso,
+    existing?.transactionDate ?? prefill?.date ?? todayIso,
   );
   const [paymentSourceId, setPaymentSourceId] = useState<string>(
-    existing?.paymentSourceId ?? 'src_other',
+    existing?.paymentSourceId ?? prefill?.paymentSourceId ?? 'src_other',
   );
   const [cardLastFour, setCardLastFour] = useState<string | null>(
-    existing?.cardLastFour ?? null,
+    existing?.cardLastFour ?? prefill?.cardLastFour ?? null,
   );
   const [entryMethod, setEntryMethod] = useState<EntryMethod>(
-    existing?.entryMethod ?? 'manual',
+    existing?.entryMethod ?? (prefill ? 'sms_auto' : 'manual'),
   );
   const [smsMessageHash, setSmsMessageHash] = useState<string | null>(
-    existing?.smsMessageHash ?? null,
+    existing?.smsMessageHash ?? prefill?.draftHash ?? null,
   );
-  const [pendingDraftHash, setPendingDraftHash] = useState<string | null>(null);
+  const [pendingDraftHash, setPendingDraftHash] = useState<string | null>(
+    prefill?.draftHash ?? null,
+  );
   const [rememberAlias, setRememberAlias] = useState(false);
 
   const [showDatePicker, setShowDatePicker] = useState(false);
@@ -176,13 +228,8 @@ function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Paste SMS state
   const [pastedSms, setPastedSms] = useState('');
   const [pasteDuplicateWarning, setPasteDuplicateWarning] = useState<string | null>(null);
-
-  // SMS disclosure modal state
-  const [showSmsDisclosure, setShowSmsDisclosure] = useState(false);
-  const [smsInfoBanner, setSmsInfoBanner] = useState<string | null>(null);
 
   const activeCategories = useMemo(
     () => categories.filter((c) => c.isActive),
@@ -214,13 +261,14 @@ function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
     paymentSources[0];
 
   const trimmedNote = notesInput.trim();
+  const aliasCandidate = trimmedNote.slice(0, 50);
+  const aliasCandidateKey = normalizeAliasKey(aliasCandidate);
+  const existingMatchingAlias = useMemo(
+    () => aliases.find((a) => a.normalizedAlias === aliasCandidateKey) ?? null,
+    [aliasCandidateKey, aliases],
+  );
   const canOfferRememberAlias =
-    !isEditing &&
-    !readOnly &&
-    trimmedNote.length >= 2 &&
-    trimmedNote.length <= 32 &&
-    !suggestion &&
-    Boolean(selectedCategory);
+    !readOnly && aliasCandidateKey.length >= 2 && Boolean(selectedCategory);
 
   const pastedPreview = useMemo(() => {
     if (pastedSms.trim().length < 10) {
@@ -286,6 +334,7 @@ function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
       smsMessageHash,
     };
 
+    Keyboard.dismiss();
     try {
       if (isEditing) {
         await updateMutation.mutateAsync(payload);
@@ -298,24 +347,21 @@ function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
       }
 
       if (rememberAlias && canOfferRememberAlias && selectedCategory) {
-        const key = normalizeAliasKey(trimmedNote);
-        if (key.length >= 2) {
-          await upsertAliasMutation
-            .mutateAsync({
-              id: key,
-              alias: trimmedNote,
-              normalizedAlias: key,
-              merchantName: trimmedNote,
-              categoryId: selectedCategory.id,
-              usageCount: 1,
-              createdByUid: userUid,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-              deletedAt: null,
-              schemaVersion: EXPENSE_SCHEMA_VERSION,
-            })
-            .catch(() => undefined);
-        }
+        await upsertAliasMutation
+          .mutateAsync({
+            id: existingMatchingAlias?.id ?? aliasCandidateKey,
+            alias: aliasCandidate,
+            normalizedAlias: aliasCandidateKey,
+            merchantName: trimmedNote.slice(0, 60),
+            categoryId: selectedCategory.id,
+            usageCount: (existingMatchingAlias?.usageCount ?? 0) + 1,
+            createdByUid: existingMatchingAlias?.createdByUid ?? userUid,
+            createdAt: existingMatchingAlias?.createdAt ?? nowIso,
+            updatedAt: nowIso,
+            deletedAt: null,
+            schemaVersion: EXPENSE_SCHEMA_VERSION,
+          })
+          .catch(() => undefined);
       }
 
       router.back();
@@ -324,11 +370,7 @@ function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
     }
   };
 
-  const handleLoadParsedIntoManual = async (
-    parsed: NonNullable<typeof pastedPreview>,
-    targetEntryMethod: EntryMethod,
-    draftHash?: string,
-  ) => {
+  const handleLoadParsedIntoManual = async (parsed: NonNullable<typeof pastedPreview>) => {
     setFormError(null);
     setPasteDuplicateWarning(null);
     const { hash, duplicate } = await smsQueue.computeSmsHashAndCheckDuplicate(
@@ -349,9 +391,9 @@ function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
     setTransactionDate(parsed.transactionDate);
     setPaymentSourceId(parsed.paymentSourceId ?? 'src_other');
     setCardLastFour(parsed.cardLastFour);
-    setEntryMethod(targetEntryMethod);
+    setEntryMethod('sms_paste');
     setSmsMessageHash(hash);
-    setPendingDraftHash(draftHash ?? null);
+    setPendingDraftHash(null);
     setMode('manual');
   };
 
@@ -376,7 +418,9 @@ function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
       const targetCategory =
         categories.find((c) => c.id === pastedPreview.suggestedCategoryId) ??
         categories.find((c) =>
-          pastedPreview.type === 'income' ? c.id === 'cat_other_income' : c.id === 'cat_other_expense',
+          pastedPreview.type === 'income'
+            ? c.id === 'cat_other_income'
+            : c.id === 'cat_other_expense',
         ) ??
         categories[0];
 
@@ -413,137 +457,37 @@ function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
     }
   };
 
-  const handleApproveDraft = async (draft: LocalSmsDraft) => {
-    setFormError(null);
-    const targetCategory =
-      categories.find((c) => c.id === draft.suggestedCategoryId) ??
-      categories.find((c) =>
-        draft.parsedType === 'income' ? c.id === 'cat_other_income' : c.id === 'cat_other_expense',
-      ) ??
-      categories[0];
-
-    if (!targetCategory) {
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    try {
-      await createMutation.mutateAsync({
-        id: generateId(),
-        createdByUid: userUid,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        deletedAt: null,
-        schemaVersion: EXPENSE_SCHEMA_VERSION,
-        amountPaise: draft.parsedAmountPaise,
-        type: draft.parsedType,
-        categoryId: targetCategory.id,
-        categoryName: targetCategory.name,
-        merchant: draft.parsedMerchant,
-        notes: draft.parsedMerchant,
-        transactionDate: draft.parsedDate,
-        paymentSourceId: draft.matchedPaymentSourceId,
-        paymentSourceName: draft.matchedPaymentSourceName,
-        sourceType: draft.matchedSourceType,
-        cardLastFour: draft.parsedLastFour,
-        entryMethod: 'sms_auto',
-        smsMessageHash: draft.messageHash,
-      });
-      await smsQueue.markApproved(draft.messageHash);
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to approve SMS draft.');
-    }
-  };
-
-  const handleEditDraft = (draft: LocalSmsDraft) => {
-    setAmountInput(String(draft.parsedAmountPaise / 100));
-    setType(draft.parsedType);
-    setNotesInput(draft.parsedMerchant ?? '');
-    if (draft.suggestedCategoryId) {
-      setCategoryId(draft.suggestedCategoryId);
-      setCategoryTouched(true);
-    }
-    setTransactionDate(draft.parsedDate);
-    setPaymentSourceId(draft.matchedPaymentSourceId ?? 'src_other');
-    setCardLastFour(draft.parsedLastFour);
-    setEntryMethod('sms_auto');
-    setSmsMessageHash(draft.messageHash);
-    setPendingDraftHash(draft.messageHash);
-    setMode('manual');
-  };
-
-  const handleScanSmsClick = async () => {
-    setFormError(null);
-    setSmsInfoBanner(null);
-
-    if (!isSmsIngestionSupported()) {
-      setFormError('On-device SMS scanning is only supported on Android builds.');
-      return;
-    }
-
-    const status = getSmsPermissionStatus();
-    if (status !== 'granted') {
-      setShowSmsDisclosure(true);
-      return;
-    }
-
-    try {
-      const result = await smsQueue.scanNow();
-      setSmsInfoBanner(
-        result.addedCount > 0
-          ? `Found ${result.addedCount} new ${result.addedCount === 1 ? 'transaction' : 'transactions'} from bank SMS.`
-          : 'No new bank transactions found in recent SMS.',
-      );
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'SMS scan failed.');
-    }
-  };
-
-  const handleConfirmSmsDisclosure = async () => {
-    setShowSmsDisclosure(false);
-    const nextStatus = await requestSmsReadPermission(permission);
-    if (nextStatus !== 'granted') {
-      setFormError(
-        'SMS permission was not granted. You can still use Paste SMS or allow permission later in Android Settings.',
-      );
-      return;
-    }
-    try {
-      const result = await smsQueue.scanNow();
-      setSmsInfoBanner(
-        result.addedCount > 0
-          ? `Found ${result.addedCount} new ${result.addedCount === 1 ? 'transaction' : 'transactions'} from bank SMS.`
-          : 'No new bank transactions found in the last 7 days.',
-      );
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'SMS scan failed.');
-    }
-  };
-
   const isSaving =
     createMutation.isPending || updateMutation.isPending || removeMutation.isPending;
 
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        className="flex-1"
-      >
+      <KeyboardAvoidingView behavior="padding" className="flex-1">
         <ScreenHeader
-          title={isEditing ? (readOnly ? 'Transaction Details' : 'Edit Transaction') : 'Add Expense'}
+          title={
+            isEditing
+              ? readOnly
+                ? 'Transaction Details'
+                : 'Edit Transaction'
+              : prefill
+                ? 'Review & Save Expense'
+                : 'Add Expense'
+          }
           subtitle={isEditing ? formatDisplayDate(transactionDate) : undefined}
           onBack={() => router.back()}
           backLabel="Back"
-          bordered
+          bordered={isEditing || Boolean(prefill) || readOnly}
           rightSlot={
             isEditing && !readOnly ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Delete transaction"
                 onPress={() => setConfirmDelete(true)}
-                className="h-10 w-10 items-center justify-center rounded-xl active:opacity-75"
+                className="rounded-xl px-2.5 py-1.5 active:opacity-75"
               >
-                <Trash2 size={18} color={palette.destructive} />
+                <Text variant="body" className="font-semibold text-destructive">
+                  Delete
+                </Text>
               </Pressable>
             ) : !isEditing && mode === 'manual' && !readOnly ? (
               <Pressable
@@ -554,418 +498,409 @@ function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
                 className="rounded-xl px-2.5 py-1.5 active:opacity-75"
               >
                 <Text variant="body" className="font-semibold text-primary">
-                  Save
+                  {isSaving ? 'Saving...' : 'Save'}
                 </Text>
               </Pressable>
             ) : undefined
           }
         />
 
+        {!isEditing && !prefill && !readOnly ? (
+          <TabBar<EntryTabMode>
+            accessibilityLabel="Entry method tabs"
+            value={mode}
+            onChange={(next) => {
+              setMode(next);
+              setFormError(null);
+            }}
+            options={[
+              { value: 'manual', label: 'Manual', Icon: Pencil },
+              { value: 'paste', label: 'Paste SMS', Icon: ClipboardPaste },
+            ]}
+          />
+        ) : null}
+
         <ScrollView
           keyboardShouldPersistTaps="handled"
           contentContainerClassName="gap-3 px-4 pb-10 pt-3"
         >
-          {!isEditing && !readOnly ? (
-            <SegmentedControl<EntryTabMode>
-              accessibilityLabel="Entry method"
-              value={mode}
-              onChange={(next) => {
-                setMode(next);
-                setFormError(null);
-              }}
-              options={[
-                { value: 'manual', label: 'Manual' },
-                { value: 'paste', label: 'Paste SMS' },
-                {
-                  value: 'sms',
-                  label:
-                    smsQueue.pendingCount > 0 ? `From SMS (${smsQueue.pendingCount})` : 'From SMS',
-                },
-              ]}
+          {formError ? (
+            <ErrorBanner
+              message={formError}
+              onRetry={() => setFormError(null)}
+              retryLabel="Dismiss"
             />
           ) : null}
 
-          {formError ? (
-            <ErrorBanner message={formError} onRetry={() => setFormError(null)} retryLabel="Dismiss" />
-          ) : null}
-
-          {mode === 'manual' ? (
-            <>
-              <Card className="gap-3.5">
-                <View className="gap-1.5">
-                  <Text variant="caption" className="font-medium">
-                    Amount *
-                  </Text>
-                  <View className="h-14 flex-row items-center rounded-xl border border-input bg-muted px-3.5">
-                    <Text variant="title" className="mr-2 text-muted-foreground">
-                      ₹
+          <TabContent activeIndex={ENTRY_TAB_ORDER.indexOf(mode)} className="gap-3">
+            {mode === 'manual' ? (
+              <>
+                <Card className="gap-2.5">
+                  <View className="gap-1">
+                    <Text variant="caption" className="text-center font-medium">
+                      Amount *
                     </Text>
-                    <TextInput
-                      value={amountInput}
-                      onChangeText={setAmountInput}
-                      editable={!readOnly}
-                      placeholder="0.00"
-                      placeholderTextColor={palette.mutedForeground}
-                      keyboardType="decimal-pad"
-                      style={{ color: palette.foreground }}
-                      className="flex-1 text-[24px] font-bold"
-                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Enter amount"
+                      disabled={readOnly}
+                      onPress={() => amountInputRef.current?.focus()}
+                      className="h-[52px] flex-row items-center justify-center rounded-xl border border-input bg-muted px-3.5"
+                    >
+                      <Text variant="title" className="mr-1.5 text-muted-foreground">
+                        ₹
+                      </Text>
+                      <TextInput
+                        ref={amountInputRef}
+                        value={amountInput}
+                        onChangeText={setAmountInput}
+                        editable={!readOnly}
+                        placeholder="0.00"
+                        placeholderTextColor={palette.mutedForeground}
+                        keyboardType="decimal-pad"
+                        style={{ color: palette.foreground, textAlign: 'center' }}
+                        className="min-w-[68px] text-[24px] font-bold"
+                      />
+                    </Pressable>
                   </View>
-                </View>
 
-                <View className="gap-1.5">
-                  <Text variant="caption" className="font-medium">
-                    Notes / Merchant (optional)
-                  </Text>
-                  <View className="min-h-[46px] flex-row items-center rounded-xl border border-input bg-muted px-3">
-                    <TextInput
-                      value={notesInput}
-                      onChangeText={setNotesInput}
-                      editable={!readOnly}
-                      placeholder="e.g., BB, Swiggy, Amazon, Petrol..."
-                      placeholderTextColor={palette.mutedForeground}
-                      style={{ color: palette.foreground }}
-                      className="flex-1 py-2.5 text-[15px]"
-                    />
-                    {!readOnly && notesInput.length > 0 ? (
-                      <Pressable onPress={() => setNotesInput('')} className="p-1">
-                        <X size={16} color={palette.mutedForeground} />
+                  <View className="gap-1">
+                    <Text variant="caption" className="font-medium">
+                      Notes / Merchant (optional)
+                    </Text>
+                    <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
+                      <TextInput
+                        value={notesInput}
+                        onChangeText={setNotesInput}
+                        editable={!readOnly}
+                        placeholder="e.g., BB, Swiggy, Amazon, EMI..."
+                        placeholderTextColor={palette.mutedForeground}
+                        style={{ color: palette.foreground }}
+                        className="flex-1 py-2 text-[15px]"
+                      />
+                      {!readOnly && notesInput.length > 0 ? (
+                        <Pressable onPress={() => setNotesInput('')} className="p-1">
+                          <X size={16} color={palette.mutedForeground} />
+                        </Pressable>
+                      ) : null}
+                    </View>
+
+                    {suggestion && !readOnly ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setCategoryId(suggestion.categoryId);
+                          setCategoryTouched(true);
+                        }}
+                        className="flex-row items-center gap-2 rounded-xl border border-primary-soft-border bg-primary-soft px-3 py-2 active:opacity-80"
+                      >
+                        <Sparkles size={14} color={palette.primary} />
+                        <Text variant="caption" className="flex-1 font-medium text-foreground">
+                          {`Suggested: ${suggestion.categoryName} (${suggestion.merchantName})`}
+                        </Text>
+                        <CheckCircle2 size={15} color={palette.success} />
                       </Pressable>
                     ) : null}
                   </View>
 
-                  {suggestion && !readOnly ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => {
-                        setCategoryId(suggestion.categoryId);
-                        setCategoryTouched(true);
-                      }}
-                      className="flex-row items-center gap-2 rounded-xl border border-primary-soft-border bg-primary-soft px-3 py-2 active:opacity-80"
-                    >
-                      <Sparkles size={14} color={palette.primary} />
-                      <Text variant="caption" className="flex-1 font-medium text-foreground">
-                        {`Suggested: ${suggestion.categoryName} (${suggestion.merchantName})`}
-                      </Text>
-                      <CheckCircle2 size={15} color={palette.success} />
-                    </Pressable>
-                  ) : null}
-                </View>
-
-                <View className="gap-1.5">
-                  <Text variant="caption" className="font-medium">
-                    Transaction Type
-                  </Text>
-                  <SegmentedControl<ExpenseType>
-                    accessibilityLabel="Transaction type"
-                    value={type}
-                    disabled={readOnly}
-                    onChange={(nextType) => {
-                      setType(nextType);
-                      const nextKind =
-                        nextType === 'income' || nextType === 'refund' ? 'income' : 'expense';
-                      const currentCat = categories.find((c) => c.id === effectiveCategoryId);
-                      if (nextType === 'transfer') {
-                        setCategoryId('cat_transfer');
-                        setCategoryTouched(true);
-                      } else if (nextType === 'refund') {
-                        setCategoryId('cat_refund');
-                        setCategoryTouched(true);
-                      } else if (currentCat && currentCat.kind !== nextKind) {
-                        const fallback = activeCategories.find((c) => c.kind === nextKind);
-                        if (fallback) {
-                          setCategoryId(fallback.id);
-                          setCategoryTouched(false);
-                        }
-                      }
-                    }}
-                    options={[
-                      { value: 'expense', label: 'Expense' },
-                      { value: 'income', label: 'Income' },
-                      { value: 'transfer', label: 'Transfer' },
-                      { value: 'refund', label: 'Refund' },
-                    ]}
-                  />
-                </View>
-
-                <Separator />
-
-                <ListRow
-                  icon={
-                    selectedCategory ? (
-                      <CategoryBadge
-                        icon={selectedCategory.icon}
-                        colorToken={selectedCategory.colorToken}
-                        size="sm"
-                      />
-                    ) : undefined
-                  }
-                  title={selectedCategory?.name ?? 'Select Category'}
-                  subtitle="Category *"
-                  showChevron={!readOnly}
-                  onPress={!readOnly ? () => setShowCategoryPicker(true) : undefined}
-                />
-
-                <Separator />
-
-                <ListRow
-                  icon={<Calendar size={17} color={palette.primary} />}
-                  iconContainer
-                  title={
-                    transactionDate === todayIso
-                      ? `${formatDisplayDate(transactionDate)} (Today)`
-                      : formatDisplayDate(transactionDate)
-                  }
-                  subtitle="Date *"
-                  showChevron={!readOnly}
-                  onPress={!readOnly ? () => setShowDatePicker(true) : undefined}
-                />
-
-                <Separator />
-
-                <ListRow
-                  icon={<CreditCard size={17} color={palette.primary} />}
-                  iconContainer
-                  title={
-                    selectedSource?.lastFourDigits
-                      ? `${selectedSource.friendlyName} ••${selectedSource.lastFourDigits}`
-                      : cardLastFour
-                        ? `${selectedSource?.friendlyName ?? 'Other'} ••${cardLastFour}`
-                        : (selectedSource?.friendlyName ?? 'Other')
-                  }
-                  subtitle="Payment Source (optional)"
-                  showChevron={!readOnly}
-                  onPress={!readOnly ? () => setShowSourcePicker(true) : undefined}
-                />
-              </Card>
-
-              {canOfferRememberAlias && selectedCategory ? (
-                <Card className="px-3.5 py-2">
-                  <ListRow
-                    title={`Remember "${trimmedNote}"`}
-                    subtitle={`Auto-select ${selectedCategory.name} next time`}
-                    rightSlot={
-                      <Toggle
-                        accessibilityLabel={`Remember ${trimmedNote} alias`}
-                        value={rememberAlias}
-                        onValueChange={setRememberAlias}
-                      />
-                    }
-                  />
-                </Card>
-              ) : null}
-
-              {!readOnly ? (
-                <Button
-                  label={
-                    isSaving
-                      ? 'Saving...'
-                      : isEditing
-                        ? 'Update Transaction'
-                        : 'Save Expense'
-                  }
-                  disabled={isSaving}
-                  onPress={() => void handleSaveManual()}
-                />
-              ) : null}
-            </>
-          ) : mode === 'paste' ? (
-            <SectionCard
-              title="Paste Bank SMS"
-              infoTip="Paste any Indian bank debit, credit, UPI, or card SMS. Parsing runs 100% locally on your phone; raw SMS is never uploaded."
-              icon={<MessageSquareText size={16} color={palette.primary} />}
-            >
-              <TextInput
-                value={pastedSms}
-                onChangeText={(text) => {
-                  setPastedSms(text);
-                  setPasteDuplicateWarning(null);
-                }}
-                multiline
-                numberOfLines={4}
-                textAlignVertical="top"
-                placeholder="Paste bank transaction SMS here (e.g., Rs. 2,499 spent on HDFC Credit Card ending 4521 at AMAZON on 06-Dec-2026)"
-                placeholderTextColor={palette.mutedForeground}
-                style={{ color: palette.foreground }}
-                className="min-h-[110px] rounded-xl border border-input bg-muted p-3 text-[14px]"
-              />
-
-              {pasteDuplicateWarning ? (
-                <ErrorBanner
-                  message={pasteDuplicateWarning}
-                  onRetry={() => setPasteDuplicateWarning(null)}
-                  retryLabel="Dismiss"
-                />
-              ) : null}
-
-              {pastedSms.trim().length >= 10 && !pastedPreview ? (
-                <Text variant="caption" className="text-warning">
-                  Could not extract a financial transaction from this message (OTPs and promotional
-                  messages are automatically ignored).
-                </Text>
-              ) : null}
-
-              {pastedPreview ? (
-                <Card className="gap-2.5 bg-muted/40">
-                  <View className="flex-row items-center justify-between">
-                    <Text variant="title" tabular>
-                      {formatPaise(pastedPreview.amountPaise, { compact: true })}
+                  <View className="gap-1">
+                    <Text variant="caption" className="font-medium">
+                      Transaction Type
                     </Text>
-                    <Badge
-                      label={pastedPreview.type.toUpperCase()}
-                      variant={pastedPreview.type === 'income' ? 'success' : 'primary'}
+                    <SegmentedControl<ExpenseType>
+                      accessibilityLabel="Transaction type"
+                      variant="tiles"
+                      value={type}
+                      disabled={readOnly}
+                      onChange={(nextType) => {
+                        setType(nextType);
+                        const nextKind =
+                          nextType === 'income' || nextType === 'refund' ? 'income' : 'expense';
+                        const currentCat = categories.find((c) => c.id === effectiveCategoryId);
+                        if (nextType === 'transfer') {
+                          setCategoryId('cat_transfer');
+                          setCategoryTouched(true);
+                        } else if (nextType === 'refund') {
+                          setCategoryId('cat_refund');
+                          setCategoryTouched(true);
+                        } else if (currentCat && currentCat.kind !== nextKind) {
+                          const fallback = activeCategories.find((c) => c.kind === nextKind);
+                          if (fallback) {
+                            setCategoryId(fallback.id);
+                            setCategoryTouched(false);
+                          }
+                        }
+                      }}
+                      options={[
+                        {
+                          value: 'expense',
+                          label: 'Expense',
+                          renderIcon: (selected) => (
+                            <ArrowUpRight
+                              size={16}
+                              color={selected ? palette.primary : palette.mutedForeground}
+                            />
+                          ),
+                        },
+                        {
+                          value: 'income',
+                          label: 'Income',
+                          renderIcon: (selected) => (
+                            <ArrowDownLeft
+                              size={16}
+                              color={selected ? palette.primary : palette.mutedForeground}
+                            />
+                          ),
+                        },
+                        {
+                          value: 'transfer',
+                          label: 'Transfer',
+                          renderIcon: (selected) => (
+                            <ArrowLeftRight
+                              size={16}
+                              color={selected ? palette.primary : palette.mutedForeground}
+                            />
+                          ),
+                        },
+                        {
+                          value: 'refund',
+                          label: 'Refund',
+                          renderIcon: (selected) => (
+                            <RotateCcw
+                              size={16}
+                              color={selected ? palette.primary : palette.mutedForeground}
+                            />
+                          ),
+                        },
+                      ]}
                     />
                   </View>
 
-                  <Separator />
+                  <View className="gap-1">
+                    <Text variant="caption" className="font-medium">
+                      Category *
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Select category"
+                      disabled={readOnly}
+                      onPress={() => setShowCategoryPicker(true)}
+                      className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                    >
+                      {selectedCategory ? (
+                        <CategoryBadge
+                          icon={selectedCategory.icon}
+                          colorToken={selectedCategory.colorToken}
+                          size="sm"
+                        />
+                      ) : null}
+                      <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
+                        {selectedCategory?.name ?? 'Select Category'}
+                      </Text>
+                      {!readOnly ? (
+                        <ChevronRight size={17} color={palette.mutedForeground} />
+                      ) : null}
+                    </Pressable>
+                  </View>
 
                   <View className="gap-1">
-                    <Text variant="caption">
-                      Merchant:{' '}
-                      <Text variant="caption" className="font-semibold text-foreground">
-                        {pastedPreview.merchant ?? 'Unspecified'}
-                      </Text>
+                    <Text variant="caption" className="font-medium">
+                      Date *
                     </Text>
-                    <Text variant="caption">
-                      Suggested Category:{' '}
-                      <Text variant="caption" className="font-semibold text-foreground">
-                        {pastedPreview.suggestedCategoryName ?? 'Select in Edit'}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Select transaction date"
+                      disabled={readOnly}
+                      onPress={() => setShowDatePicker(true)}
+                      className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                    >
+                      <Calendar size={17} color={palette.primary} />
+                      <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
+                        {transactionDate === todayIso
+                          ? `${formatDisplayDate(transactionDate)} (Today)`
+                          : formatDisplayDate(transactionDate)}
                       </Text>
-                    </Text>
-                    <Text variant="caption">
-                      Payment Source:{' '}
-                      <Text variant="caption" className="font-semibold text-foreground">
-                        {pastedPreview.cardLastFour &&
-                        !pastedPreview.paymentSourceName.includes(pastedPreview.cardLastFour)
-                          ? `${pastedPreview.paymentSourceName} (••${pastedPreview.cardLastFour})`
-                          : pastedPreview.paymentSourceName}
-                      </Text>
-                    </Text>
-                    <Text variant="caption">
-                      Date:{' '}
-                      <Text variant="caption" className="font-semibold text-foreground">
-                        {formatDisplayDate(pastedPreview.transactionDate)}
-                      </Text>
-                    </Text>
+                      {!readOnly ? (
+                        <ChevronRight size={17} color={palette.mutedForeground} />
+                      ) : null}
+                    </Pressable>
                   </View>
 
-                  <View className="flex-row gap-2 pt-1">
-                    <View className="flex-1">
-                      <Button
-                        label="Edit Details"
-                        variant="secondary"
-                        leftIcon={<Pencil size={15} color={palette.secondaryForeground} />}
-                        onPress={() => void handleLoadParsedIntoManual(pastedPreview, 'sms_paste')}
-                      />
-                    </View>
-                    <View className="flex-1">
-                      <Button
-                        label={createMutation.isPending ? 'Saving...' : 'Save Expense'}
-                        disabled={createMutation.isPending}
-                        leftIcon={<Check size={15} color={palette.primaryForeground} />}
-                        onPress={() => void handleSavePastedDirect()}
-                      />
-                    </View>
+                  <View className="gap-1">
+                    <Text variant="caption" className="font-medium">
+                      Payment Source (optional)
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Select payment source"
+                      disabled={readOnly}
+                      onPress={() => setShowSourcePicker(true)}
+                      className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                    >
+                      <CreditCard size={17} color={palette.primary} />
+                      <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
+                        {selectedSource?.lastFourDigits
+                          ? `${selectedSource.friendlyName} ••${selectedSource.lastFourDigits}`
+                          : cardLastFour
+                            ? `${selectedSource?.friendlyName ?? 'Other'} ••${cardLastFour}`
+                            : (selectedSource?.friendlyName ?? 'Other')}
+                      </Text>
+                      {!readOnly ? (
+                        <ChevronRight size={17} color={palette.mutedForeground} />
+                      ) : null}
+                    </Pressable>
                   </View>
+
+                  {!readOnly && selectedCategory ? (
+                    <>
+                      <Separator />
+                      <ListRow
+                        icon={<Sparkles size={17} color={palette.primary} />}
+                        iconContainer
+                        title={
+                          canOfferRememberAlias
+                            ? existingMatchingAlias
+                              ? `Update alias "${aliasCandidate}"`
+                              : `Remember "${aliasCandidate}"`
+                            : 'Remember as alias'
+                        }
+                        subtitle={
+                          canOfferRememberAlias
+                            ? `Auto-map to ${selectedCategory.name} for future entries & SMS`
+                            : `Enter notes / merchant above to auto-map to ${selectedCategory.name}`
+                        }
+                        rightSlot={
+                          <Toggle
+                            accessibilityLabel="Remember merchant alias"
+                            value={canOfferRememberAlias ? rememberAlias : false}
+                            disabled={!canOfferRememberAlias}
+                            onValueChange={setRememberAlias}
+                          />
+                        }
+                      />
+                    </>
+                  ) : null}
                 </Card>
-              ) : null}
-            </SectionCard>
-          ) : (
-            <SectionCard
-              title="Detected Bank SMS"
-              infoTip="Bank SMS messages are parsed strictly on your phone. Pending drafts stay local until you tap Approve & Save."
-              icon={<MessageSquareText size={16} color={palette.primary} />}
-              count={smsQueue.pendingCount}
-            >
-              <Button
-                label={smsQueue.isScanning ? 'Scanning SMS...' : 'Scan Inbox Now'}
-                variant="secondary"
-                disabled={smsQueue.isScanning}
-                leftIcon={<RefreshCw size={15} color={palette.secondaryForeground} />}
-                onPress={() => void handleScanSmsClick()}
-              />
 
-              {smsInfoBanner ? (
-                <Text variant="caption" className="font-medium text-primary">
-                  {smsInfoBanner}
-                </Text>
-              ) : null}
-
-              {smsQueue.pendingDrafts.length === 0 ? (
-                <EmptyState
-                  icon={<MessageSquareText size={22} color={palette.primary} />}
-                  title="No pending SMS drafts"
-                  description="Tap Scan Inbox Now to detect recent bank debit/credit SMS, or use Paste SMS."
+                {!readOnly ? (
+                  <Button
+                    label={
+                      isSaving
+                        ? 'Saving...'
+                        : isEditing
+                          ? 'Update Transaction'
+                          : prefill
+                            ? 'Save & Approve'
+                            : 'Save Expense'
+                    }
+                    loading={isSaving}
+                    onPress={() => void handleSaveManual()}
+                  />
+                ) : null}
+              </>
+            ) : (
+              <SectionCard
+                title="Paste Bank SMS"
+                infoTip="Paste any Indian bank debit, credit, UPI, or card SMS. Parsing runs 100% locally on your phone; raw SMS is never uploaded."
+                icon={<MessageSquareText size={16} color={palette.primary} />}
+              >
+                <TextInput
+                  value={pastedSms}
+                  onChangeText={(text) => {
+                    setPastedSms(text);
+                    setPasteDuplicateWarning(null);
+                  }}
+                  multiline
+                  numberOfLines={4}
+                  textAlignVertical="top"
+                  placeholder="Paste bank transaction SMS here (e.g., Rs. 2,499 spent on HDFC Credit Card ending 4521 at AMAZON on 06-Dec-2026)"
+                  placeholderTextColor={palette.mutedForeground}
+                  style={{ color: palette.foreground }}
+                  className="min-h-[110px] rounded-xl border border-input bg-muted p-3 text-[14px]"
                 />
-              ) : (
-                <View className="gap-3 pt-1">
-                  {smsQueue.pendingDrafts.map((draft) => {
-                    const cat = categories.find((c) => c.id === draft.suggestedCategoryId);
-                    return (
-                      <Card key={draft.messageHash} className="gap-2.5 bg-muted/40">
-                        <View className="flex-row items-center justify-between gap-2">
-                          <View className="flex-1">
-                            <Text variant="body" className="font-semibold">
-                              {draft.parsedMerchant ?? draft.sender}
-                            </Text>
-                            <Text variant="caption">
-                              {`${draft.sender} · ${formatDisplayDate(draft.parsedDate)}`}
-                            </Text>
-                          </View>
-                          <Text variant="heading" tabular className="font-bold">
-                            {formatPaise(draft.parsedAmountPaise, { compact: true })}
-                          </Text>
-                        </View>
 
-                        <View className="flex-row flex-wrap gap-1.5">
-                          <Badge
-                            label={cat?.name ?? 'Uncategorized'}
-                            variant={cat ? 'primary' : 'warning'}
-                          />
-                          <Badge
-                            label={
-                              draft.parsedLastFour &&
-                              !draft.matchedPaymentSourceName.includes(draft.parsedLastFour)
-                                ? `${draft.matchedPaymentSourceName} ••${draft.parsedLastFour}`
-                                : draft.matchedPaymentSourceName
-                            }
-                            variant="default"
-                          />
-                        </View>
+                {pasteDuplicateWarning ? (
+                  <ErrorBanner
+                    message={pasteDuplicateWarning}
+                    onRetry={() => setPasteDuplicateWarning(null)}
+                    retryLabel="Dismiss"
+                  />
+                ) : null}
 
-                        <View className="flex-row gap-2">
-                          <View className="flex-1">
-                            <Button
-                              label="Approve"
-                              disabled={createMutation.isPending}
-                              leftIcon={<Check size={14} color={palette.primaryForeground} />}
-                              onPress={() => void handleApproveDraft(draft)}
-                            />
-                          </View>
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel="Edit draft"
-                            onPress={() => handleEditDraft(draft)}
-                            className="h-12 items-center justify-center rounded-xl border border-border bg-card px-3.5 active:opacity-80"
-                          >
-                            <Pencil size={16} color={palette.foreground} />
-                          </Pressable>
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel="Dismiss draft"
-                            onPress={() => void smsQueue.dismissDraft(draft.messageHash)}
-                            className="h-12 items-center justify-center rounded-xl border border-border bg-card px-3.5 active:opacity-80"
-                          >
-                            <X size={16} color={palette.destructive} />
-                          </Pressable>
-                        </View>
-                      </Card>
-                    );
-                  })}
-                </View>
-              )}
-            </SectionCard>
-          )}
+                {pastedSms.trim().length >= 10 && !pastedPreview ? (
+                  <Text variant="caption" className="text-warning">
+                    Could not extract a financial transaction from this message (OTPs and
+                    promotional messages are automatically ignored).
+                  </Text>
+                ) : null}
+
+                {pastedPreview ? (
+                  <Card className="gap-2.5 bg-muted/40">
+                    <View className="flex-row items-center justify-between">
+                      <Text variant="title" tabular>
+                        {formatPaise(pastedPreview.amountPaise, { compact: true })}
+                      </Text>
+                      <Badge
+                        label={pastedPreview.type.toUpperCase()}
+                        variant={pastedPreview.type === 'income' ? 'success' : 'primary'}
+                      />
+                    </View>
+
+                    <Separator />
+
+                    <View className="gap-1">
+                      <Text variant="caption">
+                        Merchant:{' '}
+                        <Text variant="caption" className="font-semibold text-foreground">
+                          {pastedPreview.merchant ?? 'Unspecified'}
+                        </Text>
+                      </Text>
+                      <Text variant="caption">
+                        Suggested Category:{' '}
+                        <Text variant="caption" className="font-semibold text-foreground">
+                          {pastedPreview.suggestedCategoryName ?? 'Select in Edit'}
+                        </Text>
+                      </Text>
+                      <Text variant="caption">
+                        Payment Source:{' '}
+                        <Text variant="caption" className="font-semibold text-foreground">
+                          {pastedPreview.cardLastFour &&
+                          !pastedPreview.paymentSourceName.includes(pastedPreview.cardLastFour)
+                            ? `${pastedPreview.paymentSourceName} (••${pastedPreview.cardLastFour})`
+                            : pastedPreview.paymentSourceName}
+                        </Text>
+                      </Text>
+                      <Text variant="caption">
+                        Date:{' '}
+                        <Text variant="caption" className="font-semibold text-foreground">
+                          {formatDisplayDate(pastedPreview.transactionDate)}
+                        </Text>
+                      </Text>
+                    </View>
+
+                    <View className="flex-row gap-2 pt-1">
+                      <View className="flex-1">
+                        <Button
+                          label="Edit Details"
+                          variant="secondary"
+                          leftIcon={<Pencil size={15} color={palette.secondaryForeground} />}
+                          onPress={() => void handleLoadParsedIntoManual(pastedPreview)}
+                        />
+                      </View>
+                      <View className="flex-1">
+                        <Button
+                          label={createMutation.isPending ? 'Saving...' : 'Save Expense'}
+                          loading={createMutation.isPending}
+                          leftIcon={<Check size={15} color={palette.primaryForeground} />}
+                          onPress={() => void handleSavePastedDirect()}
+                        />
+                      </View>
+                    </View>
+                  </Card>
+                ) : null}
+              </SectionCard>
+            )}
+          </TabContent>
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -978,130 +913,65 @@ function ExpenseEntryForm({ existing, initialMode }: ExpenseEntryFormProps) {
         />
       ) : null}
 
-      <Modal
+      <BottomSheet
         visible={showCategoryPicker}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowCategoryPicker(false)}
+        onClose={() => setShowCategoryPicker(false)}
+        title="Select Category"
       >
-        <View className="flex-1 justify-end bg-black/60">
-          <View className="max-h-[75%] gap-3 rounded-t-3xl border-t border-border bg-card px-4 pb-6 pt-4">
-            <View className="flex-row items-center justify-between">
-              <Text variant="heading">Select Category</Text>
-              <Pressable onPress={() => setShowCategoryPicker(false)} className="p-2">
-                <X size={20} color={palette.mutedForeground} />
-              </Pressable>
-            </View>
-            <ScrollView>
-              {categoriesForType.map((cat, idx) => (
-                <React.Fragment key={cat.id}>
-                  {idx > 0 ? <Separator /> : null}
-                  <ListRow
-                    icon={
-                      <CategoryBadge icon={cat.icon} colorToken={cat.colorToken} size="sm" />
-                    }
-                    title={cat.name}
-                    rightSlot={
-                      cat.id === effectiveCategoryId ? (
-                        <Check size={17} color={palette.primary} />
-                      ) : undefined
-                    }
-                    onPress={() => {
-                      setCategoryId(cat.id);
-                      setCategoryTouched(true);
-                      setShowCategoryPicker(false);
-                    }}
-                  />
-                </React.Fragment>
-              ))}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+        {categoriesForType.map((cat, idx) => (
+          <React.Fragment key={cat.id}>
+            {idx > 0 ? <Separator /> : null}
+            <ListRow
+              icon={<CategoryBadge icon={cat.icon} colorToken={cat.colorToken} size="sm" />}
+              title={cat.name}
+              rightSlot={
+                cat.id === effectiveCategoryId ? (
+                  <Check size={17} color={palette.primary} />
+                ) : undefined
+              }
+              onPress={() => {
+                setCategoryId(cat.id);
+                setCategoryTouched(true);
+                setShowCategoryPicker(false);
+              }}
+            />
+          </React.Fragment>
+        ))}
+      </BottomSheet>
 
-      <Modal
+      <BottomSheet
         visible={showSourcePicker}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowSourcePicker(false)}
+        onClose={() => setShowSourcePicker(false)}
+        title="Payment Source"
       >
-        <View className="flex-1 justify-end bg-black/60">
-          <View className="max-h-[70%] gap-3 rounded-t-3xl border-t border-border bg-card px-4 pb-6 pt-4">
-            <View className="flex-row items-center justify-between">
-              <Text variant="heading">Payment Source</Text>
-              <Pressable onPress={() => setShowSourcePicker(false)} className="p-2">
-                <X size={20} color={palette.mutedForeground} />
-              </Pressable>
-            </View>
-            <ScrollView>
-              {activeSources.map((src, idx) => (
-                <React.Fragment key={src.id}>
-                  {idx > 0 ? <Separator /> : null}
-                  <ListRow
-                    icon={<CreditCard size={16} color={palette.primary} />}
-                    iconContainer
-                    title={
-                      src.lastFourDigits
-                        ? `${src.friendlyName} ••${src.lastFourDigits}`
-                        : src.friendlyName
-                    }
-                    subtitle={src.institutionName ?? src.sourceType.replace('_', ' ')}
-                    rightSlot={
-                      src.id === paymentSourceId ? (
-                        <Check size={17} color={palette.primary} />
-                      ) : (
-                        <ChevronRight size={16} color={palette.mutedForeground} />
-                      )
-                    }
-                    onPress={() => {
-                      setPaymentSourceId(src.id);
-                      setCardLastFour(src.lastFourDigits);
-                      setShowSourcePicker(false);
-                    }}
-                  />
-                </React.Fragment>
-              ))}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      <Modal
-        visible={showSmsDisclosure}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowSmsDisclosure(false)}
-      >
-        <View className="flex-1 items-center justify-center bg-black/60 px-5">
-          <Card className="w-full max-w-md gap-3">
-            <View className="flex-row items-center gap-2.5">
-              <View className="h-10 w-10 items-center justify-center rounded-xl bg-primary-soft">
-                <ShieldCheck size={20} color={palette.primary} />
-              </View>
-              <Text variant="heading" className="flex-1">
-                On-Device SMS Privacy
-              </Text>
-            </View>
-            <Text variant="caption" className="leading-5">
-              Personal Tracker reads recent bank transaction SMS strictly on your phone to draft
-              entries for your approval. Raw SMS messages and OTPs are never uploaded to Firebase
-              or shared with family members—only transactions you explicitly approve are saved.
-            </Text>
-            <View className="flex-row gap-2 pt-1">
-              <View className="flex-1">
-                <Button
-                  label="Not Now"
-                  variant="secondary"
-                  onPress={() => setShowSmsDisclosure(false)}
-                />
-              </View>
-              <View className="flex-1">
-                <Button label="Allow SMS Read" onPress={() => void handleConfirmSmsDisclosure()} />
-              </View>
-            </View>
-          </Card>
-        </View>
-      </Modal>
+        {activeSources.map((src, idx) => (
+          <React.Fragment key={src.id}>
+            {idx > 0 ? <Separator /> : null}
+            <ListRow
+              icon={<CreditCard size={16} color={palette.primary} />}
+              iconContainer
+              title={
+                src.lastFourDigits
+                  ? `${src.friendlyName} ••${src.lastFourDigits}`
+                  : src.friendlyName
+              }
+              subtitle={src.institutionName ?? src.sourceType.replace('_', ' ')}
+              rightSlot={
+                src.id === paymentSourceId ? (
+                  <Check size={17} color={palette.primary} />
+                ) : (
+                  <ChevronRight size={16} color={palette.mutedForeground} />
+                )
+              }
+              onPress={() => {
+                setPaymentSourceId(src.id);
+                setCardLastFour(src.lastFourDigits);
+                setShowSourcePicker(false);
+              }}
+            />
+          </React.Fragment>
+        ))}
+      </BottomSheet>
 
       <ConfirmDialog
         visible={confirmDelete}

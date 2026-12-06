@@ -76,8 +76,8 @@ export function useExpenseCategories() {
   });
 
   const categories = useMemo(
-    () => mergeWithDefaultCategories(query.data ?? [], spaceOwnerUid || 'system'),
-    [query.data, spaceOwnerUid],
+    () => mergeWithDefaultCategories(query.data ?? [], 'system'),
+    [query.data],
   );
 
   return {
@@ -97,8 +97,8 @@ export function usePaymentSources() {
   });
 
   const paymentSources = useMemo(
-    () => mergeWithBuiltInPaymentSources(query.data ?? [], spaceOwnerUid || 'system'),
-    [query.data, spaceOwnerUid],
+    () => mergeWithBuiltInPaymentSources(query.data ?? [], 'system'),
+    [query.data],
   );
 
   return {
@@ -247,7 +247,14 @@ export function useUpsertCategory() {
     mutationFn: (category: ExpenseCategory) =>
       repositories.expenses.upsertCategory(spaceOwnerUid, category),
     networkMode: 'offlineFirst',
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      queryClient.setQueryData<ExpenseCategory[]>(
+        expenseQueryKeys.categories(spaceOwnerUid),
+        (prev = []) => {
+          const filtered = prev.filter((item) => item.id !== saved.id);
+          return [...filtered, saved].sort((a, b) => a.name.localeCompare(b.name));
+        },
+      );
       void queryClient.invalidateQueries({
         queryKey: expenseQueryKeys.categories(spaceOwnerUid),
       });
@@ -263,7 +270,16 @@ export function useUpsertPaymentSource() {
     mutationFn: (source: PaymentSource) =>
       repositories.expenses.upsertPaymentSource(spaceOwnerUid, source),
     networkMode: 'offlineFirst',
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      queryClient.setQueryData<PaymentSource[]>(
+        expenseQueryKeys.paymentSources(spaceOwnerUid),
+        (prev = []) => {
+          const filtered = prev.filter((item) => item.id !== saved.id);
+          return [...filtered, saved].sort((a, b) =>
+            a.friendlyName.localeCompare(b.friendlyName),
+          );
+        },
+      );
       void queryClient.invalidateQueries({
         queryKey: expenseQueryKeys.paymentSources(spaceOwnerUid),
       });
@@ -279,7 +295,16 @@ export function useUpsertMerchantAlias() {
     mutationFn: (alias: MerchantAlias) =>
       repositories.expenses.upsertMerchantAlias(spaceOwnerUid, alias),
     networkMode: 'offlineFirst',
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      queryClient.setQueryData<MerchantAlias[]>(
+        expenseQueryKeys.aliases(spaceOwnerUid),
+        (prev = []) => {
+          const filtered = prev.filter((item) => item.normalizedAlias !== saved.normalizedAlias);
+          return [...filtered, saved].sort(
+            (a, b) => b.usageCount - a.usageCount || a.alias.localeCompare(b.alias),
+          );
+        },
+      );
       void queryClient.invalidateQueries({
         queryKey: expenseQueryKeys.aliases(spaceOwnerUid),
       });
@@ -299,7 +324,11 @@ export function useRemoveMerchantAlias() {
         new Date().toISOString(),
       ),
     networkMode: 'offlineFirst',
-    onSuccess: () => {
+    onSuccess: (_data, normalizedAlias) => {
+      queryClient.setQueryData<MerchantAlias[]>(
+        expenseQueryKeys.aliases(spaceOwnerUid),
+        (prev = []) => prev.filter((item) => item.normalizedAlias !== normalizedAlias),
+      );
       void queryClient.invalidateQueries({
         queryKey: expenseQueryKeys.aliases(spaceOwnerUid),
       });
@@ -315,7 +344,8 @@ export function useSaveBudgetConfig() {
     mutationFn: (config: BudgetConfig) =>
       repositories.expenses.saveBudgetConfig(spaceOwnerUid, config),
     networkMode: 'offlineFirst',
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      queryClient.setQueryData(expenseQueryKeys.budgets(spaceOwnerUid), saved);
       void queryClient.invalidateQueries({
         queryKey: expenseQueryKeys.budgets(spaceOwnerUid),
       });

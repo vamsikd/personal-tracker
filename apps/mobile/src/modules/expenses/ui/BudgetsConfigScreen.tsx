@@ -1,11 +1,19 @@
 import { useRouter } from 'expo-router';
 import { Bell, PieChart } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
-import { ScrollView, TextInput, View } from 'react-native';
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CardSkeleton, ErrorBanner } from '@/components/feedback';
 import {
+  Badge,
   Button,
   ScreenHeader,
   SectionCard,
@@ -56,7 +64,8 @@ function BudgetsConfigForm({
 }) {
   const router = useRouter();
   const { palette } = useTheme();
-  const { userUid } = useExpenseSpace();
+  const { userUid, canWrite } = useExpenseSpace();
+  const readOnly = !canWrite;
   const saveMutation = useSaveBudgetConfig();
 
   const [monthlyInput, setMonthlyInput] = useState(
@@ -107,6 +116,7 @@ function BudgetsConfigForm({
       categoryLimits[catId] = rupeesToPaise(val);
     }
 
+    Keyboard.dismiss();
     const nowIso = new Date().toISOString();
     try {
       await saveMutation.mutateAsync({
@@ -128,18 +138,36 @@ function BudgetsConfigForm({
 
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
-      <ScreenHeader
-        title="Budgets & Limits"
-        subtitle="Monthly spending targets and alerts"
-        onBack={() => router.back()}
-        backLabel="Back"
-        bordered
-      />
+      <KeyboardAvoidingView behavior="padding" className="flex-1">
+        <ScreenHeader
+          title="Budgets & Limits"
+          subtitle={readOnly ? 'Shared monthly spending targets (read-only)' : 'Monthly spending targets and alerts'}
+          onBack={() => router.back()}
+          backLabel="Back"
+          bordered
+          rightSlot={
+            readOnly ? (
+              <Badge label="Read-only" variant="warning" />
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Save budgets"
+                disabled={saveMutation.isPending}
+                onPress={() => void handleSave()}
+                className="rounded-xl px-2.5 py-1.5 active:opacity-75"
+              >
+                <Text variant="body" className="font-semibold text-primary">
+                  {saveMutation.isPending ? 'Saving...' : 'Save'}
+                </Text>
+              </Pressable>
+            )
+          }
+        />
 
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerClassName="gap-3 px-4 pb-10 pt-3"
-      >
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerClassName="gap-3 px-4 pb-10 pt-3"
+        >
         {error ? <ErrorBanner message={error} onRetry={() => setError(null)} retryLabel="Dismiss" /> : null}
 
         <SectionCard
@@ -154,7 +182,8 @@ function BudgetsConfigForm({
             <TextInput
               value={monthlyInput}
               onChangeText={setMonthlyInput}
-              placeholder="e.g., 100000 (optional)"
+              editable={!readOnly}
+              placeholder={readOnly ? 'Not set' : 'e.g., 100000 (optional)'}
               placeholderTextColor={palette.mutedForeground}
               keyboardType="decimal-pad"
               style={{ color: palette.foreground }}
@@ -172,13 +201,18 @@ function BudgetsConfigForm({
           <SegmentedControl<string>
             accessibilityLabel="Budget warning threshold"
             value={String(thresholdPct)}
+            disabled={readOnly}
             onChange={(val) => setThresholdPct(Number(val))}
-            options={[
-              { value: '70', label: '70%' },
-              { value: '80', label: '80%' },
-              { value: '85', label: '85%' },
-              { value: '90', label: '90%' },
-            ]}
+            options={['70', '80', '85', '90'].map((pct) => ({
+              value: pct,
+              label: `${pct}%`,
+              renderIcon: (selected) => (
+                <Bell
+                  size={13}
+                  color={selected ? palette.primary : palette.mutedForeground}
+                />
+              ),
+            }))}
           />
         </SectionCard>
 
@@ -201,6 +235,7 @@ function BudgetsConfigForm({
                   </Text>
                   <TextInput
                     value={categoryInputs[cat.id] ?? ''}
+                    editable={!readOnly}
                     onChangeText={(text) =>
                       setCategoryInputs((prev) => ({ ...prev, [cat.id]: text }))
                     }
@@ -216,12 +251,15 @@ function BudgetsConfigForm({
           ))}
         </SectionCard>
 
-        <Button
-          label={saveMutation.isPending ? 'Saving Budgets...' : 'Save Budgets'}
-          disabled={saveMutation.isPending}
-          onPress={() => void handleSave()}
-        />
-      </ScrollView>
+        {!readOnly ? (
+          <Button
+            label={saveMutation.isPending ? 'Saving Budgets...' : 'Save Budgets'}
+            loading={saveMutation.isPending}
+            onPress={() => void handleSave()}
+          />
+        ) : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

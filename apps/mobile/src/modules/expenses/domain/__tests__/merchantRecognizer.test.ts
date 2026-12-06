@@ -75,8 +75,8 @@ describe('recognizeMerchantAndCategory', () => {
     expect(builtIn?.categoryId).toBe('cat_food');
     expect(builtIn?.source).toBe('builtin_merchant');
 
-    const keyword = recognizeMerchantAndCategory('Monthly petrol fill', [], categories);
-    expect(keyword?.categoryId).toBe('cat_transport');
+    const keyword = recognizeMerchantAndCategory('Monthly home loan emi', [], categories);
+    expect(keyword?.categoryId).toBe('cat_emi');
     expect(keyword?.source).toBe('keyword');
   });
 

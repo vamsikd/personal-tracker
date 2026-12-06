@@ -3,6 +3,7 @@ import {
   type ExpenseCategory,
   type ExpenseType,
   formatLocalDateIso,
+  type LocalSmsDraft,
   type MerchantAlias,
   type ParsedSmsTransaction,
   type PaymentSource,
@@ -232,15 +233,6 @@ export function matchPaymentSourceFromSms(
     }
   }
 
-  if (/\bupi\b|\bvpa\b/i.test(body)) {
-    const upiSource = activeSources.find((s) => s.id === 'src_upi' || s.sourceType === 'upi');
-    return {
-      paymentSourceId: upiSource?.id ?? 'src_upi',
-      paymentSourceName: upiSource?.friendlyName ?? 'UPI',
-      sourceType: 'upi',
-    };
-  }
-
   const otherSource = activeSources.find((s) => s.id === 'src_other');
   return {
     paymentSourceId: otherSource?.id ?? 'src_other',
@@ -323,5 +315,91 @@ export function parseFinancialSms(params: {
     suggestedCategoryName: suggestion?.categoryName ?? fallbackCategoryName,
     suggestedMerchantName: suggestion?.merchantName ?? null,
     normalizedSms: normalizeSmsForHash(body),
+  };
+}
+
+/**
+ * Re-matches a cached pending SMS draft against the user's latest Payment Sources,
+ * Merchant Aliases, and Categories so newly added cards (last 4 digits) or aliases
+ * take effect immediately on drafts already sitting in the In Review queue.
+ */
+export function reconcileSmsDraft(params: {
+  draft: LocalSmsDraft;
+  paymentSources: readonly PaymentSource[];
+  aliases: readonly MerchantAlias[];
+  categories: readonly ExpenseCategory[];
+}): LocalSmsDraft {
+  const { draft, paymentSources, aliases, categories } = params;
+  const activeSources = paymentSources.filter((s) => s.isActive && s.deletedAt === null);
+
+  let matchedPaymentSourceId = draft.matchedPaymentSourceId;
+  let matchedPaymentSourceName = draft.matchedPaymentSourceName;
+  let matchedSourceType = draft.matchedSourceType;
+
+  const existingActiveCustom = activeSources.find(
+    (s) =>
+      !s.isBuiltIn &&
+      s.id === draft.matchedPaymentSourceId &&
+      (!draft.parsedLastFour || s.lastFourDigits === draft.parsedLastFour),
+  );
+
+  if (existingActiveCustom) {
+    matchedPaymentSourceId = existingActiveCustom.id;
+    matchedPaymentSourceName = existingActiveCustom.friendlyName;
+    matchedSourceType = existingActiveCustom.sourceType;
+  } else if (draft.parsedLastFour) {
+    const byLastFour = activeSources.filter((s) => s.lastFourDigits === draft.parsedLastFour);
+    const chosen =
+      byLastFour.length === 1
+        ? byLastFour[0]
+        : (byLastFour.find((s) => s.sourceType === draft.matchedSourceType) ?? byLastFour[0]);
+
+    if (chosen) {
+      matchedPaymentSourceId = chosen.id;
+      matchedPaymentSourceName = chosen.friendlyName;
+      matchedSourceType = chosen.sourceType;
+    } else {
+      const otherSource = activeSources.find((s) => s.id === 'src_other');
+      matchedPaymentSourceId = otherSource?.id ?? 'src_other';
+      matchedPaymentSourceName = otherSource?.friendlyName ?? 'Other';
+      matchedSourceType = 'other';
+    }
+  } else {
+    const existingActive = activeSources.find((s) => s.id === draft.matchedPaymentSourceId);
+    if (existingActive) {
+      matchedPaymentSourceId = existingActive.id;
+      matchedPaymentSourceName = existingActive.friendlyName;
+      matchedSourceType = existingActive.sourceType;
+    } else {
+      const otherSource = activeSources.find((s) => s.id === 'src_other');
+      matchedPaymentSourceId = otherSource?.id ?? 'src_other';
+      matchedPaymentSourceName = otherSource?.friendlyName ?? 'Other';
+      matchedSourceType = 'other';
+    }
+  }
+
+  let parsedMerchant = draft.parsedMerchant;
+  let suggestedCategoryId = draft.suggestedCategoryId;
+
+  if (draft.parsedMerchant) {
+    const activeCategories = categories.filter((c) => c.isActive && c.deletedAt === null);
+    const suggestion = recognizeMerchantAndCategory(
+      draft.parsedMerchant,
+      aliases,
+      activeCategories,
+    );
+    if (suggestion) {
+      parsedMerchant = suggestion.merchantName;
+      suggestedCategoryId = suggestion.categoryId;
+    }
+  }
+
+  return {
+    ...draft,
+    parsedMerchant,
+    suggestedCategoryId,
+    matchedPaymentSourceId,
+    matchedPaymentSourceName,
+    matchedSourceType,
   };
 }

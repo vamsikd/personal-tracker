@@ -75,10 +75,18 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 | 2026-12-06 | Phase 1 `pnpm verify` | Pass | `tsc --noEmit`, ESLint + boundaries (0 warnings), Jest 11/11 suites (50/50 tests), `gitleaks` 0 leaks. |
 | 2026-12-06 | Phase 2 `pnpm verify` + `test:rules` | Pass | Jest 12/12 suites (54/54 tests incl. `ExpensesRepository` contract suite); Firestore emulator rules tests 6/6 passing across all 5 expense collections. |
 | 2026-12-06 | Phase 3 & 4 `pnpm verify` | Pass | `tsc --noEmit`, ESLint + boundaries (0 warnings), Jest 13/13 suites (56/56 tests incl. export formatters), `gitleaks` 0 leaks. |
+| 2026-12-07 | Live-device UX polish + `firestore.rules` deploy + `pnpm verify` | Pass | Verified real Android SMS scanning (18 bank SMS), `BottomSheet`, `FloatingActionButton`, `SwipeableRow`, `SegmentedControl` `tiles`, 2-level Categories drill-down, `Planned` payment source (rules deployed to `personal-tracker-7ae26`), and shared module-scoped Expense Settings; Jest 13/13 suites (58/58 tests), 0 TS/lint/gitleaks issues. |
 
 ## Key Decisions & Notes
 
 - **Zero Cloud Functions / no `monthlySummaries` in v1:** Direct date-range queries served from Firestore's native disk cache + in-memory TypeScript aggregation avoid Firebase Blaze costs and offline/multi-editor summary drift bugs.
 - **Local-only SMS Review Queue:** Raw SMS and pending drafts never sync to Firestore (`AsyncStorage` scoped per `uid` only), protecting privacy in shared family spaces. Only approved transactions carry `smsMessageHash` into Firestore for duplicate warnings.
-- **Module-scoped Expense Settings:** Placed in `ModuleShell`'s `topBarRightSlot` (`/expenses/settings`) so global `/settings` remains strictly app-wide across future modules (`BOW-05`).
+- **Module-scoped Expense Settings as module data:** Hosted as the 4th bottom tab (`/(tabs)/expense-settings`) so global `/settings` stays strictly app-wide (`BOW-05`). Firestore-backed module settings (`expenseCategories`, `paymentSources`, `merchantAliases`, `expenseConfig/budgets`) are scoped to `users/{spaceOwnerUid}/...` and shared with family Viewers (read-only) and Editors (read-write); only device-local SMS Detection stays per-phone.
 - **Zero extra native rebuilds:** Uses already-bundled `react-native-svg` (budget ring & donut chart), `expo-crypto` (SHA-256 SMS hash), `@react-native-community/datetimepicker`, `expo-notifications`, and local Kotlin `modules/sms-reader`.
+
+## Session Handoff
+
+- **Current state:** All 4 phases implemented and live-device UX polish checkpointed on `feat/bow-02-expenses`; `firestore.rules` (including `'planned'` `sourceType`) deployed to `personal-tracker-7ae26`.
+- **Resume tomorrow morning:**
+  1. Start Metro (`pnpm --filter mobile start`) and finish remaining live-device testing (shared space Viewer/Editor, offline airplane mode, Data Export).
+  2. Once testing is signed off: codify module-scoped settings rule + new UI primitives in architecture/design docs, sync `SPEC-02`, mark `BOW-02` `Completed` in `docs/book-of-work.md`, log `BOW-09` (instant `RECEIVE_SMS` background capture + release APK shrinking), run final `pnpm verify` + `pnpm --filter mobile test:rules`, and open PR to `main`.

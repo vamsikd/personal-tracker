@@ -49,13 +49,7 @@ export async function requestSmsReadPermission(
     return 'granted';
   }
 
-  const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS, {
-    title: 'Allow On-Device SMS Review',
-    message:
-      'Personal Tracker scans bank and UPI transaction alerts locally on your phone to draft expenses for your review. Raw SMS messages are never uploaded.',
-    buttonPositive: 'Allow',
-    buttonNegative: 'Not Now',
-  });
+  const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS);
 
   if (result === PermissionsAndroid.RESULTS.GRANTED) {
     return 'granted';

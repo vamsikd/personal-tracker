@@ -8,6 +8,7 @@ export {
   ExpenseInsightsScreen,
   ExpenseSettingsScreen,
   ExpenseTransactionsScreen,
+  MerchantAliasesScreen,
   PaymentSourcesScreen,
   SmsSettingsScreen,
 } from './ui';

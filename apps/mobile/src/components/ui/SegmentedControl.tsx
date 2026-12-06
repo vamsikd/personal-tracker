@@ -16,6 +16,7 @@ export interface SegmentedControlProps<T extends string> {
   options: readonly SegmentedOption<T>[];
   value: T | null;
   onChange: (value: T) => void;
+  variant?: 'pill' | 'tiles';
   accessibilityLabel?: string;
   disabled?: boolean;
   className?: string;
@@ -25,11 +26,56 @@ export function SegmentedControl<T extends string>({
   options,
   value,
   onChange,
+  variant = 'pill',
   accessibilityLabel,
   disabled,
   className,
 }: SegmentedControlProps<T>) {
   const { resolvedTheme } = useTheme();
+
+  if (variant === 'tiles') {
+    return (
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel={accessibilityLabel}
+        className={cn('flex-row gap-2', disabled && 'opacity-50', className)}
+      >
+        {options.map((opt) => {
+          const selected = value === opt.value;
+          return (
+            <Pressable
+              key={opt.value}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected, disabled: Boolean(disabled) }}
+              disabled={disabled}
+              onPress={() => onChange(opt.value)}
+              className={cn(
+                'min-h-[54px] flex-1 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 active:opacity-80',
+                selected
+                  ? 'border-primary-soft-border bg-primary-soft'
+                  : 'border-border bg-background',
+              )}
+            >
+              {opt.renderIcon ? opt.renderIcon(selected) : null}
+              <Text
+                numberOfLines={1}
+                className={cn(
+                  'text-[12px] font-medium',
+                  selected
+                    ? resolvedTheme === 'dark'
+                      ? 'text-foreground'
+                      : 'text-primary'
+                    : 'text-muted-foreground',
+                )}
+              >
+                {opt.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    );
+  }
 
   return (
     <View
@@ -51,7 +97,7 @@ export function SegmentedControl<T extends string>({
             disabled={disabled}
             onPress={() => onChange(opt.value)}
             className={cn(
-              'min-h-[40px] flex-1 flex-row items-center justify-center gap-1.5 rounded-full border px-3 py-1.5',
+              'min-h-[40px] flex-1 flex-row items-center justify-center gap-1.5 rounded-full border px-2 py-1.5',
               selected
                 ? 'border-primary-soft-border bg-primary-soft'
                 : 'border-transparent bg-transparent',
@@ -59,6 +105,7 @@ export function SegmentedControl<T extends string>({
           >
             {opt.renderIcon ? opt.renderIcon(selected) : null}
             <Text
+              numberOfLines={1}
               className={cn(
                 'text-[13px] font-medium',
                 selected

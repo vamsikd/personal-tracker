@@ -20,14 +20,14 @@ export const DEFAULT_EXPENSE_CATEGORIES: readonly DefaultCategorySeed[] = [
   { id: 'cat_groceries', name: 'Groceries', kind: 'expense', icon: 'shopping-cart', colorToken: 'emerald' },
   { id: 'cat_food', name: 'Food & Dining', kind: 'expense', icon: 'utensils', colorToken: 'orange' },
   { id: 'cat_shopping', name: 'Shopping', kind: 'expense', icon: 'shopping-bag', colorToken: 'violet' },
-  { id: 'cat_transport', name: 'Transport & Fuel', kind: 'expense', icon: 'car', colorToken: 'blue' },
+  { id: 'cat_emi', name: 'EMI', kind: 'expense', icon: 'credit-card', colorToken: 'rose' },
+  { id: 'cat_family', name: 'Family', kind: 'expense', icon: 'users', colorToken: 'blue' },
   { id: 'cat_utilities', name: 'Bills & Utilities', kind: 'expense', icon: 'zap', colorToken: 'amber' },
   { id: 'cat_healthcare', name: 'Healthcare', kind: 'expense', icon: 'heart-pulse', colorToken: 'rose' },
   { id: 'cat_rent', name: 'Home & Rent', kind: 'expense', icon: 'home', colorToken: 'indigo' },
   { id: 'cat_entertainment', name: 'Entertainment', kind: 'expense', icon: 'film', colorToken: 'cyan' },
   { id: 'cat_travel', name: 'Travel', kind: 'expense', icon: 'plane', colorToken: 'teal' },
   { id: 'cat_education', name: 'Education', kind: 'expense', icon: 'graduation-cap', colorToken: 'blue' },
-  { id: 'cat_personal', name: 'Personal Care', kind: 'expense', icon: 'sparkles', colorToken: 'rose' },
   { id: 'cat_transfer', name: 'Transfer', kind: 'expense', icon: 'arrow-left-right', colorToken: 'slate' },
   { id: 'cat_other_expense', name: 'Other', kind: 'expense', icon: 'tag', colorToken: 'slate' },
 ] as const;
@@ -79,7 +79,9 @@ export function mergeWithDefaultCategories(
       byId.set(item.id, item);
     }
   }
-  return Array.from(byId.values());
+  return Array.from(byId.values()).sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+  );
 }
 
 export interface BuiltInPaymentSourceSeed {
@@ -89,8 +91,8 @@ export interface BuiltInPaymentSourceSeed {
 }
 
 export const BUILT_IN_PAYMENT_SOURCES: readonly BuiltInPaymentSourceSeed[] = [
-  { id: 'src_upi', friendlyName: 'UPI', sourceType: 'upi' },
   { id: 'src_cash', friendlyName: 'Cash', sourceType: 'cash' },
+  { id: 'src_planned', friendlyName: 'Planned', sourceType: 'planned' },
   { id: 'src_other', friendlyName: 'Other', sourceType: 'other' },
 ] as const;
 
@@ -163,14 +165,14 @@ export const BUILT_IN_INDIAN_MERCHANTS: readonly BuiltInMerchantEntry[] = [
   { patterns: ['ikea'], merchantName: 'IKEA', categoryId: 'cat_shopping' },
   { patterns: ['meesho', 'tata cliq', 'firstcry'], merchantName: 'Online Shopping', categoryId: 'cat_shopping' },
 
-  // Transport & Fuel
-  { patterns: ['uber'], merchantName: 'Uber', categoryId: 'cat_transport' },
-  { patterns: ['ola cabs', 'ani technologies', 'olacabs'], merchantName: 'Ola', categoryId: 'cat_transport' },
-  { patterns: ['rapido'], merchantName: 'Rapido', categoryId: 'cat_transport' },
-  { patterns: ['hpcl', 'hindustan petroleum'], merchantName: 'HPCL', categoryId: 'cat_transport' },
-  { patterns: ['bpcl', 'bharat petroleum'], merchantName: 'BPCL', categoryId: 'cat_transport' },
-  { patterns: ['iocl', 'indian oil', 'indianoil'], merchantName: 'IndianOil', categoryId: 'cat_transport' },
-  { patterns: ['fastag', 'nhai', 'metro rail', 'bmrc', 'dmrc', 'hmrl'], merchantName: 'Commute & Toll', categoryId: 'cat_transport' },
+  // Travel & Commute
+  { patterns: ['uber'], merchantName: 'Uber', categoryId: 'cat_travel' },
+  { patterns: ['ola cabs', 'ani technologies', 'olacabs'], merchantName: 'Ola', categoryId: 'cat_travel' },
+  { patterns: ['rapido'], merchantName: 'Rapido', categoryId: 'cat_travel' },
+  { patterns: ['hpcl', 'hindustan petroleum'], merchantName: 'HPCL', categoryId: 'cat_travel' },
+  { patterns: ['bpcl', 'bharat petroleum'], merchantName: 'BPCL', categoryId: 'cat_travel' },
+  { patterns: ['iocl', 'indian oil', 'indianoil'], merchantName: 'IndianOil', categoryId: 'cat_travel' },
+  { patterns: ['fastag', 'nhai', 'metro rail', 'bmrc', 'dmrc', 'hmrl'], merchantName: 'Commute & Toll', categoryId: 'cat_travel' },
 
   // Bills & Utilities
   { patterns: ['airtel', 'bharti airtel'], merchantName: 'Airtel', categoryId: 'cat_utilities' },
@@ -201,14 +203,14 @@ export const KEYWORD_CATEGORY_RULES: readonly {
 }[] = [
   { keywords: ['grocery', 'groceries', 'vegetables', 'veggies', 'fruits', 'milk', 'supermarket', 'kirana'], categoryId: 'cat_groceries' },
   { keywords: ['food', 'lunch', 'dinner', 'breakfast', 'coffee', 'tea', 'chai', 'restaurant', 'cafe', 'bakery', 'snacks', 'biryani', 'pizza'], categoryId: 'cat_food' },
-  { keywords: ['petrol', 'diesel', 'fuel', 'cab', 'auto', 'taxi', 'metro', 'parking', 'toll', 'uber', 'ola'], categoryId: 'cat_transport' },
+  { keywords: ['emi', 'loan emi', 'home loan', 'car loan', 'installment'], categoryId: 'cat_emi' },
+  { keywords: ['family', 'parents', 'mom', 'dad', 'kids'], categoryId: 'cat_family' },
   { keywords: ['electricity', 'water bill', 'gas bill', 'broadband', 'wifi', 'recharge', 'mobile bill', 'dth', 'postpaid', 'prepaid'], categoryId: 'cat_utilities' },
   { keywords: ['pharmacy', 'medicine', 'medical', 'doctor', 'hospital', 'clinic', 'dental', 'lab test', 'diagnostic'], categoryId: 'cat_healthcare' },
   { keywords: ['rent', 'maintenance', 'society', 'maid', 'cook', 'plumber', 'electrician', 'furniture'], categoryId: 'cat_rent' },
   { keywords: ['movie', 'cinema', 'concert', 'ott', 'gaming'], categoryId: 'cat_entertainment' },
-  { keywords: ['flight', 'hotel', 'train', 'bus ticket', 'vacation', 'trip'], categoryId: 'cat_travel' },
+  { keywords: ['flight', 'hotel', 'train', 'bus ticket', 'vacation', 'trip', 'petrol', 'diesel', 'fuel', 'cab', 'auto', 'taxi', 'metro', 'parking', 'toll'], categoryId: 'cat_travel' },
   { keywords: ['school', 'tuition', 'course', 'books', 'college', 'udemy', 'coursera'], categoryId: 'cat_education' },
-  { keywords: ['salon', 'haircut', 'spa', 'gym', 'fitness', 'cosmetics'], categoryId: 'cat_personal' },
   { keywords: ['salary', 'payroll', 'stipend', 'bonus'], categoryId: 'cat_salary' },
   { keywords: ['dividend'], categoryId: 'cat_dividends' },
   { keywords: ['interest credit', 'fd interest', 'savings interest'], categoryId: 'cat_interest' },

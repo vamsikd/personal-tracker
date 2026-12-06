@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { repositories } from '@/core/di';
 import {
@@ -13,7 +13,7 @@ import {
   isSmsIngestionSupported,
 } from '@/core/sms';
 
-import type { Expense, SmsScanMode } from '../domain';
+import { type Expense, reconcileSmsDraft, type SmsScanMode } from '../domain';
 import { hashSmsBody, localSmsQueueRepository } from '../repositories';
 
 import { expenseQueryKeys } from './expenseQueryKeys';
@@ -90,12 +90,45 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
   const updateDraftMutation = useMutation({
     mutationFn: (args: { messageHash: string; status: 'approved' | 'dismissed' }) =>
       localSmsQueueRepository.markDraftStatus(userUid, args.messageHash, args.status),
-    onSuccess: () => {
+    onSuccess: (nextPendingDrafts) => {
+      queryClient.setQueryData(
+        expenseQueryKeys.smsQueue(userUid),
+        (
+          prev:
+            | {
+                scanMode: SmsScanMode;
+                lastScannedAtMs: number | null;
+                pendingDrafts: typeof nextPendingDrafts;
+              }
+            | undefined,
+        ) =>
+          prev
+            ? {
+                ...prev,
+                pendingDrafts: nextPendingDrafts,
+              }
+            : prev,
+      );
       void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.smsQueue(userUid) });
     },
   });
 
   const scanMode = queueQuery.data?.scanMode ?? 'manual';
+
+  const pendingDrafts = useMemo(() => {
+    const rawDrafts = queueQuery.data?.pendingDrafts ?? [];
+    if (rawDrafts.length === 0) {
+      return rawDrafts;
+    }
+    return rawDrafts.map((draft) =>
+      reconcileSmsDraft({
+        draft,
+        paymentSources,
+        aliases,
+        categories,
+      }),
+    );
+  }, [aliases, categories, paymentSources, queueQuery.data?.pendingDrafts]);
 
   useEffect(() => {
     if (
@@ -118,8 +151,8 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
     isEligible,
     scanMode,
     lastScannedAtMs: queueQuery.data?.lastScannedAtMs ?? null,
-    pendingDrafts: queueQuery.data?.pendingDrafts ?? [],
-    pendingCount: queueQuery.data?.pendingDrafts.length ?? 0,
+    pendingDrafts,
+    pendingCount: pendingDrafts.length,
     isLoading: queueQuery.isLoading,
     isScanning: scanMutation.isPending,
     scanError: scanMutation.error instanceof Error ? scanMutation.error.message : null,

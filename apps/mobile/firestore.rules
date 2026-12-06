@@ -336,6 +336,7 @@ service cloud.firestore {
           'bank_account',
           'upi',
           'cash',
+          'planned',
           'other'
         ]
         && (
@@ -387,6 +388,7 @@ service cloud.firestore {
           'bank_account',
           'upi',
           'cash',
+          'planned',
           'other'
         ]
         && (

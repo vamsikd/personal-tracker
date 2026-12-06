@@ -16,6 +16,7 @@ export const PAYMENT_SOURCE_TYPES = [
   'bank_account',
   'upi',
   'cash',
+  'planned',
   'other',
 ] as const;
 export type PaymentSourceType = (typeof PAYMENT_SOURCE_TYPES)[number];
@@ -49,6 +50,8 @@ export const CATEGORY_ICON_KEYS = [
   'fuel',
   'smartphone',
   'gift',
+  'credit-card',
+  'users',
 ] as const;
 export type CategoryIconKey = (typeof CATEGORY_ICON_KEYS)[number];
 
