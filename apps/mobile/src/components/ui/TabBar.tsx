@@ -13,6 +13,7 @@ export interface TabBarOption<T extends string> {
   value: T;
   label: string;
   count?: number;
+  Icon?: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
 }
 
 export interface TabBarProps<T extends string> {
@@ -24,9 +25,9 @@ export interface TabBarProps<T extends string> {
 }
 
 /**
- * Standard app-wide underline section tabs (no pills, boxes, or icons).
- * Matches the bottom navigation bar's `tabActive` / `tabInactive` tokens with a
- * smooth native-driver sliding underline indicator.
+ * Standard app-wide underline section tabs (no pills or boxes).
+ * Matches the bottom navigation bar's `tabActive` / `tabInactive` tokens and icon weight,
+ * with a smooth native-driver sliding underline indicator.
  */
 export function TabBar<T extends string>({
   options,
@@ -83,6 +84,8 @@ export function TabBar<T extends string>({
     >
       {options.map((opt) => {
         const selected = value === opt.value;
+        const tint = selected ? palette.tabActive : palette.tabInactive;
+        const Icon = opt.Icon;
         const displayLabel =
           typeof opt.count === 'number' && opt.count > 0
             ? `${opt.label} (${opt.count})`
@@ -94,11 +97,12 @@ export function TabBar<T extends string>({
             accessibilityRole="tab"
             accessibilityState={{ selected }}
             onPress={() => onChange(opt.value)}
-            className="h-[40px] flex-1 items-center justify-center px-3 active:opacity-80"
+            className="h-[42px] flex-1 flex-row items-center justify-center gap-1.5 px-2 active:opacity-80"
           >
+            {Icon ? <Icon size={15} color={tint} strokeWidth={selected ? 2.2 : 1.75} /> : null}
             <Text
               numberOfLines={1}
-              style={{ color: selected ? palette.tabActive : palette.tabInactive }}
+              style={{ color: tint }}
               className={cn('text-[13px]', selected ? 'font-semibold' : 'font-medium')}
             >
               {displayLabel}
@@ -113,10 +117,11 @@ export function TabBar<T extends string>({
           style={{
             width: indicatorWidth,
             left: INDICATOR_INSET,
+            height: 1.5,
             backgroundColor: palette.tabActive,
             transform: [{ translateX: indicatorX }],
           }}
-          className="absolute bottom-0 h-[2px] rounded-full"
+          className="absolute bottom-0 rounded-full"
         />
       ) : null}
     </View>

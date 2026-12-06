@@ -97,7 +97,12 @@ export default function SettingsScreen() {
               ) : undefined
             }
             showChevron
-            onPress={() => router.push('/module-sharing')}
+            onPress={() =>
+              router.push({
+                pathname: '/module-sharing',
+                params: { tab: incomingCount > 0 ? 'invites' : 'share' },
+              })
+            }
           />
 
           <Separator />

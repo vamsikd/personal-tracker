@@ -163,7 +163,7 @@ function AccessGateNavigator() {
           if (nextIncomingShare) {
             setDismissedIncomingId(nextIncomingShare.id);
           }
-          router.push('/module-sharing');
+          router.push({ pathname: '/module-sharing', params: { tab: 'invites' } });
         }}
       />
 
