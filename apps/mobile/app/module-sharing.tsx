@@ -276,13 +276,9 @@ export default function ModuleSharingScreen() {
             {activeTab === 'share' ? (
               <SectionCard
                 title="Share a Module"
+                infoTip="Share one of your modules with another onboarded user. They must accept before seeing your data; unshared modules stay private."
                 icon={<Share2 size={17} color={palette.primary} />}
               >
-                <Text variant="caption">
-                  Share one of your modules with another onboarded user. They must accept before
-                  seeing your data; unshared modules stay private.
-                </Text>
-
                 <TextField
                   label="Recipient email address"
                   value={emailInput}

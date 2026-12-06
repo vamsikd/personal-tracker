@@ -176,13 +176,9 @@ export default function AdminInvitesScreen() {
 
           <SectionCard
             title="Invite User to App"
+            infoTip="Invited users get their own private personal workspace on first sign-in. Share specific modules separately in Module Sharing."
             icon={<MailPlus size={18} color={palette.primary} />}
           >
-            <Text variant="caption">
-              Invited users get their own private personal workspace on first sign-in. Share
-              specific modules separately in Module Sharing.
-            </Text>
-
             <TextField
               label="Email address"
               value={emailInput}

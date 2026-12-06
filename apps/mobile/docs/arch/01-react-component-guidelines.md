@@ -10,7 +10,7 @@ Every component belongs to exactly one tier—never mix tiers or bypass a lower 
 
 | Tier | Location | Owns | Allowed Imports |
 | :--- | :--- | :--- | :--- |
-| **1. UI Primitives** | `src/components/ui/` | Stateless design-system building blocks (`Text`, `Button`, `Card`, `SectionCard`, `ScreenHeader`, `ListRow`, `ProfileRow`, `Avatar`, `BrandMark`, `Badge`, `SegmentedControl`, `TabBar`, `TextField`, `Separator`) | `ui/`, `core/theme`, `core/utils` |
+| **1. UI Primitives** | `src/components/ui/` | Stateless design-system building blocks (`Text`, `Button`, `Card`, `SectionCard`, `ScreenHeader`, `ListRow`, `ProfileRow`, `Avatar`, `BrandMark`, `Badge`, `InfoTip`, `SegmentedControl`, `TabBar`, `TextField`, `Separator`) | `ui/`, `core/theme`, `core/utils` |
 | **2. App Shell & Feedback** | `src/components/shell/`, `src/components/feedback/` | Cross-module chrome (`ModuleShell`, `AppTopBar`, `AppDrawer`, `ModuleTabIcon`) and standard states (`EmptyState`, `ErrorBanner`, `ConfirmDialog`, `CardSkeleton`) | `ui/`, `shell/`, `feedback/`, `core/` |
 | **3. Feature Components & Thin Routes** | `src/modules/<mod>/ui/`, `app/` | Domain-specific compositions (e.g., `ExpenseRow`, `MonthlySummaryCard`) and thin Expo Router route entrypoints | `ui/`, `shell/`, `feedback/`, own `modules/<mod>/`, `core/` |
 
@@ -33,7 +33,8 @@ Every component belongs to exactly one tier—never mix tiers or bypass a lower 
 - **Zero hardcoded colors:** Never write raw hex or `rgba(...)` strings inside screens or components. Consume semantic NativeWind classes (`bg-background`, `bg-card`, `bg-primary-soft`, `border-primary-soft-border`, `text-foreground`, `text-muted-foreground`) or `useTheme().palette` strictly where React Native APIs require a raw color prop (e.g., Lucide `color`, `placeholderTextColor`, Navigation `tabBarStyle`).
 - **One role per control:**
   - `Button` (`primary` / `secondary` / `destructive`) = actions only.
-  - `TabBar` (compact text + optional icon + `2px` animated underline using `tabActive` / `tabInactive`, matching bottom-tab highlight with no pills or boxes) = standard in-screen section tabs across the app.
+  - `InfoTip` (`SectionCard.infoTip`) = multi-line helper explanations (keep form cards compact; avoid inline paragraph walls).
+  - `TabBar` (compact text + optional icon + `1.5px` animated underline using `tabActive` / `tabInactive`, matching bottom-tab highlight with no pills or boxes) = standard in-screen section tabs across the app.
   - `SegmentedControl` (`bg-primary-soft` active pill) = 2–4 mutually exclusive form/option choices (e.g., Viewer/Editor, Theme).
   - Bottom tabs = module-specific views only, styled via `ModuleShell` (`tabActive` / `tabInactive`, no pill overlay).
 - **Tabular numerals:** Always pass `tabular` on `<Text>` for currency (`₹`), percentages, and aligned dates.
