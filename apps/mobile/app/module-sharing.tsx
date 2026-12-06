@@ -157,6 +157,8 @@ export default function ModuleSharingScreen() {
     const outgoingForModule = activeOutgoing.filter((item) => item.moduleKey === moduleKey);
 
     if (incomingPointer && incomingPointer.ownerUid !== user?.uid) {
+      const ownerLabel =
+        incomingPointer.ownerDisplayName ?? incomingPointer.ownerEmail ?? 'owner';
       return [
         {
           moduleKey,
@@ -165,8 +167,8 @@ export default function ModuleSharingScreen() {
             | 'primary'
             | 'warning',
           subtitle: incomingPointer.spaceName
-            ? `${incomingPointer.spaceName} · Shared by ${incomingPointer.ownerEmail ?? 'owner'}`
-            : `Shared by ${incomingPointer.ownerEmail ?? 'owner'}`,
+            ? `${incomingPointer.spaceName} · Shared by ${ownerLabel}`
+            : `Shared by ${ownerLabel}`,
         },
       ];
     }

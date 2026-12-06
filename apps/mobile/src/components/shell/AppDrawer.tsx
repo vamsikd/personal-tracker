@@ -153,6 +153,7 @@ export function AppDrawer({
             <ProfileRow
               name={user?.displayName}
               email={user?.email}
+              photoUrl={user?.photoUrl}
               badgeLabel={isOwner ? 'Admin' : 'Member'}
               badgeVariant={isOwner ? 'primary' : 'default'}
               avatarSize="sm"

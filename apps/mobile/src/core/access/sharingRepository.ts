@@ -67,8 +67,11 @@ function parseShareInviteDoc(id: string, raw: Record<string, unknown>): ShareInv
     fromUid: typeof raw.fromUid === 'string' ? raw.fromUid : '',
     fromEmail: typeof raw.fromEmail === 'string' ? raw.fromEmail : '',
     fromDisplayName: typeof raw.fromDisplayName === 'string' ? raw.fromDisplayName : null,
+    fromPhotoUrl: typeof raw.fromPhotoUrl === 'string' ? raw.fromPhotoUrl : null,
     toEmailLower: typeof raw.toEmailLower === 'string' ? raw.toEmailLower : '',
     toUid: typeof raw.toUid === 'string' ? raw.toUid : null,
+    toDisplayName: typeof raw.toDisplayName === 'string' ? raw.toDisplayName : null,
+    toPhotoUrl: typeof raw.toPhotoUrl === 'string' ? raw.toPhotoUrl : null,
     moduleKey: raw.moduleKey,
     role: raw.role,
     spaceName: normalizeSpaceName(raw.spaceName),
@@ -126,11 +129,15 @@ export const sharingRepository = {
           members.push({
             uid: typeof data.granteeUid === 'string' ? data.granteeUid : docSnap.id,
             email: typeof data.email === 'string' ? data.email : docSnap.id,
+            displayName: typeof data.displayName === 'string' ? data.displayName : null,
+            photoUrl: typeof data.photoUrl === 'string' ? data.photoUrl : null,
             role,
           });
         }
       }
-      return members.sort((a, b) => a.email.localeCompare(b.email));
+      return members.sort((a, b) =>
+        (a.displayName ?? a.email).localeCompare(b.displayName ?? b.email),
+      );
     } catch (error) {
       throw mapFirestoreError(error, 'Unable to load shared module members.');
     }
@@ -188,24 +195,41 @@ export const sharingRepository = {
           await updateDoc(shareRef, {
             role: params.role,
             spaceName,
-            updatedAt: now,
-          });
-          return { ...existing, role: params.role, spaceName, updatedAt: now };
-        }
-        if (existing && (existing.status === 'declined' || existing.status === 'revoked')) {
-          await updateDoc(shareRef, {
-            role: params.role,
-            spaceName,
-            status: 'pending',
-            toUid: null,
+            fromDisplayName: params.fromUser.displayName,
+            fromPhotoUrl: params.fromUser.photoUrl,
             updatedAt: now,
           });
           return {
             ...existing,
             role: params.role,
             spaceName,
+            fromDisplayName: params.fromUser.displayName,
+            fromPhotoUrl: params.fromUser.photoUrl,
+            updatedAt: now,
+          };
+        }
+        if (existing && (existing.status === 'declined' || existing.status === 'revoked')) {
+          await updateDoc(shareRef, {
+            role: params.role,
+            spaceName,
+            fromDisplayName: params.fromUser.displayName,
+            fromPhotoUrl: params.fromUser.photoUrl,
             status: 'pending',
             toUid: null,
+            toDisplayName: null,
+            toPhotoUrl: null,
+            updatedAt: now,
+          });
+          return {
+            ...existing,
+            role: params.role,
+            spaceName,
+            fromDisplayName: params.fromUser.displayName,
+            fromPhotoUrl: params.fromUser.photoUrl,
+            status: 'pending',
+            toUid: null,
+            toDisplayName: null,
+            toPhotoUrl: null,
             updatedAt: now,
           };
         }
@@ -216,8 +240,11 @@ export const sharingRepository = {
         fromUid: params.fromUser.uid,
         fromEmail: fromEmailLower,
         fromDisplayName: params.fromUser.displayName,
+        fromPhotoUrl: params.fromUser.photoUrl,
         toEmailLower,
         toUid: null,
+        toDisplayName: null,
+        toPhotoUrl: null,
         moduleKey: params.moduleKey,
         role: params.role,
         spaceName,
@@ -283,6 +310,10 @@ export const sharingRepository = {
           role: params.invite.role,
           shareInviteId: params.invite.id,
           ownerEmail: params.invite.fromEmail,
+          ...(params.invite.fromDisplayName
+            ? { ownerDisplayName: params.invite.fromDisplayName }
+            : {}),
+          ...(params.invite.fromPhotoUrl ? { ownerPhotoUrl: params.invite.fromPhotoUrl } : {}),
           ...(params.invite.spaceName ? { spaceName: params.invite.spaceName } : {}),
         },
       };
@@ -291,11 +322,15 @@ export const sharingRepository = {
       batch.update(shareRef, {
         status: 'accepted',
         toUid: params.user.uid,
+        toDisplayName: params.user.displayName,
+        toPhotoUrl: params.user.photoUrl,
         updatedAt: now,
       });
 
       if (grantSnap.exists()) {
         batch.update(grantRef, {
+          displayName: params.user.displayName,
+          photoUrl: params.user.photoUrl,
           modules: nextGrantModules,
           spaceNames: existingSpaceNames,
           updatedAt: now,
@@ -304,6 +339,8 @@ export const sharingRepository = {
         batch.set(grantRef, {
           granteeUid: params.user.uid,
           email: emailLower,
+          displayName: params.user.displayName,
+          photoUrl: params.user.photoUrl,
           modules: nextGrantModules,
           spaceNames: existingSpaceNames,
           grantedByUid: params.invite.fromUid,

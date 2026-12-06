@@ -55,7 +55,12 @@ export function ModuleShell({
               onPress={() => router.push('/settings')}
               className="h-12 w-12 items-center justify-center rounded-full active:opacity-80"
             >
-              <Avatar name={user?.displayName} email={user?.email} size="sm" />
+              <Avatar
+                name={user?.displayName}
+                email={user?.email}
+                photoUrl={user?.photoUrl}
+                size="sm"
+              />
             </Pressable>
           </View>
         }

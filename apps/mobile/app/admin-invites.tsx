@@ -261,6 +261,7 @@ export default function AdminInvitesScreen() {
                             <ProfileRow
                               name={member.displayName}
                               email={member.email}
+                              photoUrl={member.photoUrl}
                               badgeLabel={member.status === 'active' ? 'Active' : 'Revoked'}
                               badgeVariant={member.status === 'active' ? 'success' : 'destructive'}
                               avatarSize="sm"

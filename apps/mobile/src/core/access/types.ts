@@ -12,6 +12,8 @@ export interface SharedModulePointer {
   role: ShareRole;
   shareInviteId?: string;
   ownerEmail?: string;
+  ownerDisplayName?: string;
+  ownerPhotoUrl?: string;
   spaceName?: string;
 }
 
@@ -23,6 +25,8 @@ export interface OutgoingShareSummary {
 export interface SharedModuleMemberEntry {
   uid: string;
   email: string;
+  displayName: string | null;
+  photoUrl: string | null;
   role: ShareRole;
 }
 
@@ -35,6 +39,7 @@ export interface MemberDoc {
   uid: string;
   email: string;
   displayName: string | null;
+  photoUrl: string | null;
   status: MemberStatus;
   sharedModules: SharedModulesMap;
   invitedByUid: string | null;
@@ -54,8 +59,11 @@ export interface ShareInviteDoc {
   fromUid: string;
   fromEmail: string;
   fromDisplayName: string | null;
+  fromPhotoUrl: string | null;
   toEmailLower: string;
   toUid: string | null;
+  toDisplayName: string | null;
+  toPhotoUrl: string | null;
   moduleKey: ModuleKey;
   role: ShareRole;
   spaceName: string | null;
@@ -67,6 +75,8 @@ export interface ShareInviteDoc {
 export interface ModuleGrantDoc {
   granteeUid: string;
   email: string;
+  displayName: string | null;
+  photoUrl: string | null;
   modules: ModuleRolesMap;
   grantedByUid: string;
   createdAt: string;

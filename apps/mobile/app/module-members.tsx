@@ -72,6 +72,15 @@ export default function ModuleMembersScreen() {
     enabled: Boolean(user && moduleKey && !isRecipient),
   });
 
+  const ownerGrantsQuery = useQuery({
+    queryKey: ['sharing', 'owner-grants', user?.uid, moduleKey],
+    queryFn: () =>
+      user && moduleKey
+        ? sharingRepository.listModuleGrantMembers(user.uid, moduleKey)
+        : Promise.resolve([]),
+    enabled: Boolean(user && moduleKey && !isRecipient),
+  });
+
   const rosterQuery = useQuery({
     queryKey: ['sharing', 'roster', incomingPointer?.ownerUid, moduleKey],
     queryFn: () =>
@@ -80,6 +89,10 @@ export default function ModuleMembersScreen() {
         : Promise.resolve([]),
     enabled: Boolean(incomingPointer && moduleKey && isRecipient),
   });
+
+  const ownerGrantByUid = new Map(
+    (ownerGrantsQuery.data ?? []).map((entry) => [entry.uid, entry]),
+  );
 
   const moduleOutgoing = (outgoingQuery.data ?? []).filter(
     (item) =>
@@ -132,6 +145,9 @@ export default function ModuleMembersScreen() {
     onSuccess: () => {
       setShareToRemove(null);
       void queryClient.invalidateQueries({ queryKey: ['sharing', 'outgoing', user?.uid] });
+      void queryClient.invalidateQueries({
+        queryKey: ['sharing', 'owner-grants', user?.uid, moduleKey],
+      });
       void refreshAccess();
     },
   });
@@ -257,6 +273,7 @@ export default function ModuleMembersScreen() {
                     <ProfileRow
                       name={user?.displayName ? `${user.displayName} (You)` : 'You'}
                       email={user?.email}
+                      photoUrl={user?.photoUrl}
                       badgeLabel="Owner"
                       badgeVariant="primary"
                       avatarSize="sm"
@@ -271,43 +288,51 @@ export default function ModuleMembersScreen() {
                         </Text>
                       </>
                     ) : (
-                      moduleOutgoing.map((invite) => (
-                        <React.Fragment key={invite.id}>
-                          <Separator />
-                          <View className="gap-2.5">
-                            <ProfileRow
-                              name={invite.toEmailLower}
-                              email={
-                                invite.status === 'accepted'
-                                  ? 'Active member'
-                                  : 'Pending acceptance'
-                              }
-                              badgeLabel={invite.status === 'accepted' ? 'Active' : 'Pending'}
-                              badgeVariant={invite.status === 'accepted' ? 'success' : 'warning'}
-                              avatarSize="sm"
-                            />
+                      moduleOutgoing.map((invite) => {
+                        const liveGrant = invite.toUid ? ownerGrantByUid.get(invite.toUid) : undefined;
+                        const memberName = liveGrant?.displayName ?? invite.toDisplayName;
+                        const memberPhoto = liveGrant?.photoUrl ?? invite.toPhotoUrl;
+                        return (
+                          <React.Fragment key={invite.id}>
+                            <Separator />
+                            <View className="gap-2.5">
+                              <ProfileRow
+                                name={memberName ?? invite.toEmailLower}
+                                email={
+                                  memberName
+                                    ? invite.toEmailLower
+                                    : invite.status === 'accepted'
+                                      ? 'Active member'
+                                      : 'Pending acceptance'
+                                }
+                                photoUrl={memberPhoto}
+                                badgeLabel={invite.status === 'accepted' ? 'Active' : 'Pending'}
+                                badgeVariant={invite.status === 'accepted' ? 'success' : 'warning'}
+                                avatarSize="sm"
+                              />
 
-                            <SegmentedControl
-                              accessibilityLabel={`Permission for ${invite.toEmailLower}`}
-                              value={invite.role}
-                              disabled={updateRoleMutation.isPending}
-                              onChange={(role) => updateRoleMutation.mutate({ invite, role })}
-                              options={roleOptions}
-                            />
+                              <SegmentedControl
+                                accessibilityLabel={`Permission for ${memberName ?? invite.toEmailLower}`}
+                                value={invite.role}
+                                disabled={updateRoleMutation.isPending}
+                                onChange={(role) => updateRoleMutation.mutate({ invite, role })}
+                                options={roleOptions}
+                              />
 
-                            <Button
-                              label={
-                                invite.status === 'accepted'
-                                  ? 'Remove Member'
-                                  : 'Cancel Share Invite'
-                              }
-                              variant="destructive"
-                              leftIcon={<Trash2 size={15} color={palette.destructiveForeground} />}
-                              onPress={() => setShareToRemove(invite)}
-                            />
-                          </View>
-                        </React.Fragment>
-                      ))
+                              <Button
+                                label={
+                                  invite.status === 'accepted'
+                                    ? 'Remove Member'
+                                    : 'Cancel Share Invite'
+                                }
+                                variant="destructive"
+                                leftIcon={<Trash2 size={15} color={palette.destructiveForeground} />}
+                                onPress={() => setShareToRemove(invite)}
+                              />
+                            </View>
+                          </React.Fragment>
+                        );
+                      })
                     )}
                   </View>
                 )}
@@ -332,8 +357,13 @@ export default function ModuleMembersScreen() {
                   <View className="gap-3 pt-1">
                     <Separator />
                     <ProfileRow
-                      name={incomingPointer?.ownerEmail ?? 'Module Owner'}
-                      email="Module owner"
+                      name={
+                        incomingPointer?.ownerDisplayName ??
+                        incomingPointer?.ownerEmail ??
+                        'Module Owner'
+                      }
+                      email={incomingPointer?.ownerEmail ?? 'Module owner'}
+                      photoUrl={incomingPointer?.ownerPhotoUrl}
                       badgeLabel="Owner"
                       badgeVariant="primary"
                       avatarSize="sm"
@@ -341,12 +371,20 @@ export default function ModuleMembersScreen() {
 
                     {(rosterQuery.data ?? []).map((entry) => {
                       const isSelf = entry.uid === user?.uid;
+                      const baseName = entry.displayName ?? entry.email;
                       return (
                         <React.Fragment key={entry.uid}>
                           <Separator />
                           <ProfileRow
-                            name={isSelf ? `${entry.email} (You)` : entry.email}
-                            email={isSelf ? 'Your access level' : 'Shared member'}
+                            name={isSelf ? `${baseName} (You)` : baseName}
+                            email={
+                              entry.displayName
+                                ? entry.email
+                                : isSelf
+                                  ? 'Your access level'
+                                  : 'Shared member'
+                            }
+                            photoUrl={entry.photoUrl}
                             badgeLabel={entry.role === 'editor' ? 'Editor' : 'Read-only'}
                             badgeVariant={entry.role === 'editor' ? 'primary' : 'warning'}
                             avatarSize="sm"

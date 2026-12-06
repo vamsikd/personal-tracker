@@ -57,6 +57,7 @@ export default function SettingsScreen() {
           <ProfileRow
             name={user?.displayName}
             email={user?.email}
+            photoUrl={user?.photoUrl}
             badgeLabel={isOwner ? 'Admin' : 'Member'}
             badgeVariant={isOwner ? 'primary' : 'default'}
             avatarSize="sm"

@@ -1,5 +1,5 @@
-import React from 'react';
-import { View } from 'react-native';
+import React, { useState } from 'react';
+import { Image, View } from 'react-native';
 
 import { useTheme } from '@/core/theme';
 import { cn } from '@/core/utils';
@@ -9,6 +9,7 @@ import { Text } from './Text';
 export interface AvatarProps {
   name?: string | null;
   email?: string | null;
+  photoUrl?: string | null;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }
@@ -25,30 +26,43 @@ function getInitial(name?: string | null, email?: string | null): string {
   return (match?.[0] ?? '?').toUpperCase();
 }
 
-export function Avatar({ name, email, size = 'md', className }: AvatarProps) {
+export function Avatar({ name, email, photoUrl, size = 'md', className }: AvatarProps) {
   const { resolvedTheme } = useTheme();
+  const [failedUri, setFailedUri] = useState<string | null>(null);
   const initial = getInitial(name, email);
   const sizing = SIZE_CLASSES[size];
+  const trimmedPhotoUrl = photoUrl?.trim() ?? '';
+  const showImage = trimmedPhotoUrl.length > 0 && failedUri !== trimmedPhotoUrl;
 
   return (
     <View
       accessibilityRole="image"
       accessibilityLabel={`${name ?? email ?? 'User'} avatar`}
       className={cn(
-        'items-center justify-center rounded-full border border-primary-soft-border bg-primary-soft',
+        'items-center justify-center overflow-hidden rounded-full border',
+        showImage ? 'border-border bg-muted' : 'border-primary-soft-border bg-primary-soft',
         sizing.box,
         className,
       )}
     >
-      <Text
-        className={cn(
-          'font-semibold',
-          sizing.text,
-          resolvedTheme === 'dark' ? 'text-foreground' : 'text-primary',
-        )}
-      >
-        {initial}
-      </Text>
+      {showImage ? (
+        <Image
+          source={{ uri: trimmedPhotoUrl }}
+          className="h-full w-full"
+          resizeMode="cover"
+          onError={() => setFailedUri(trimmedPhotoUrl)}
+        />
+      ) : (
+        <Text
+          className={cn(
+            'font-semibold',
+            sizing.text,
+            resolvedTheme === 'dark' ? 'text-foreground' : 'text-primary',
+          )}
+        >
+          {initial}
+        </Text>
+      )}
     </View>
   );
 }
