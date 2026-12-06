@@ -49,7 +49,9 @@ Every component belongs to exactly one tier—never mix tiers or bypass a lower 
   - Avoid unnecessary `useEffect` for derived values—compute them directly during render or via `useMemo` only when referential stability matters.
 - **Android SVG quirk:** Never apply CSS/RN `transform: [{ scaleX: -1 }]` directly on a `react-native-svg` icon (Android flips around `(0, 0)` and clips it off-screen); wrap it in a `<View style={{ transform: ... }}>`.
 - **Subtle Native Motion Standards:**
-  - **Stack push / back:** `animation: 'slide_from_right'` (`220ms`) configured globally on root `<Stack>` so every drill-down screen (`Settings`, `Appearance`, `Family & Access`, future detail screens) slides smoothly in from right and back out on return.
+  - **Stack push / back:** `animation: 'slide_from_right'` (`220ms`) configured globally on root `<Stack>` so every drill-down screen (`Settings`, `Appearance`, `Invites & Members`, `Module Sharing`, `Module Members`, future detail screens) slides smoothly in from right and back out on return.
+  - **In-screen tabs (`TabBar` + `TabContent`):** `220ms` cubic sliding underline indicator paired with `200ms` directional fade + subtle horizontal shift (`useNativeDriver: true`).
+  - **Module bottom tabs (`ModuleShell`):** `animation: 'shift'` configured via `useModuleTabScreenOptions()`.
   - **Side drawer (`AppDrawer`):** Native-driver cubic slide-in (`260ms`) and slide-out (`210ms`) synced with backdrop fade.
   - **Dialogs & bottom sheets:** Subtle `fade` for confirmation dialogs (`ConfirmDialog`) and `slide_from_bottom` (`240ms`) for form modals/sheets. Always use `useNativeDriver: true` or native `react-native-screens` transitions—never jarring instant swaps.
 

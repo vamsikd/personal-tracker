@@ -43,7 +43,7 @@ export default function SettingsScreen() {
       : 'Share modules or accept invites';
 
   return (
-    <SafeAreaView className="flex-1 bg-background">
+    <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
       <ScreenHeader
         title="Settings"
         subtitle="Preferences and account"
@@ -52,20 +52,20 @@ export default function SettingsScreen() {
         bordered
       />
 
-      <ScrollView contentContainerClassName="gap-4 px-4 pb-8 pt-3">
-        <Card className="p-3.5">
+      <ScrollView contentContainerClassName="gap-3 px-4 pb-8 pt-3">
+        <Card className="px-3 py-2">
           <ProfileRow
             name={user?.displayName}
             email={user?.email}
             badgeLabel={isOwner ? 'Admin' : 'Member'}
             badgeVariant={isOwner ? 'primary' : 'default'}
-            avatarSize="md"
+            avatarSize="sm"
           />
         </Card>
 
         <GroupedSection title="Preferences">
           <ListRow
-            icon={<Palette size={20} color={palette.primary} />}
+            icon={<Palette size={18} color={palette.primary} />}
             title="Appearance"
             subtitle={`Theme: ${themeSummary}`}
             showChevron
@@ -77,7 +77,7 @@ export default function SettingsScreen() {
           {isOwner ? (
             <>
               <ListRow
-                icon={<UserPlus size={20} color={palette.primary} />}
+                icon={<UserPlus size={18} color={palette.primary} />}
                 title="Invites & Members"
                 subtitle="Onboard users to the app"
                 showChevron
@@ -88,7 +88,7 @@ export default function SettingsScreen() {
           ) : null}
 
           <ListRow
-            icon={<Share2 size={20} color={palette.primary} />}
+            icon={<Share2 size={18} color={palette.primary} />}
             title="Module Sharing"
             subtitle={sharingSubtitle}
             rightSlot={
@@ -103,7 +103,7 @@ export default function SettingsScreen() {
           <Separator />
 
           <ListRow
-            icon={<Download size={20} color={palette.mutedForeground} />}
+            icon={<Download size={18} color={palette.mutedForeground} />}
             title="Data Export"
             subtitle="Back up your data · Coming soon"
           />
@@ -111,7 +111,7 @@ export default function SettingsScreen() {
 
         <GroupedSection title="Help">
           <ListRow
-            icon={<CircleHelp size={20} color={palette.mutedForeground} />}
+            icon={<CircleHelp size={18} color={palette.mutedForeground} />}
             title="FAQs"
             subtitle="Common questions · Coming soon"
           />

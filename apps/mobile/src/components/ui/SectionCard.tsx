@@ -29,14 +29,16 @@ export function SectionCard({
   children,
 }: SectionCardProps) {
   return (
-    <Card className={cn(compact ? 'gap-2 p-3.5' : 'gap-3', className)}>
+    <Card className={cn(compact ? 'gap-2 px-3 py-2.5' : 'gap-2.5 p-3.5', className)}>
       <View className="flex-row items-center justify-between gap-2">
         <View className="flex-1 gap-0.5">
           <View className="flex-row items-center gap-2">
             {icon}
-            <Text variant="heading">{title}</Text>
+            <Text className="text-[15px] font-semibold leading-5 text-foreground">{title}</Text>
           </View>
-          {subtitle ? <Text variant="caption">{subtitle}</Text> : null}
+          {subtitle ? (
+            <Text className="text-[12px] leading-4 text-muted-foreground">{subtitle}</Text>
+          ) : null}
         </View>
         {rightSlot ?? (typeof count === 'number' ? <Badge label={String(count)} /> : null)}
       </View>

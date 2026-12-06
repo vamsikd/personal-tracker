@@ -29,7 +29,7 @@ export default function AppearanceScreen() {
         : 'Light theme';
 
   return (
-    <SafeAreaView className="flex-1 bg-background">
+    <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
       <ScreenHeader
         title="Appearance"
         subtitle="Theme and display"

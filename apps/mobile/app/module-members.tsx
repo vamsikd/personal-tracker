@@ -184,7 +184,7 @@ export default function ModuleMembersScreen() {
   const recipientMemberCount = 1 + (rosterQuery.data?.length ?? 0);
 
   return (
-    <SafeAreaView className="flex-1 bg-background">
+    <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         className="flex-1"

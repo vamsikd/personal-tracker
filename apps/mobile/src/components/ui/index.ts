@@ -14,6 +14,12 @@ export {
   type SegmentedOption,
 } from './SegmentedControl';
 export { Separator } from './Separator';
-export { TabBar, type TabBarOption, type TabBarProps } from './TabBar';
+export {
+  TabBar,
+  type TabBarOption,
+  type TabBarProps,
+  TabContent,
+  type TabContentProps,
+} from './TabBar';
 export { Text, type TextProps } from './Text';
 export { TextField, type TextFieldProps } from './TextField';

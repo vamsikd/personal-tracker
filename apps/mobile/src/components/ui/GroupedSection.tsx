@@ -20,11 +20,11 @@ export function GroupedSection({
   children,
 }: GroupedSectionProps) {
   return (
-    <View className={cn('gap-1.5', className)}>
+    <View className={cn('gap-1', className)}>
       <Text className="px-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
         {title}
       </Text>
-      <Card className={cn('gap-2 p-3.5', cardClassName)}>{children}</Card>
+      <Card className={cn('gap-1 px-3 py-1.5', cardClassName)}>{children}</Card>
     </View>
   );
 }

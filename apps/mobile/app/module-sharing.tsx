@@ -28,6 +28,7 @@ import {
   SegmentedControl,
   Separator,
   TabBar,
+  TabContent,
   Text,
   TextField,
 } from '@/components/ui';
@@ -220,7 +221,7 @@ export default function ModuleSharingScreen() {
   });
 
   return (
-    <SafeAreaView className="flex-1 bg-background">
+    <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         className="flex-1"
@@ -230,7 +231,6 @@ export default function ModuleSharingScreen() {
           subtitle="Share modules and manage members"
           onBack={() => router.back()}
           backLabel="Back to settings"
-          className="px-4 py-3"
         />
 
         <TabBar
@@ -252,180 +252,182 @@ export default function ModuleSharingScreen() {
             />
           ) : null}
 
-          {activeTab === 'share' ? (
-            <>
-              <SectionCard
-                title="Incoming Share Invites"
-                icon={<Inbox size={16} color={palette.primary} />}
-                count={pendingIncomingShares.length}
-                compact
-              >
-                {pendingIncomingShares.length === 0 ? (
-                  <Text variant="caption">No incoming share invites right now.</Text>
-                ) : (
-                  <View className="gap-3 pt-1">
-                    {pendingIncomingShares.map((invite) => (
-                      <React.Fragment key={invite.id}>
-                        <Separator />
-                        <View className="gap-2.5">
-                          <View className="flex-row items-start justify-between gap-2">
-                            <View className="flex-1 gap-0.5">
-                              <Text variant="body" className="font-medium">
-                                {invite.spaceName
-                                  ? `${invite.spaceName} · ${MODULE_LABELS[invite.moduleKey]}`
-                                  : MODULE_LABELS[invite.moduleKey]}
-                              </Text>
-                              <Text variant="caption">
-                                From{' '}
-                                {invite.fromDisplayName
-                                  ? `${invite.fromDisplayName} (${invite.fromEmail})`
-                                  : invite.fromEmail}
-                              </Text>
-                            </View>
-                            <Badge
-                              label={invite.role === 'editor' ? 'Editor' : 'Read-only'}
-                              variant={invite.role === 'editor' ? 'primary' : 'warning'}
-                            />
-                          </View>
-
-                          <Text variant="caption">
-                            Accepting switches {MODULE_LABELS[invite.moduleKey]} to their shared
-                            space. Your personal entries remain safe if you leave later.
-                          </Text>
-
-                          <View className="flex-row gap-2">
-                            <View className="flex-1">
-                              <Button
-                                label={acceptMutation.isPending ? 'Accepting...' : 'Accept'}
-                                disabled={acceptMutation.isPending || declineMutation.isPending}
-                                leftIcon={<Check size={16} color={palette.primaryForeground} />}
-                                onPress={() => acceptMutation.mutate(invite)}
+          <TabContent activeIndex={activeTab === 'share' ? 0 : 1}>
+            {activeTab === 'share' ? (
+              <>
+                <SectionCard
+                  title="Incoming Share Invites"
+                  icon={<Inbox size={16} color={palette.primary} />}
+                  count={pendingIncomingShares.length}
+                  compact
+                >
+                  {pendingIncomingShares.length === 0 ? (
+                    <Text variant="caption">No incoming share invites right now.</Text>
+                  ) : (
+                    <View className="gap-3 pt-1">
+                      {pendingIncomingShares.map((invite) => (
+                        <React.Fragment key={invite.id}>
+                          <Separator />
+                          <View className="gap-2.5">
+                            <View className="flex-row items-start justify-between gap-2">
+                              <View className="flex-1 gap-0.5">
+                                <Text variant="body" className="font-medium">
+                                  {invite.spaceName
+                                    ? `${invite.spaceName} · ${MODULE_LABELS[invite.moduleKey]}`
+                                    : MODULE_LABELS[invite.moduleKey]}
+                                </Text>
+                                <Text variant="caption">
+                                  From{' '}
+                                  {invite.fromDisplayName
+                                    ? `${invite.fromDisplayName} (${invite.fromEmail})`
+                                    : invite.fromEmail}
+                                </Text>
+                              </View>
+                              <Badge
+                                label={invite.role === 'editor' ? 'Editor' : 'Read-only'}
+                                variant={invite.role === 'editor' ? 'primary' : 'warning'}
                               />
                             </View>
-                            <View className="flex-1">
-                              <Button
-                                label="Decline"
-                                variant="secondary"
-                                disabled={acceptMutation.isPending || declineMutation.isPending}
-                                leftIcon={<X size={16} color={palette.secondaryForeground} />}
-                                onPress={() => declineMutation.mutate(invite)}
-                              />
+
+                            <Text variant="caption">
+                              Accepting switches {MODULE_LABELS[invite.moduleKey]} to their shared
+                              space. Your personal entries remain safe if you leave later.
+                            </Text>
+
+                            <View className="flex-row gap-2">
+                              <View className="flex-1">
+                                <Button
+                                  label={acceptMutation.isPending ? 'Accepting...' : 'Accept'}
+                                  disabled={acceptMutation.isPending || declineMutation.isPending}
+                                  leftIcon={<Check size={16} color={palette.primaryForeground} />}
+                                  onPress={() => acceptMutation.mutate(invite)}
+                                />
+                              </View>
+                              <View className="flex-1">
+                                <Button
+                                  label="Decline"
+                                  variant="secondary"
+                                  disabled={acceptMutation.isPending || declineMutation.isPending}
+                                  leftIcon={<X size={16} color={palette.secondaryForeground} />}
+                                  onPress={() => declineMutation.mutate(invite)}
+                                />
+                              </View>
                             </View>
                           </View>
-                        </View>
-                      </React.Fragment>
-                    ))}
-                  </View>
-                )}
-              </SectionCard>
+                        </React.Fragment>
+                      ))}
+                    </View>
+                  )}
+                </SectionCard>
 
-              <SectionCard
-                title="Share a Module"
-                icon={<Share2 size={18} color={palette.primary} />}
-              >
-                <Text variant="caption">
-                  Share one of your modules with another onboarded user. They must accept before
-                  seeing your data; unshared modules stay private.
-                </Text>
-
-                <TextField
-                  label="Recipient email address"
-                  value={emailInput}
-                  onChangeText={(text) => {
-                    setEmailInput(text);
-                    if (emailError) {
-                      setEmailError(null);
-                    }
-                  }}
-                  placeholder="name@gmail.com"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="email-address"
-                  error={emailError}
-                />
-
-                <TextField
-                  label="Family / shared name (optional)"
-                  value={spaceNameInput}
-                  onChangeText={setSpaceNameInput}
-                  placeholder={currentModuleSpaceName || 'e.g., Home, Family'}
-                  maxLength={40}
-                />
-
-                <View className="gap-2">
-                  <Text variant="caption" className="font-medium">
-                    Module
+                <SectionCard
+                  title="Share a Module"
+                  icon={<Share2 size={18} color={palette.primary} />}
+                >
+                  <Text variant="caption">
+                    Share one of your modules with another onboarded user. They must accept before
+                    seeing your data; unshared modules stay private.
                   </Text>
-                  <SegmentedControl
-                    accessibilityLabel="Select module to share"
-                    value={selectedModule}
-                    onChange={setSelectedModule}
-                    options={moduleOptions}
-                  />
-                </View>
 
-                <View className="gap-2">
-                  <Text variant="caption" className="font-medium">
-                    Permission
-                  </Text>
-                  <SegmentedControl
-                    accessibilityLabel="Select permission level"
-                    value={selectedRole}
-                    onChange={setSelectedRole}
-                    options={roleOptions}
-                  />
-                </View>
-
-                <Button
-                  label={sendShareMutation.isPending ? 'Sharing...' : 'Send Share Invite'}
-                  disabled={sendShareMutation.isPending}
-                  leftIcon={<Send size={16} color={palette.primaryForeground} />}
-                  rightIcon={<ArrowRight size={16} color={palette.primaryForeground} />}
-                  onPress={handleSendShare}
-                />
-              </SectionCard>
-            </>
-          ) : outgoingQuery.isLoading ? (
-            <CardSkeleton />
-          ) : outgoingQuery.error ? (
-            <ErrorBanner
-              message="Could not load shared modules."
-              onRetry={() => void outgoingQuery.refetch()}
-            />
-          ) : sharedModuleCards.length === 0 ? (
-            <EmptyState
-              icon={<Layers size={22} color={palette.primary} />}
-              title="No shared modules yet"
-              description="Modules you share with others or accept from family will appear here."
-              actionLabel="Share a Module"
-              onAction={() => setActiveTab('share')}
-            />
-          ) : (
-            <View className="gap-2.5">
-              {sharedModuleCards.map((item) => {
-                const modMeta = getRegisteredModule(item.moduleKey);
-                const ModIcon = modMeta?.Icon;
-                return (
-                  <Card key={item.moduleKey} className="p-3.5">
-                    <ListRow
-                      icon={ModIcon ? <ModIcon size={18} color={palette.primary} /> : undefined}
-                      iconContainer
-                      title={modMeta?.title ?? MODULE_LABELS[item.moduleKey]}
-                      subtitle={item.subtitle}
-                      rightSlot={<Badge label={item.roleLabel} variant={item.roleVariant} />}
-                      showChevron
-                      onPress={() =>
-                        router.push({
-                          pathname: '/module-members',
-                          params: { moduleKey: item.moduleKey },
-                        })
+                  <TextField
+                    label="Recipient email address"
+                    value={emailInput}
+                    onChangeText={(text) => {
+                      setEmailInput(text);
+                      if (emailError) {
+                        setEmailError(null);
                       }
+                    }}
+                    placeholder="name@gmail.com"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="email-address"
+                    error={emailError}
+                  />
+
+                  <TextField
+                    label="Family / shared name (optional)"
+                    value={spaceNameInput}
+                    onChangeText={setSpaceNameInput}
+                    placeholder={currentModuleSpaceName || 'e.g., Home, Family'}
+                    maxLength={40}
+                  />
+
+                  <View className="gap-2">
+                    <Text variant="caption" className="font-medium">
+                      Module
+                    </Text>
+                    <SegmentedControl
+                      accessibilityLabel="Select module to share"
+                      value={selectedModule}
+                      onChange={setSelectedModule}
+                      options={moduleOptions}
                     />
-                  </Card>
-                );
-              })}
-            </View>
-          )}
+                  </View>
+
+                  <View className="gap-2">
+                    <Text variant="caption" className="font-medium">
+                      Permission
+                    </Text>
+                    <SegmentedControl
+                      accessibilityLabel="Select permission level"
+                      value={selectedRole}
+                      onChange={setSelectedRole}
+                      options={roleOptions}
+                    />
+                  </View>
+
+                  <Button
+                    label={sendShareMutation.isPending ? 'Sharing...' : 'Send Share Invite'}
+                    disabled={sendShareMutation.isPending}
+                    leftIcon={<Send size={16} color={palette.primaryForeground} />}
+                    rightIcon={<ArrowRight size={16} color={palette.primaryForeground} />}
+                    onPress={handleSendShare}
+                  />
+                </SectionCard>
+              </>
+            ) : outgoingQuery.isLoading ? (
+              <CardSkeleton />
+            ) : outgoingQuery.error ? (
+              <ErrorBanner
+                message="Could not load shared modules."
+                onRetry={() => void outgoingQuery.refetch()}
+              />
+            ) : sharedModuleCards.length === 0 ? (
+              <EmptyState
+                icon={<Layers size={22} color={palette.primary} />}
+                title="No shared modules yet"
+                description="Modules you share with others or accept from family will appear here."
+                actionLabel="Share a Module"
+                onAction={() => setActiveTab('share')}
+              />
+            ) : (
+              <View className="gap-2.5">
+                {sharedModuleCards.map((item) => {
+                  const modMeta = getRegisteredModule(item.moduleKey);
+                  const ModIcon = modMeta?.Icon;
+                  return (
+                    <Card key={item.moduleKey} className="px-3 py-1.5">
+                      <ListRow
+                        icon={ModIcon ? <ModIcon size={16} color={palette.primary} /> : undefined}
+                        iconContainer
+                        title={modMeta?.title ?? MODULE_LABELS[item.moduleKey]}
+                        subtitle={item.subtitle}
+                        rightSlot={<Badge label={item.roleLabel} variant={item.roleVariant} />}
+                        showChevron
+                        onPress={() =>
+                          router.push({
+                            pathname: '/module-members',
+                            params: { moduleKey: item.moduleKey },
+                          })
+                        }
+                      />
+                    </Card>
+                  );
+                })}
+              </View>
+            )}
+          </TabContent>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

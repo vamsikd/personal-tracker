@@ -35,27 +35,27 @@ export function ListRow({
   const { palette } = useTheme();
 
   const content = (
-    <View className={cn('min-h-[48px] flex-row items-center gap-3', className)}>
+    <View className={cn('min-h-[44px] flex-row items-center gap-2.5 py-1', className)}>
       {icon ? (
         iconContainer ? (
-          <View className="h-9 w-9 items-center justify-center rounded-full bg-muted">{icon}</View>
+          <View className="h-8 w-8 items-center justify-center rounded-full bg-muted">{icon}</View>
         ) : (
           icon
         )
       ) : null}
       <View className="flex-1 gap-0.5">
-        <Text variant="body" className="font-medium" numberOfLines={1}>
+        <Text className="text-[14px] font-medium leading-5 text-foreground" numberOfLines={1}>
           {title}
         </Text>
         {subtitle ? (
-          <Text variant="caption" numberOfLines={1}>
+          <Text className="text-[12px] leading-4 text-muted-foreground" numberOfLines={1}>
             {subtitle}
           </Text>
         ) : null}
         {children}
       </View>
       {rightSlot}
-      {showChevron ? <ChevronRight size={18} color={palette.mutedForeground} /> : null}
+      {showChevron ? <ChevronRight size={16} color={palette.mutedForeground} /> : null}
     </View>
   );
 
