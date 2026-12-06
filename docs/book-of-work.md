@@ -16,7 +16,7 @@ AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 
 | ID       | Initiative / Feature                                            | Scope         | Priority | Status  | Spec | Task Tracker (BoW)                                                                                  | Last Updated |
 | :------- | :-------------------------------------------------------------- | :------------ | :------- | :------ | :--- | :-------------------------------------------------------------------------------------------------- | :----------- |
-| `BOW-02` | Expense Tracker + On-Device SMS Review Queue (Phase 1 Module)   | `apps/mobile` | P0       | Planned | —    | _Detail via `new-module` skill after `BOW-08`_                                                      | 2026-12-06   |
+| `BOW-02` | Expense Tracker + On-Device SMS Review Queue (Phase 1 Module)   | `apps/mobile` | P0       | In Progress | [02-expenses.md](../apps/mobile/docs/specs/02-expenses.md) | [02-expenses.md](../apps/mobile/docs/bow/02-expenses.md) | 2026-12-06 |
 | `BOW-03` | `.NET` Web API (Cloud Run) + Neon Postgres Foundation (Phase 2) | `apps/api`    | P1       | Backlog | —    | _Detail via `new-bow` when entering Phase 2_                                                        | 2026-12-04   |
 | `BOW-04` | Expense Tracker Adapter Swap & Firestore → Neon Migration       | Repo-wide     | P1       | Backlog | —    | _Go/no-go decision at Phase 2 entry (may stay on Firestore)_                                        | 2026-12-04   |
 | `BOW-05` | Extended Modules (Mutual Funds, Gmail, Calendar & Gemini)       | Repo-wide     | P2       | Backlog | —    | _Split into per-module BoWs after `BOW-04`_                                                         | 2026-12-04   |
