@@ -33,7 +33,7 @@ import { useTheme } from '@/core/theme';
 
 const emailSchema = z.string().trim().email('Enter a valid Gmail / email address');
 
-type AdminTab = 'invites' | 'members';
+type AdminTab = 'invite' | 'members';
 
 export default function AdminInvitesScreen() {
   const router = useRouter();
@@ -42,7 +42,7 @@ export default function AdminInvitesScreen() {
   const { user } = useAuth();
   const { isOwner, ownerUid } = useAccess();
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('invites');
+  const [activeTab, setActiveTab] = useState<AdminTab>('invite');
   const [emailInput, setEmailInput] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
   const [inviteToDelete, setInviteToDelete] = useState<string | null>(null);
@@ -71,6 +71,7 @@ export default function AdminInvitesScreen() {
       setEmailInput('');
       setEmailError(null);
       void queryClient.invalidateQueries({ queryKey: ['admin', 'invites'] });
+      setActiveTab('members');
     },
   });
 
@@ -116,7 +117,9 @@ export default function AdminInvitesScreen() {
     );
   }
 
+  const pendingInvites = invitesQuery.data ?? [];
   const nonOwnerMembers = (membersQuery.data ?? []).filter((m) => m.uid !== ownerUid);
+  const totalMembersTabCount = nonOwnerMembers.length + pendingInvites.length;
 
   const handleAddInvite = () => {
     const parsed = emailSchema.safeParse(emailInput);
@@ -155,15 +158,14 @@ export default function AdminInvitesScreen() {
 
   const tabOptions = [
     {
-      value: 'invites' as const,
-      label: 'Invites',
-      count: invitesQuery.data?.length ?? 0,
+      value: 'invite' as const,
+      label: 'Invite',
       Icon: MailPlus,
     },
     {
       value: 'members' as const,
       label: 'Members',
-      count: nonOwnerMembers.length,
+      count: totalMembersTabCount,
       Icon: Users,
     },
   ];
@@ -182,7 +184,7 @@ export default function AdminInvitesScreen() {
         />
 
         <TabBar
-          accessibilityLabel="Invites and members tabs"
+          accessibilityLabel="Invite and members tabs"
           value={activeTab}
           onChange={setActiveTab}
           options={tabOptions}
@@ -200,43 +202,98 @@ export default function AdminInvitesScreen() {
             />
           ) : null}
 
-          <TabContent activeIndex={activeTab === 'invites' ? 0 : 1}>
-            {activeTab === 'invites' ? (
+          <TabContent activeIndex={activeTab === 'invite' ? 0 : 1}>
+            {activeTab === 'invite' ? (
+              <SectionCard
+                title="Invite User to App"
+                infoTip="Invited users get their own private personal workspace on first sign-in. Share specific modules separately in Module Sharing."
+                icon={<MailPlus size={17} color={palette.primary} />}
+              >
+                <TextField
+                  label="Email address"
+                  value={emailInput}
+                  onChangeText={(text) => {
+                    setEmailInput(text);
+                    if (emailError) {
+                      setEmailError(null);
+                    }
+                  }}
+                  placeholder="name@gmail.com"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  error={emailError}
+                />
+
+                <Button
+                  label={upsertInviteMutation.isPending ? 'Adding invite...' : 'Add to Allowlist'}
+                  disabled={upsertInviteMutation.isPending}
+                  leftIcon={<Mail size={17} color={palette.primaryForeground} />}
+                  rightIcon={<ArrowRight size={17} color={palette.primaryForeground} />}
+                  onPress={handleAddInvite}
+                />
+              </SectionCard>
+            ) : (
               <>
                 <SectionCard
-                  title="Invite User to App"
-                  infoTip="Invited users get their own private personal workspace on first sign-in. Share specific modules separately in Module Sharing."
-                  icon={<MailPlus size={17} color={palette.primary} />}
+                  title="Onboarded Members"
+                  icon={<Users size={16} color={palette.primary} />}
+                  count={nonOwnerMembers.length}
+                  compact
                 >
-                  <TextField
-                    label="Email address"
-                    value={emailInput}
-                    onChangeText={(text) => {
-                      setEmailInput(text);
-                      if (emailError) {
-                        setEmailError(null);
-                      }
-                    }}
-                    placeholder="name@gmail.com"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="email-address"
-                    error={emailError}
-                  />
+                  {membersQuery.isLoading ? (
+                    <CardSkeleton />
+                  ) : membersQuery.error ? (
+                    <ErrorBanner
+                      message="Could not load onboarded members."
+                      onRetry={() => void membersQuery.refetch()}
+                    />
+                  ) : nonOwnerMembers.length === 0 ? (
+                    <Text variant="caption">
+                      No onboarded members yet. Users appear here once they sign in.
+                    </Text>
+                  ) : (
+                    <View className="gap-3 pt-1">
+                      {nonOwnerMembers.map((member) => (
+                        <React.Fragment key={member.uid}>
+                          <Separator />
+                          <View className="gap-2.5">
+                            <ProfileRow
+                              name={member.displayName}
+                              email={member.email}
+                              badgeLabel={member.status === 'active' ? 'Active' : 'Revoked'}
+                              badgeVariant={member.status === 'active' ? 'success' : 'destructive'}
+                              avatarSize="sm"
+                            />
 
-                  <Button
-                    label={upsertInviteMutation.isPending ? 'Adding invite...' : 'Add to Allowlist'}
-                    disabled={upsertInviteMutation.isPending}
-                    leftIcon={<Mail size={17} color={palette.primaryForeground} />}
-                    rightIcon={<ArrowRight size={17} color={palette.primaryForeground} />}
-                    onPress={handleAddInvite}
-                  />
+                            {member.status === 'active' ? (
+                              <Button
+                                label="Revoke App Access"
+                                variant="destructive"
+                                onPress={() => setMemberToRevoke(member)}
+                              />
+                            ) : (
+                              <Button
+                                label={
+                                  restoreMemberMutation.isPending ? 'Restoring...' : 'Restore Access'
+                                }
+                                variant="secondary"
+                                disabled={restoreMemberMutation.isPending}
+                                leftIcon={<RotateCcw size={16} color={palette.secondaryForeground} />}
+                                onPress={() => restoreMemberMutation.mutate(member)}
+                              />
+                            )}
+                          </View>
+                        </React.Fragment>
+                      ))}
+                    </View>
+                  )}
                 </SectionCard>
 
                 <SectionCard
                   title="Pending Invites"
                   icon={<Clock size={16} color={palette.primary} />}
-                  count={invitesQuery.data?.length ?? 0}
+                  count={pendingInvites.length}
                   compact
                 >
                   {invitesQuery.isLoading ? (
@@ -246,13 +303,13 @@ export default function AdminInvitesScreen() {
                       message="Could not load pending invites."
                       onRetry={() => void invitesQuery.refetch()}
                     />
-                  ) : (invitesQuery.data?.length ?? 0) === 0 ? (
+                  ) : pendingInvites.length === 0 ? (
                     <Text variant="caption">
                       No pending invites. Entries clear automatically when a user signs in.
                     </Text>
                   ) : (
                     <View className="gap-2 pt-1">
-                      {invitesQuery.data?.map((invite) => (
+                      {pendingInvites.map((invite) => (
                         <React.Fragment key={invite.emailLower}>
                           <Separator />
                           <ListRow
@@ -277,63 +334,6 @@ export default function AdminInvitesScreen() {
                   )}
                 </SectionCard>
               </>
-            ) : membersQuery.isLoading ? (
-              <CardSkeleton />
-            ) : membersQuery.error ? (
-              <ErrorBanner
-                message="Could not load onboarded members."
-                onRetry={() => void membersQuery.refetch()}
-              />
-            ) : nonOwnerMembers.length === 0 ? (
-              <EmptyState
-                icon={<Users size={22} color={palette.primary} />}
-                title="No onboarded members yet"
-                description="Once an invited user signs in with Google, they will appear here."
-                actionLabel="Invite User"
-                onAction={() => setActiveTab('invites')}
-              />
-            ) : (
-              <SectionCard
-                title="Onboarded Members"
-                icon={<Users size={16} color={palette.primary} />}
-                count={nonOwnerMembers.length}
-                compact
-              >
-                <View className="gap-3 pt-1">
-                  {nonOwnerMembers.map((member) => (
-                    <React.Fragment key={member.uid}>
-                      <Separator />
-                      <View className="gap-2.5">
-                        <ProfileRow
-                          name={member.displayName}
-                          email={member.email}
-                          badgeLabel={member.status === 'active' ? 'Active' : 'Revoked'}
-                          badgeVariant={member.status === 'active' ? 'success' : 'destructive'}
-                          avatarSize="sm"
-                        />
-
-                        {member.status === 'active' ? (
-                          <Button
-                            label="Revoke App Access"
-                            variant="destructive"
-                            onPress={() => setMemberToRevoke(member)}
-                          />
-                        ) : (
-                          <Button
-                            label={
-                              restoreMemberMutation.isPending ? 'Restoring...' : 'Restore Access'
-                            }
-                            variant="secondary"
-                            disabled={restoreMemberMutation.isPending}
-                            leftIcon={<RotateCcw size={16} color={palette.secondaryForeground} />}
-                            onPress={() => restoreMemberMutation.mutate(member)}
-                          />
-                        )}
-                      </View>
-                    </React.Fragment>
-                  ))}
-                </View>
-              </SectionCard>
             )}
           </TabContent>
         </ScrollView>
