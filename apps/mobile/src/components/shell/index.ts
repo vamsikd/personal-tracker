@@ -1,4 +1,5 @@
 export { AppDrawer, type AppDrawerProps } from './AppDrawer';
+export { AppLockOverlay } from './AppLockOverlay';
 export { AppTopBar, type AppTopBarProps } from './AppTopBar';
 export {
   getRegisteredModule,

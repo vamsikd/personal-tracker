@@ -66,6 +66,11 @@ export default [
               message:
                 'Layer boundary violation: routes, components, module UI, hooks, and domain must not import `expo-notifications` directly. Go through `@/core/notifications`.',
             },
+            {
+              name: 'expo-local-authentication',
+              message:
+                'Layer boundary violation: routes, components, module UI, hooks, and domain must not import `expo-local-authentication` directly. Go through `@/core/security`.',
+            },
           ],
           patterns: [
             {

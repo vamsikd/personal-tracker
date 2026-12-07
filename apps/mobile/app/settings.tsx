@@ -1,6 +1,15 @@
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
-import { Bell, CircleHelp, Download, LogOut, Palette, Share2, UserPlus } from 'lucide-react-native';
+import {
+  Bell,
+  CircleHelp,
+  Download,
+  Lock,
+  LogOut,
+  Palette,
+  Share2,
+  UserPlus,
+} from 'lucide-react-native';
 import React, { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,6 +28,7 @@ import {
 } from '@/components/ui';
 import { useAccess } from '@/core/access';
 import { useAuth } from '@/core/auth';
+import { formatAppLockSummary, useAppLock } from '@/core/security';
 import { useTheme } from '@/core/theme';
 
 export default function SettingsScreen() {
@@ -26,6 +36,7 @@ export default function SettingsScreen() {
   const { preference, resolvedTheme, palette } = useTheme();
   const { user, signOut } = useAuth();
   const { isOwner, pendingIncomingShares } = useAccess();
+  const { settings: appLockSettings } = useAppLock();
   const [confirmSignOut, setConfirmSignOut] = useState(false);
 
   const appVersion = Constants.expoConfig?.version ?? '0.1.0';
@@ -79,6 +90,14 @@ export default function SettingsScreen() {
             subtitle="On-device alerts and reminders"
             showChevron
             onPress={() => router.push('/notifications')}
+          />
+          <Separator />
+          <ListRow
+            icon={<Lock size={18} color={palette.primary} />}
+            title="App Lock"
+            subtitle={formatAppLockSummary(appLockSettings)}
+            showChevron
+            onPress={() => router.push('/app-lock')}
           />
         </GroupedSection>
 
