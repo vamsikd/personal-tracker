@@ -191,6 +191,17 @@ export const localSmsQueueRepository = {
       seenInScan.add(smsMessageHash);
 
       const existing = existingByHash.get(smsMessageHash);
+      if (existing?.manuallyEdited) {
+        refreshedByHash.set(smsMessageHash, existing);
+        continue;
+      }
+
+      const keepPersistedTransfer =
+        existing?.type === 'transfer' &&
+        Boolean(existing.transferDirectionLabel) &&
+        parsed.type !== 'refund' &&
+        !parsed.transferDirectionLabel;
+
       const freshDraft: SmsDraft = {
         id: smsMessageHash,
         createdByUid: existing?.createdByUid ?? params.actorUid,
@@ -199,9 +210,9 @@ export const localSmsQueueRepository = {
         deletedAt: null,
         schemaVersion: existing?.schemaVersion ?? EXPENSE_SCHEMA_VERSION,
         amountPaise: parsed.amountPaise,
-        type: parsed.type,
-        categoryId: parsed.suggestedCategoryId,
-        categoryName: parsed.suggestedCategoryName,
+        type: keepPersistedTransfer ? 'transfer' : parsed.type,
+        categoryId: keepPersistedTransfer ? 'cat_transfer' : parsed.suggestedCategoryId,
+        categoryName: keepPersistedTransfer ? 'Transfer' : parsed.suggestedCategoryName,
         merchant: parsed.merchant,
         notes: parsed.merchant,
         transactionDate: parsed.transactionDate,
@@ -216,7 +227,9 @@ export const localSmsQueueRepository = {
         receivedAt: receivedAtIso,
         rawCounterparty: parsed.rawCounterparty,
         accountSuffix: parsed.accountSuffix,
-        transferDirectionLabel: parsed.transferDirectionLabel ?? null,
+        transferDirectionLabel:
+          parsed.transferDirectionLabel ??
+          (keepPersistedTransfer ? (existing?.transferDirectionLabel ?? null) : null),
       };
 
       if (existing) {

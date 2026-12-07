@@ -29,6 +29,16 @@ describe('formatPaise', () => {
     expect(formatPaise(-20, { round: true })).toBe('₹0');
   });
 
+  it('supports abbreviated Indian K / L / Cr formatting for compact summary tiles', () => {
+    expect(formatPaise(85000, { abbreviate: true })).toBe('₹850');
+    expect(formatPaise(185000, { abbreviate: true })).toBe('₹1.85K');
+    expect(formatPaise(180000, { abbreviate: true })).toBe('₹1.8K');
+    expect(formatPaise(4500000, { abbreviate: true })).toBe('₹45K');
+    expect(formatPaise(12450000, { abbreviate: true })).toBe('₹1.25L');
+    expect(formatPaise(1500000000, { abbreviate: true })).toBe('₹1.5Cr');
+    expect(formatPaise(-185000, { abbreviate: true })).toBe('-₹1.85K');
+  });
+
   it('rejects non-integer paise values', () => {
     expect(() => formatPaise(10.5)).toThrow(RangeError);
     expect(() => formatPaise(Number.NaN)).toThrow(RangeError);

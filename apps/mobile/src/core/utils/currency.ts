@@ -3,8 +3,29 @@ export interface FormatPaiseOptions {
   compact?: boolean;
   /** Round to the nearest whole rupee with no decimal places (for consolidated totals/charts). */
   round?: boolean;
+  /** Abbreviate large rupee amounts in compact Indian notation (`1.8K`, `1.2L`, `1.5Cr`). */
+  abbreviate?: boolean;
   /** Insert a non-breaking space between `₹` and digits (e.g. `"₹ 1,24,500"`). */
   spaced?: boolean;
+}
+
+function formatAbbreviatedRupees(rupees: number): string {
+  const formatUnit = (value: number, suffix: string): string => {
+    const rounded = Math.round(value * 100) / 100;
+    const text = rounded.toFixed(2).replace(/\.?0+$/, '');
+    return `${text}${suffix}`;
+  };
+
+  if (rupees >= 10_000_000) {
+    return formatUnit(rupees / 10_000_000, 'Cr');
+  }
+  if (rupees >= 100_000) {
+    return formatUnit(rupees / 100_000, 'L');
+  }
+  if (rupees >= 1_000) {
+    return formatUnit(rupees / 1_000, 'K');
+  }
+  return String(Math.round(rupees));
 }
 
 function groupIndianDigits(intStr: string): string {
@@ -36,6 +57,16 @@ export function splitFormattedPaise(
   }
   const isNegative = paise < 0;
   const absPaise = Math.abs(paise);
+
+  if (options.abbreviate) {
+    const absRupees = absPaise / 100;
+    const formatted = formatAbbreviatedRupees(absRupees);
+    return {
+      isNegative: isNegative && Math.round(absRupees) > 0,
+      rupees: formatted,
+      paise: null,
+    };
+  }
 
   if (options.round) {
     const roundedRupees = Math.round(absPaise / 100);

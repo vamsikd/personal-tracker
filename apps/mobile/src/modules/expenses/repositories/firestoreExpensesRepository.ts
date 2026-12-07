@@ -16,6 +16,7 @@ import { getFirebaseFirestore } from '@/core/firebase';
 import {
   type BudgetConfig,
   budgetConfigSchema,
+  compareExpensesByRecency,
   DISMISSED_SMS_MAX_HASHES,
   dismissedSmsConfigSchema,
   EXPENSE_SCHEMA_VERSION,
@@ -76,13 +77,7 @@ function validateOrThrow<T>(
 }
 
 function sortExpensesDesc(items: Expense[]): Expense[] {
-  return [...items].sort((a, b) => {
-    const dateCmp = b.transactionDate.localeCompare(a.transactionDate);
-    if (dateCmp !== 0) {
-      return dateCmp;
-    }
-    return b.createdAt.localeCompare(a.createdAt);
-  });
+  return [...items].sort(compareExpensesByRecency);
 }
 
 function parseDoc<T>(

@@ -17,6 +17,12 @@ export {
   useModuleTabScreenOptions,
 } from './moduleTabs';
 export {
+  NotificationCenterSheet,
+  type NotificationCenterSheetProps,
+} from './NotificationCenterSheet';
+export { useNotificationCenter } from './useNotificationCenter';
+export { useResetOnTabPress } from './useResetOnTabPress';
+export {
   getWorkspaceModeMeta,
   resolveWorkspaceMode,
   type WorkspaceMode,

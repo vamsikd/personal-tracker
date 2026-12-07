@@ -9,3 +9,12 @@ export {
   sendLocalNotification,
   setNotificationsEnabled,
 } from './localNotifications';
+export {
+  appendDismissedNotificationIds,
+  type AppNotificationIcon,
+  type AppNotificationItem,
+  type AppNotificationTone,
+  filterActiveNotifications,
+  loadDismissedNotificationIds,
+  saveDismissedNotificationIds,
+} from './notificationCenter';

@@ -1,18 +1,26 @@
 import {
   buildMonthWindow,
   buildTrailingMonthWindows,
+  computeLatestByPaymentSource,
   computeMonthDeltaPct,
   computeMonthlySummary,
   computeMonthlyTrends,
+  computeSafeToSpendPerDayPaise,
   groupExpensesByDate,
   shiftMonthWindow,
 } from '../analytics';
-import { buildDefaultCategories } from '../defaults';
+import {
+  buildBuiltInPaymentSources,
+  buildDefaultCategories,
+  formatPaymentSourceTypeLabel,
+  resolveExpenseTypeForCategory,
+} from '../defaults';
 import {
   type BudgetConfig,
   EXPENSE_SCHEMA_VERSION,
   type Expense,
   expenseSchema,
+  type PaymentSource,
 } from '../types';
 
 const categories = buildDefaultCategories('u1');
@@ -145,5 +153,153 @@ describe('expense analytics & schema', () => {
     expect(grouped).toHaveLength(2);
     expect(grouped[0]?.date).toBe('2026-12-06');
     expect(grouped[0]?.netFlowPaise).toBe(-249900);
+  });
+
+  it('computes latest transaction per custom Payment Source while excluding built-in sources', () => {
+    const sources: PaymentSource[] = [
+      ...buildBuiltInPaymentSources('u1'),
+      {
+        id: 'src_hdfc',
+        friendlyName: 'HDFC Regalia',
+        institutionName: 'HDFC Bank',
+        sourceType: 'credit_card',
+        lastFourDigits: '4521',
+        isActive: true,
+        createdByUid: 'u1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+      {
+        id: 'src_icici',
+        friendlyName: 'ICICI Savings',
+        institutionName: 'ICICI Bank',
+        sourceType: 'bank_account',
+        lastFourDigits: '4345',
+        isActive: true,
+        createdByUid: 'u1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+      {
+        id: 'src_sbi_unused',
+        friendlyName: 'SBI Card',
+        institutionName: 'SBI',
+        sourceType: 'credit_card',
+        lastFourDigits: '8899',
+        isActive: true,
+        createdByUid: 'u1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+    ];
+
+    const items = computeLatestByPaymentSource(sources, [
+      makeExpense({
+        id: 'e_cash',
+        paymentSourceId: 'src_cash',
+        paymentSourceName: 'Cash',
+        transactionDate: '2026-12-07',
+      }),
+      makeExpense({
+        id: 'e_hdfc_old',
+        paymentSourceId: 'src_hdfc',
+        paymentSourceName: 'HDFC Regalia',
+        transactionDate: '2026-12-02',
+        amountPaise: 50000,
+      }),
+      makeExpense({
+        id: 'e_hdfc_new',
+        paymentSourceId: 'src_hdfc',
+        paymentSourceName: 'HDFC Regalia',
+        transactionDate: '2026-12-06',
+        amountPaise: 120000,
+      }),
+      makeExpense({
+        id: 'e_icici',
+        paymentSourceId: 'src_icici',
+        paymentSourceName: 'ICICI Savings',
+        transactionDate: '2026-12-05',
+        amountPaise: 85000,
+      }),
+    ]);
+
+    expect(items.map((x) => x.source.id)).toEqual(['src_hdfc', 'src_icici']);
+    expect(items[0]?.latestExpense.id).toBe('e_hdfc_new');
+    expect(items[1]?.latestExpense.id).toBe('e_icici');
+  });
+
+  it('orders same-day transactions by transactionAt rather than approval createdAt', () => {
+    const sources: PaymentSource[] = [
+      ...buildBuiltInPaymentSources('u1'),
+      {
+        id: 'src_rupay',
+        friendlyName: 'ICICI RuPay',
+        institutionName: 'ICICI Bank',
+        sourceType: 'credit_card',
+        lastFourDigits: '9012',
+        isActive: true,
+        createdByUid: 'u1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+    ];
+
+    // Morning transaction approved AFTER evening transaction
+    const eveningTx = makeExpense({
+      id: 'tx_evening',
+      paymentSourceId: 'src_rupay',
+      paymentSourceName: 'ICICI RuPay',
+      amountPaise: 48090,
+      transactionDate: '2026-12-05',
+      transactionAt: '2026-12-05T14:15:00.000Z', // 7:45 PM IST
+      createdAt: '2026-12-07T12:00:00.000Z', // approved first
+    });
+    const morningTx = makeExpense({
+      id: 'tx_morning',
+      paymentSourceId: 'src_rupay',
+      paymentSourceName: 'ICICI RuPay',
+      amountPaise: 31500,
+      transactionDate: '2026-12-05',
+      transactionAt: '2026-12-05T03:45:00.000Z', // 9:15 AM IST
+      createdAt: '2026-12-07T12:05:00.000Z', // approved second
+    });
+
+    const grouped = groupExpensesByDate([morningTx, eveningTx]);
+    expect(grouped[0]?.items.map((x) => x.id)).toEqual(['tx_evening', 'tx_morning']);
+
+    const latest = computeLatestByPaymentSource(sources, [morningTx, eveningTx]);
+    expect(latest[0]?.latestExpense.id).toBe('tx_evening');
+  });
+
+  it('computes safe-to-spend daily allowance across current, past, and over-budget months', () => {
+    const dec2026 = buildMonthWindow(2026, 12);
+    const nov2026 = buildMonthWindow(2026, 11);
+    const nowDec7 = new Date(2026, 11, 7, 12, 0, 0); // 25 days left inclusive (7..31)
+
+    expect(computeSafeToSpendPerDayPaise(null, dec2026, nowDec7)).toBeNull();
+    expect(computeSafeToSpendPerDayPaise(4_500_000, nov2026, nowDec7)).toBeNull();
+    expect(computeSafeToSpendPerDayPaise(4_500_000, dec2026, nowDec7)).toBe(180_000); // ₹1,800/day
+    expect(computeSafeToSpendPerDayPaise(-50_000, dec2026, nowDec7)).toBe(0);
+  });
+
+  it('resolves transaction type transitions for Transfer vs regular categories and formats source labels', () => {
+    expect(resolveExpenseTypeForCategory('expense', 'cat_transfer')).toBe('transfer');
+    expect(resolveExpenseTypeForCategory('transfer', 'cat_groceries')).toBe('expense');
+    expect(resolveExpenseTypeForCategory('income', 'cat_salary')).toBe('income');
+    expect(resolveExpenseTypeForCategory('refund', 'cat_refund')).toBe('refund');
+
+    expect(formatPaymentSourceTypeLabel('credit_card')).toBe('Credit Card');
+    expect(formatPaymentSourceTypeLabel('bank_account')).toBe('Bank Account');
+    expect(formatPaymentSourceTypeLabel('debit_card')).toBe('Bank Account');
+    expect(formatPaymentSourceTypeLabel('planned')).toBe('Set aside for future expenses');
+    expect(formatPaymentSourceTypeLabel('cash')).toBe('Built-in');
   });
 });

@@ -149,7 +149,15 @@ export function AppDrawer({
 
           <Separator />
 
-          <View className="px-4 py-2">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open account settings"
+            onPress={() => {
+              onClose();
+              onOpenSettings();
+            }}
+            className="px-4 py-2 active:opacity-80"
+          >
             <ProfileRow
               name={user?.displayName}
               email={user?.email}
@@ -158,7 +166,7 @@ export function AppDrawer({
               badgeVariant={isOwner ? 'primary' : 'default'}
               avatarSize="sm"
             />
-          </View>
+          </Pressable>
 
           <Separator />
 

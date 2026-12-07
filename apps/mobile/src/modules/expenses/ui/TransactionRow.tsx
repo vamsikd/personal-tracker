@@ -2,9 +2,9 @@ import React from 'react';
 import { Pressable, View } from 'react-native';
 
 import { AmountText, Text } from '@/components/ui';
-import { formatDisplayDate } from '@/core/utils';
+import { formatDisplayDateTime, formatDisplayTime } from '@/core/utils';
 
-import type { Expense, ExpenseCategory } from '../domain';
+import { type Expense, type ExpenseCategory, getExpenseTimestamp } from '../domain';
 
 import { CategoryBadge } from './categoryVisuals';
 
@@ -27,6 +27,15 @@ export function TransactionRow({
 
   const isIncoming = expense.type === 'income' || expense.type === 'refund';
   const isTransfer = expense.type === 'transfer';
+  const expenseTimestamp = getExpenseTimestamp(expense);
+  const timeLabel = formatDisplayTime(expenseTimestamp);
+  const typeTag =
+    expense.type === 'transfer' ? 'Transfer' : expense.type === 'refund' ? 'Refund' : null;
+  const secondaryRightLabel = showDate
+    ? formatDisplayDateTime(expense.transactionDate, expenseTimestamp)
+    : typeTag && timeLabel
+      ? `${typeTag} · ${timeLabel}`
+      : (timeLabel ?? typeTag);
 
   const content = (
     <View className="min-h-[54px] flex-row items-center gap-3 py-2">
@@ -55,12 +64,10 @@ export function TransactionRow({
           sign={isIncoming ? 'plus' : isTransfer ? 'none' : 'minus'}
           tone={isIncoming ? 'income' : isTransfer ? 'muted' : 'expense'}
         />
-        {showDate ? (
-          <Text variant="caption">{formatDisplayDate(expense.transactionDate)}</Text>
-        ) : expense.type === 'transfer' ? (
-          <Text variant="caption">Transfer</Text>
-        ) : expense.type === 'refund' ? (
-          <Text variant="caption">Refund</Text>
+        {secondaryRightLabel ? (
+          <Text variant="caption" tabular>
+            {secondaryRightLabel}
+          </Text>
         ) : null}
       </View>
     </View>

@@ -64,7 +64,15 @@ export function BudgetRing({
       </Svg>
 
       <View className="absolute items-center justify-center">
-        <Text variant="heading" tabular className="text-[15px] font-bold">
+        <Text
+          variant="heading"
+          tabular
+          className={
+            percentage !== null && percentage >= 100
+              ? 'text-[15px] font-bold'
+              : 'text-[17px] font-bold'
+          }
+        >
           {percentage === null ? '—' : `${percentage}%`}
         </Text>
       </View>

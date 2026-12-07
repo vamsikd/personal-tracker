@@ -4,6 +4,7 @@ import {
   type CategoryIconKey,
   type Expense,
   type ExpenseCategory,
+  type PaymentSource,
 } from './types';
 
 const SHORT_MONTHS = [
@@ -349,6 +350,21 @@ export function computeMonthlyTrends(
   });
 }
 
+export function getExpenseTimestamp(expense: Pick<Expense, 'transactionAt' | 'createdAt'>): string {
+  return expense.transactionAt ?? expense.createdAt;
+}
+
+export function compareExpensesByRecency(
+  a: Pick<Expense, 'transactionDate' | 'transactionAt' | 'createdAt'>,
+  b: Pick<Expense, 'transactionDate' | 'transactionAt' | 'createdAt'>,
+): number {
+  const byDate = b.transactionDate.localeCompare(a.transactionDate);
+  if (byDate !== 0) {
+    return byDate;
+  }
+  return getExpenseTimestamp(b).localeCompare(getExpenseTimestamp(a));
+}
+
 export function groupExpensesByDate(expenses: readonly Expense[]): DateGroupedExpenses[] {
   const active = expenses.filter((item) => item.deletedAt === null);
   const byDate = new Map<string, Expense[]>();
@@ -362,7 +378,9 @@ export function groupExpensesByDate(expenses: readonly Expense[]): DateGroupedEx
   return Array.from(byDate.entries())
     .sort(([a], [b]) => b.localeCompare(a))
     .map(([date, items]) => {
-      const sortedItems = [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const sortedItems = [...items].sort((a, b) =>
+        getExpenseTimestamp(b).localeCompare(getExpenseTimestamp(a)),
+      );
       let netFlowPaise = 0;
       for (const item of sortedItems) {
         if (item.type === 'expense') {
@@ -377,4 +395,77 @@ export function groupExpensesByDate(expenses: readonly Expense[]): DateGroupedEx
         items: sortedItems,
       };
     });
+}
+
+export interface PaymentSourceLatestActivity {
+  source: PaymentSource;
+  latestExpense: Expense;
+}
+
+/**
+ * Returns the latest active transaction for each active, user-configured (non-built-in)
+ * Payment Source that has at least one recorded transaction, sorted by most recent first.
+ */
+export function computeLatestByPaymentSource(
+  paymentSources: readonly PaymentSource[],
+  expenses: readonly Expense[],
+): PaymentSourceLatestActivity[] {
+  const customSources = paymentSources.filter(
+    (s) => !s.isBuiltIn && s.isActive && s.deletedAt === null,
+  );
+  if (customSources.length === 0) {
+    return [];
+  }
+
+  const latestBySourceId = new Map<string, Expense>();
+  for (const item of expenses) {
+    if (item.deletedAt !== null || !item.paymentSourceId) {
+      continue;
+    }
+    const current = latestBySourceId.get(item.paymentSourceId);
+    if (!current || compareExpensesByRecency(item, current) < 0) {
+      latestBySourceId.set(item.paymentSourceId, item);
+    }
+  }
+
+  const results: PaymentSourceLatestActivity[] = [];
+  for (const source of customSources) {
+    const latestExpense = latestBySourceId.get(source.id);
+    if (latestExpense) {
+      results.push({ source, latestExpense });
+    }
+  }
+
+  return results.sort((a, b) => compareExpensesByRecency(a.latestExpense, b.latestExpense));
+}
+
+/**
+ * Computes the remaining daily safe-to-spend budget allowance (in integer paise) for a month:
+ *   - Returns `null` when no monthly budget is set or when viewing a completed past month.
+ *   - For the current month, divides remaining budget across remaining days (inclusive of today).
+ *   - Clamps at `0` once budget is exceeded.
+ */
+export function computeSafeToSpendPerDayPaise(
+  remainingBudgetPaise: number | null,
+  selectedMonth: MonthWindow,
+  now: Date = new Date(),
+): number | null {
+  if (remainingBudgetPaise === null) {
+    return null;
+  }
+  const currentMonth = buildMonthWindow(now.getFullYear(), now.getMonth() + 1);
+  if (selectedMonth.monthKey < currentMonth.monthKey) {
+    return null;
+  }
+
+  const daysInSelectedMonth = new Date(selectedMonth.year, selectedMonth.month, 0).getDate();
+  const remainingDays =
+    selectedMonth.monthKey === currentMonth.monthKey
+      ? Math.max(1, daysInSelectedMonth - now.getDate() + 1)
+      : daysInSelectedMonth;
+
+  if (remainingBudgetPaise <= 0) {
+    return 0;
+  }
+  return Math.round(remainingBudgetPaise / remainingDays);
 }

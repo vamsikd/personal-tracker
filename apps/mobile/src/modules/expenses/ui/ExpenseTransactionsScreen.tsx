@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 
 import { CardSkeleton, EmptyState, ErrorBanner } from '@/components/feedback';
+import { useResetOnTabPress } from '@/components/shell';
 import {
   AmountText,
   Badge,
@@ -46,6 +47,7 @@ import {
   type ExpenseType,
   formatLocalDateIso,
   groupExpensesByDate,
+  resolveExpenseTypeForCategory,
   type SmsDraft,
 } from '../domain';
 import {
@@ -56,7 +58,9 @@ import {
   useSmsReviewQueue,
 } from '../hooks';
 
+import { CategoryPickerSheet } from './CategoryPickerSheet';
 import { MonthSwitcher } from './MonthSwitcher';
+import { PaymentSourcePickerSheet } from './PaymentSourcePickerSheet';
 import { SmsDraftReviewRow } from './SmsDraftReviewRow';
 import { TransactionRow } from './TransactionRow';
 
@@ -107,6 +111,10 @@ export function ExpenseTransactionsScreen() {
     setLastParamTabKey(paramTabKey);
     setActiveTab(parseInitialTab(paramTab));
   }
+
+  useResetOnTabPress(() => {
+    setActiveTab('transactions');
+  });
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -118,6 +126,8 @@ export function ExpenseTransactionsScreen() {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewInfo, setReviewInfo] = useState<string | null>(null);
   const [approvingHash, setApprovingHash] = useState<string | null>(null);
+  const [categoryPickerDraft, setCategoryPickerDraft] = useState<SmsDraft | null>(null);
+  const [sourcePickerDraft, setSourcePickerDraft] = useState<SmsDraft | null>(null);
 
   const expensesQuery = useExpensesRange(selectedMonth.startDate, selectedMonth.endDate);
   const { categories } = useExpenseCategories();
@@ -242,6 +252,7 @@ export function ExpenseTransactionsScreen() {
           merchant: draft.merchant ?? draft.transferDirectionLabel ?? null,
           notes: draft.transferDirectionLabel ?? draft.merchant,
           transactionDate: draft.transactionDate,
+          transactionAt: draft.receivedAt,
           paymentSourceId: draft.paymentSourceId,
           paymentSourceName: draft.paymentSourceName,
           sourceType: draft.sourceType,
@@ -274,11 +285,60 @@ export function ExpenseTransactionsScreen() {
           : {}),
         ...(draft.categoryId ? { prefillCategoryId: draft.categoryId } : {}),
         prefillDate: draft.transactionDate,
+        prefillReceivedAt: draft.receivedAt,
         prefillSourceId: draft.paymentSourceId ?? 'src_other',
         ...(draft.cardLastFour ? { prefillLastFour: draft.cardLastFour } : {}),
         ...(draft.sourceSms ? { prefillSourceSms: draft.sourceSms } : {}),
       },
     });
+  };
+
+  const handleInlineCategorySelect = async (
+    draft: SmsDraft,
+    categoryId: string,
+    categoryName: string,
+  ) => {
+    setCategoryPickerDraft(null);
+    setReviewError(null);
+    const nextType = resolveExpenseTypeForCategory(draft.type, categoryId);
+    const nextDirectionLabel = nextType === 'transfer' ? draft.transferDirectionLabel : null;
+    try {
+      await smsQueue.updateDraft({
+        ...draft,
+        type: nextType,
+        categoryId,
+        categoryName,
+        transferDirectionLabel: nextDirectionLabel,
+        manuallyEdited: true,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Unable to update draft category.');
+    }
+  };
+
+  const handleInlineSourceSelect = async (
+    draft: SmsDraft,
+    sourceId: string,
+    sourceName: string,
+    sourceType: SmsDraft['sourceType'],
+    lastFour: string | null,
+  ) => {
+    setSourcePickerDraft(null);
+    setReviewError(null);
+    try {
+      await smsQueue.updateDraft({
+        ...draft,
+        paymentSourceId: sourceId,
+        paymentSourceName: sourceName,
+        sourceType,
+        cardLastFour: lastFour ?? draft.cardLastFour,
+        manuallyEdited: true,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Unable to update payment source.');
+    }
   };
 
   if (!canRead) {
@@ -600,7 +660,7 @@ export function ExpenseTransactionsScreen() {
                 <View className="pt-1">
                   <Text variant="caption" className="pb-2">
                     {canWrite
-                      ? 'Swipe right to approve · Swipe left to delete · Tap to edit'
+                      ? 'Swipe right to approve · Swipe left to delete · Tap chips to edit'
                       : 'Read-only · Tap Scan above to sync bank SMS from your phone'}
                   </Text>
                   {smsQueue.pendingDrafts.map((draft, idx) => {
@@ -626,6 +686,10 @@ export function ExpenseTransactionsScreen() {
                           }}
                           approving={isApproving}
                           onPress={canWrite ? () => handleEditDraft(draft) : undefined}
+                          onPressCategory={
+                            canWrite ? () => setCategoryPickerDraft(draft) : undefined
+                          }
+                          onPressSource={canWrite ? () => setSourcePickerDraft(draft) : undefined}
                           onApprove={canWrite ? () => void handleApproveDraft(draft) : undefined}
                           onDelete={
                             canWrite ? () => void smsQueue.dismissDraft(draft.smsMessageHash) : undefined
@@ -767,6 +831,37 @@ export function ExpenseTransactionsScreen() {
           </View>
         </View>
       </BottomSheet>
+
+      <CategoryPickerSheet
+        visible={categoryPickerDraft !== null}
+        categories={categories}
+        transactionType={categoryPickerDraft?.type}
+        selectedCategoryId={categoryPickerDraft?.categoryId}
+        onClose={() => setCategoryPickerDraft(null)}
+        onSelect={(cat) => {
+          if (categoryPickerDraft) {
+            void handleInlineCategorySelect(categoryPickerDraft, cat.id, cat.name);
+          }
+        }}
+      />
+
+      <PaymentSourcePickerSheet
+        visible={sourcePickerDraft !== null}
+        sources={paymentSources}
+        selectedSourceId={sourcePickerDraft?.paymentSourceId}
+        onClose={() => setSourcePickerDraft(null)}
+        onSelect={(src) => {
+          if (sourcePickerDraft) {
+            void handleInlineSourceSelect(
+              sourcePickerDraft,
+              src.id,
+              src.friendlyName,
+              src.sourceType,
+              src.lastFourDigits,
+            );
+          }
+        }}
+      />
     </View>
   );
 }

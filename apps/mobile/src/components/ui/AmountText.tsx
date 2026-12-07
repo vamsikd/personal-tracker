@@ -12,6 +12,8 @@ export interface AmountTextProps {
   compact?: boolean;
   /** Round to whole rupees (no decimals) — use for consolidated/aggregated totals. */
   round?: boolean;
+  /** Abbreviate large rupee totals in Indian K / L / Cr notation (`1.8K`, `1.2L`). */
+  abbreviate?: boolean;
   size?: AmountTextSize;
   tone?: AmountTextTone;
   sign?: AmountTextSign;
@@ -88,12 +90,13 @@ export function AmountText({
   paise,
   compact = true,
   round = false,
+  abbreviate = false,
   size = 'md',
   tone = 'default',
   sign = 'auto',
   className,
 }: AmountTextProps) {
-  const parts = splitFormattedPaise(paise, { compact, round });
+  const parts = splitFormattedPaise(paise, { compact, round, abbreviate });
   const sizing = SIZE_STYLES[size];
   const paletteTone = TONE_CLASSES[tone];
 

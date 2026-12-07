@@ -122,6 +122,12 @@ export function reconcileSmsDraft(params: {
 }): SmsDraft {
   const { draft, paymentSources, aliases, categories } = params;
 
+  // Respect explicit inline edits made by the user on the review card so rescans
+  // or live reconciliation never overwrite their chosen category or payment source.
+  if (draft.manuallyEdited) {
+    return draft;
+  }
+
   // When the original SMS body is cached on the draft, re-run the full 7-stage parser so every
   // parser upgrade, Payment Source pattern, alias, and Tier-1 transfer rule applies identically.
   if (draft.sourceSms && draft.sourceSms.trim().length > 0) {

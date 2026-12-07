@@ -4,6 +4,7 @@ import {
   type CategoryKind,
   EXPENSE_SCHEMA_VERSION,
   type ExpenseCategory,
+  type ExpenseType,
   type PaymentSource,
   type PaymentSourceType,
 } from './types';
@@ -217,3 +218,35 @@ export const KEYWORD_CATEGORY_RULES: readonly {
   { keywords: ['refund', 'cashback', 'reversal'], categoryId: 'cat_refund' },
   { keywords: ['self transfer', 'transfer to', 'family transfer'], categoryId: 'cat_transfer' },
 ];
+
+/**
+ * Keeps transaction `type` aligned when the user switches to or away from the Transfer category
+ * (e.g., tapping `Transfer` marks the entry as `transfer`; picking any other expense category
+ * promotes a `transfer` back to `expense`).
+ */
+export function resolveExpenseTypeForCategory(
+  currentType: ExpenseType,
+  categoryId: string,
+): ExpenseType {
+  if (categoryId === 'cat_transfer') {
+    return 'transfer';
+  }
+  if (currentType === 'transfer') {
+    return 'expense';
+  }
+  return currentType;
+}
+
+export function formatPaymentSourceTypeLabel(sourceType: PaymentSourceType): string {
+  switch (sourceType) {
+    case 'credit_card':
+      return 'Credit Card';
+    case 'bank_account':
+    case 'debit_card':
+      return 'Bank Account';
+    case 'planned':
+      return 'Set aside for future expenses';
+    default:
+      return 'Built-in';
+  }
+}

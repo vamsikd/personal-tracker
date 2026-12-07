@@ -320,6 +320,15 @@ service cloud.firestore {
         && request.resource.data.transactionDate is string
         && request.resource.data.transactionDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && (
+          !('transactionAt' in request.resource.data)
+          || request.resource.data.transactionAt == null
+          || (
+            request.resource.data.transactionAt is string
+            && request.resource.data.transactionAt.size() >= 10
+            && request.resource.data.transactionAt.size() <= 40
+          )
+        )
+        && (
           request.resource.data.paymentSourceId == null
           || (
             request.resource.data.paymentSourceId is string
@@ -488,6 +497,15 @@ service cloud.firestore {
         && request.resource.data.transactionDate is string
         && request.resource.data.transactionDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && (
+          !('transactionAt' in request.resource.data)
+          || request.resource.data.transactionAt == null
+          || (
+            request.resource.data.transactionAt is string
+            && request.resource.data.transactionAt.size() >= 10
+            && request.resource.data.transactionAt.size() <= 40
+          )
+        )
+        && (
           request.resource.data.paymentSourceId == null
           || (
             request.resource.data.paymentSourceId is string
@@ -552,6 +570,10 @@ service cloud.firestore {
             request.resource.data.transferDirectionLabel is string
             && request.resource.data.transferDirectionLabel.size() <= 120
           )
+        )
+        && (
+          !('manuallyEdited' in request.resource.data)
+          || request.resource.data.manuallyEdited is bool
         );
     }
 

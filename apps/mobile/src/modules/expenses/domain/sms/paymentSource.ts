@@ -8,6 +8,7 @@ import type { PaymentSource, PaymentSourceType } from '../types';
 
 export const LAST_FOUR_PATTERNS: readonly RegExp[] = [
   /(?:credit\s+card|debit\s+card|rupay\s+card|card|a\/c|acct|acc\.?|account|cc|dc)\s*(?:no\.?\s*)?(?:ending(?:\s+with|\s+in)?\s*)?(?:[#xX*•.-]+\s*)?(\d{4})\b/i,
+  /\b\d{1,6}(?:[xX*•]{2,}|\.{2,})[- ]?(\d{4})\b/i,
   /(?:^|[\s(\-/])(?:x{2,}|\*{2,}|•{2,}|\.{2,})\s*(\d{4})\b/i,
   /\bending\s+(?:with\s+|in\s+)?(?:[xX*•.]+\s*)?(\d{4})\b/i,
 ];

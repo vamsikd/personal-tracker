@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronRight,
   ClipboardPaste,
+  Clock,
   Copy,
   MessageSquareText,
   Pencil,
@@ -30,7 +31,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CardSkeleton, ConfirmDialog, ErrorBanner } from '@/components/feedback';
 import {
-  BottomSheet,
   Button,
   Card,
   InfoTip,
@@ -48,6 +48,7 @@ import { useTheme } from '@/core/theme';
 import {
   copyTextToClipboard,
   formatDisplayDate,
+  formatDisplayTime,
   formatPaise,
   generateId,
   rupeesToPaise,
@@ -64,6 +65,7 @@ import {
   type ParsedSmsTransaction,
   parseFinancialSms,
   recognizeMerchantAndCategory,
+  resolveExpenseTypeForCategory,
 } from '../domain';
 import {
   useCreateExpense,
@@ -79,7 +81,9 @@ import {
 } from '../hooks';
 
 import { BankBadge } from './BankBadge';
+import { CategoryPickerSheet } from './CategoryPickerSheet';
 import { CategoryBadge } from './categoryVisuals';
+import { PaymentSourcePickerSheet } from './PaymentSourcePickerSheet';
 import { SmsDraftReviewRow } from './SmsDraftReviewRow';
 
 type EntryTabMode = 'manual' | 'paste';
@@ -93,6 +97,7 @@ interface DraftPrefill {
   rawCounterparty: string | null;
   categoryId: string | null;
   date: string;
+  receivedAt: string | null;
   paymentSourceId: string;
   cardLastFour: string | null;
   sourceSms: string;
@@ -108,6 +113,23 @@ function parseIsoDateToLocal(dateIso: string): Date {
     return new Date(y, m - 1, d, 12, 0, 0);
   }
   return new Date();
+}
+
+function combineLocalDateAndTimeIso(dateIso: string, timeSourceIso?: string | null): string {
+  const [y, m, d] = dateIso.split('-').map(Number);
+  const timeRef = timeSourceIso ? new Date(timeSourceIso) : new Date();
+  const validRef = Number.isNaN(timeRef.getTime()) ? new Date() : timeRef;
+  if (y && m && d) {
+    return new Date(
+      y,
+      m - 1,
+      d,
+      validRef.getHours(),
+      validRef.getMinutes(),
+      validRef.getSeconds(),
+    ).toISOString();
+  }
+  return validRef.toISOString();
 }
 
 function parseExpenseType(raw: string | undefined): ExpenseType {
@@ -128,6 +150,7 @@ export function ExpenseEntryScreen() {
     prefillRawCounterparty?: string;
     prefillCategoryId?: string;
     prefillDate?: string;
+    prefillReceivedAt?: string;
     prefillSourceId?: string;
     prefillLastFour?: string;
     prefillSourceSms?: string;
@@ -146,6 +169,7 @@ export function ExpenseEntryScreen() {
         rawCounterparty: firstParam(params.prefillRawCounterparty) ?? null,
         categoryId: firstParam(params.prefillCategoryId) ?? null,
         date: firstParam(params.prefillDate) ?? formatLocalDateIso(new Date()),
+        receivedAt: firstParam(params.prefillReceivedAt) ?? null,
         paymentSourceId: firstParam(params.prefillSourceId) ?? 'src_other',
         cardLastFour: firstParam(params.prefillLastFour) ?? null,
         sourceSms: firstParam(params.prefillSourceSms) ?? '',
@@ -220,6 +244,13 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [transactionDate, setTransactionDate] = useState<string>(
     existing?.transactionDate ?? prefill?.date ?? todayIso,
   );
+  const [transactionAt, setTransactionAt] = useState<string>(
+    () =>
+      existing?.transactionAt ??
+      existing?.createdAt ??
+      prefill?.receivedAt ??
+      combineLocalDateAndTimeIso(existing?.transactionDate ?? prefill?.date ?? todayIso),
+  );
   const [paymentSourceId, setPaymentSourceId] = useState<string>(
     existing?.paymentSourceId ?? prefill?.paymentSourceId ?? 'src_other',
   );
@@ -241,8 +272,10 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [rememberAlias, setRememberAlias] = useState(false);
 
   const [showDatePicker, setShowDatePicker] = useState(false);
+  const [showTimePicker, setShowTimePicker] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [showSourcePicker, setShowSourcePicker] = useState(false);
+  const [pickerTarget, setPickerTarget] = useState<'manual' | 'paste'>('manual');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [copiedSourceSms, setCopiedSourceSms] = useState(false);
@@ -378,7 +411,18 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       setShowDatePicker(false);
     }
     if (event.type === 'set' && selected) {
-      setTransactionDate(formatLocalDateIso(selected));
+      const nextDateIso = formatLocalDateIso(selected);
+      setTransactionDate(nextDateIso);
+      setTransactionAt((prev) => combineLocalDateAndTimeIso(nextDateIso, prev));
+    }
+  };
+
+  const handleTimeChange = (event: DateTimePickerEvent, selected?: Date) => {
+    if (Platform.OS === 'android') {
+      setShowTimePicker(false);
+    }
+    if (event.type === 'set' && selected) {
+      setTransactionAt(combineLocalDateAndTimeIso(transactionDate, selected.toISOString()));
     }
   };
 
@@ -417,6 +461,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       merchant: resolvedMerchant,
       notes: trimmedNote.length > 0 ? trimmedNote.slice(0, 240) : null,
       transactionDate,
+      transactionAt,
       paymentSourceId: selectedSource?.id ?? null,
       paymentSourceName: selectedSource?.friendlyName ?? 'Other',
       sourceType: selectedSource?.sourceType ?? 'other',
@@ -525,6 +570,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         merchant: parsedPaste.merchant ?? parsedPaste.transferDirectionLabel ?? null,
         notes: parsedPaste.transferDirectionLabel ?? parsedPaste.merchant,
         transactionDate: parsedPaste.transactionDate,
+        transactionAt: combineLocalDateAndTimeIso(parsedPaste.transactionDate, nowIso),
         paymentSourceId: parsedPaste.paymentSourceId,
         paymentSourceName: parsedPaste.paymentSourceName,
         sourceType: parsedPaste.sourceType,
@@ -774,7 +820,10 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                       accessibilityRole="button"
                       accessibilityLabel="Select category"
                       disabled={readOnly}
-                      onPress={() => setShowCategoryPicker(true)}
+                      onPress={() => {
+                        setPickerTarget('manual');
+                        setShowCategoryPicker(true);
+                      }}
                       className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
                     >
                       {selectedCategory ? (
@@ -793,27 +842,44 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                     </Pressable>
                   </View>
 
-                  <View className="gap-1">
-                    <Text variant="caption" className="font-medium">
-                      Date *
-                    </Text>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Select transaction date"
-                      disabled={readOnly}
-                      onPress={() => setShowDatePicker(true)}
-                      className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
-                    >
-                      <Calendar size={17} color={palette.primary} />
-                      <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
-                        {transactionDate === todayIso
-                          ? `${formatDisplayDate(transactionDate)} (Today)`
-                          : formatDisplayDate(transactionDate)}
+                  <View className="flex-row gap-2">
+                    <View className="flex-1 gap-1">
+                      <Text variant="caption" className="font-medium">
+                        Date *
                       </Text>
-                      {!readOnly ? (
-                        <ChevronRight size={17} color={palette.mutedForeground} />
-                      ) : null}
-                    </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Select transaction date"
+                        disabled={readOnly}
+                        onPress={() => setShowDatePicker(true)}
+                        className="min-h-[44px] flex-row items-center gap-2 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                      >
+                        <Calendar size={16} color={palette.primary} />
+                        <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
+                          {transactionDate === todayIso
+                            ? `${formatDisplayDate(transactionDate).replace(/\s+\d{4}$/, '')} (Today)`
+                            : formatDisplayDate(transactionDate)}
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    <View className="w-[132px] gap-1">
+                      <Text variant="caption" className="font-medium">
+                        Time
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Select transaction time"
+                        disabled={readOnly}
+                        onPress={() => setShowTimePicker(true)}
+                        className="min-h-[44px] flex-row items-center gap-2 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                      >
+                        <Clock size={16} color={palette.primary} />
+                        <Text variant="body" tabular numberOfLines={1} className="flex-1 font-medium">
+                          {formatDisplayTime(transactionAt) ?? 'Now'}
+                        </Text>
+                      </Pressable>
+                    </View>
                   </View>
 
                   <View className="gap-1">
@@ -824,7 +890,10 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                       accessibilityRole="button"
                       accessibilityLabel="Select payment source"
                       disabled={readOnly}
-                      onPress={() => setShowSourcePicker(true)}
+                      onPress={() => {
+                        setPickerTarget('manual');
+                        setShowSourcePicker(true);
+                      }}
                       className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
                     >
                       <BankBadge
@@ -997,7 +1066,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                     compact
                   >
                     <Text variant="caption" className="pb-1">
-                      Swipe right to approve · Swipe left to delete · Tap to edit
+                      Swipe right to approve · Swipe left to delete · Tap chips to edit
                     </Text>
                     <SmsDraftReviewRow
                       key={parsedPasteHash ?? parsedPaste.normalizedSms}
@@ -1014,6 +1083,14 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                       }}
                       approving={createMutation.isPending}
                       onPress={() => handleLoadParsedIntoManual(parsedPaste, parsedPasteHash)}
+                      onPressCategory={() => {
+                        setPickerTarget('paste');
+                        setShowCategoryPicker(true);
+                      }}
+                      onPressSource={() => {
+                        setPickerTarget('paste');
+                        setShowSourcePicker(true);
+                      }}
                       onApprove={() => void handleSavePastedDirect()}
                       onDelete={handleDiscardParsedPaste}
                     />
@@ -1034,75 +1111,73 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         />
       ) : null}
 
-      <BottomSheet
-        visible={showCategoryPicker}
-        onClose={() => setShowCategoryPicker(false)}
-        title="Select Category"
-      >
-        {categoriesForType.map((cat, idx) => (
-          <React.Fragment key={cat.id}>
-            {idx > 0 ? <Separator /> : null}
-            <ListRow
-              icon={<CategoryBadge icon={cat.icon} colorToken={cat.colorToken} size="sm" />}
-              title={cat.name}
-              rightSlot={
-                cat.id === effectiveCategoryId ? (
-                  <Check size={17} color={palette.primary} />
-                ) : undefined
-              }
-              onPress={() => {
-                setCategoryId(cat.id);
-                setCategoryTouched(true);
-                setShowCategoryPicker(false);
-              }}
-            />
-          </React.Fragment>
-        ))}
-      </BottomSheet>
+      {showTimePicker ? (
+        <DateTimePicker
+          value={Number.isNaN(Date.parse(transactionAt)) ? new Date() : new Date(transactionAt)}
+          mode="time"
+          display="default"
+          onChange={handleTimeChange}
+        />
+      ) : null}
 
-      <BottomSheet
+      <CategoryPickerSheet
+        visible={showCategoryPicker}
+        categories={categories}
+        transactionType={pickerTarget === 'paste' && parsedPaste ? parsedPaste.type : type}
+        selectedCategoryId={
+          pickerTarget === 'paste' && parsedPaste
+            ? parsedPaste.suggestedCategoryId
+            : effectiveCategoryId
+        }
+        onClose={() => setShowCategoryPicker(false)}
+        onSelect={(cat) => {
+          if (pickerTarget === 'paste') {
+            setParsedPaste((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    type: resolveExpenseTypeForCategory(prev.type, cat.id),
+                    suggestedCategoryId: cat.id,
+                    suggestedCategoryName: cat.name,
+                  }
+                : prev,
+            );
+          } else {
+            setCategoryId(cat.id);
+            setCategoryTouched(true);
+          }
+          setShowCategoryPicker(false);
+        }}
+      />
+
+      <PaymentSourcePickerSheet
         visible={showSourcePicker}
+        sources={paymentSources}
+        selectedSourceId={
+          pickerTarget === 'paste' && parsedPaste ? parsedPaste.paymentSourceId : paymentSourceId
+        }
+        showLastFourInTitle={false}
         onClose={() => setShowSourcePicker(false)}
-        title="Payment Source"
-      >
-        {activeSources.map((src, idx) => (
-          <React.Fragment key={src.id}>
-            {idx > 0 ? <Separator /> : null}
-            <ListRow
-              icon={
-                <BankBadge
-                  name={src.friendlyName}
-                  institutionName={src.institutionName}
-                  sourceType={src.sourceType}
-                />
-              }
-              title={src.friendlyName}
-              subtitle={
-                src.institutionName ??
-                (src.sourceType === 'credit_card'
-                  ? 'Credit Card'
-                  : src.sourceType === 'bank_account' || src.sourceType === 'debit_card'
-                    ? 'Bank Account'
-                    : src.sourceType === 'planned'
-                      ? 'Set aside for future expenses'
-                      : 'Built-in')
-              }
-              rightSlot={
-                src.id === paymentSourceId ? (
-                  <Check size={17} color={palette.primary} />
-                ) : (
-                  <ChevronRight size={16} color={palette.mutedForeground} />
-                )
-              }
-              onPress={() => {
-                setPaymentSourceId(src.id);
-                setCardLastFour(src.lastFourDigits);
-                setShowSourcePicker(false);
-              }}
-            />
-          </React.Fragment>
-        ))}
-      </BottomSheet>
+        onSelect={(src) => {
+          if (pickerTarget === 'paste') {
+            setParsedPaste((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    paymentSourceId: src.id,
+                    paymentSourceName: src.friendlyName,
+                    sourceType: src.sourceType,
+                    cardLastFour: src.lastFourDigits ?? prev.cardLastFour,
+                  }
+                : prev,
+            );
+          } else {
+            setPaymentSourceId(src.id);
+            setCardLastFour(src.lastFourDigits);
+          }
+          setShowSourcePicker(false);
+        }}
+      />
 
       <ConfirmDialog
         visible={confirmDelete}

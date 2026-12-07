@@ -82,6 +82,8 @@ export interface Expense extends BaseEntity {
   merchant: string | null;
   notes: string | null;
   transactionDate: string; // YYYY-MM-DD local calendar date
+  /** Optional ISO 8601 UTC timestamp of when the transaction actually occurred (e.g. SMS receivedAt). */
+  transactionAt?: string | null;
   paymentSourceId: string | null;
   paymentSourceName: string;
   sourceType: PaymentSourceType;
@@ -151,6 +153,8 @@ export interface SmsDraft extends BaseEntity {
   rawCounterparty: string | null;
   accountSuffix: string | null;
   transferDirectionLabel: string | null;
+  /** True once a user manually edits category or payment source inline so rescans preserve their choice. */
+  manuallyEdited?: boolean;
 }
 
 /**
@@ -205,6 +209,7 @@ export const expenseSchema = baseEntitySchema.extend({
   merchant: z.string().trim().max(80).nullable(),
   notes: z.string().trim().max(240).nullable(),
   transactionDate: z.string().regex(DATE_ONLY_REGEX, 'Date must be YYYY-MM-DD'),
+  transactionAt: z.string().trim().min(10).max(40).nullable().optional(),
   paymentSourceId: z.string().trim().min(1).max(64).nullable(),
   paymentSourceName: z.string().trim().min(1).max(60),
   sourceType: z.enum(PAYMENT_SOURCE_TYPES),
@@ -282,6 +287,7 @@ export const smsDraftSchema = baseEntitySchema.extend({
     .regex(/^\d{3,4}$/, 'Account suffix must be 3 or 4 digits')
     .nullable(),
   transferDirectionLabel: z.string().trim().max(120).nullable(),
+  manuallyEdited: z.boolean().optional(),
 });
 
 export const dismissedSmsConfigSchema = baseEntitySchema.extend({

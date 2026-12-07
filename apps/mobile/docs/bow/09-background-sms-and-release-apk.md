@@ -5,12 +5,12 @@
 - **Spec:** [02-expenses.md](../specs/02-expenses.md)
 - **Related ADRs:** [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0005](../../../../docs/adr/0005-on-device-sms-module-and-native-capabilities.md), [ADR-0006](../../../../docs/adr/0006-shared-firestore-sms-review-queue.md)
 - **Created:** 2026-12-07
-- **Last Updated:** 2026-12-07
+- **Last Updated:** 2026-12-08
 
 ## Session Handoff (Resume Here)
 
-- **Last Completed:** Implemented all 4 native enhancements (`RECEIVE_SMS` `BroadcastReceiver` + `Instant` SMS mode & stacked Settings buttons, `expo-clipboard` 1-tap `Source SMS` Copy, monochrome `PT` `notification_icon` reuse, and `expo-build-properties` R8 + `arm64-v8a`), updated `apk-build-sideload.md`, and verified cleanly with `expo prebuild --platform android --clean`, `pnpm verify` (`17/17` suites, `108/108` tests), and `test:rules` (`6/6`).
-- **Next Immediate Step:** Trigger the compact `preview` Android APK build on EAS Cloud (`eas build --platform android --profile preview`), sideload via `adb install -r`, and verify end-to-end on physical Android device before merging PR and closing `BOW-09`.
+- **Last Completed:** Implemented all 4 native enhancements (`RECEIVE_SMS` `BroadcastReceiver` + `Instant` SMS mode & stacked Settings buttons, `expo-clipboard` 1-tap `Source SMS` Copy, monochrome `PT` `notification_icon` reuse, and `expo-build-properties` R8 + `arm64-v8a`), verified on physical Android phone via EAS `development` Dev Client APK, and shipped iterative SMS parser, transaction timestamp (`transactionAt`), inline In Review pickers, top-right Notification Center, Home/Insights UX & Payment Source drill-down, IndusInd Bank support, and SOLID/DRY refactors. Deployed updated `firestore.rules` live (`personal-tracker-7ae26`).
+- **Next Immediate Step:** Trigger the compact `preview` Android release APK build on EAS Cloud (`eas build --platform android --profile preview`), sideload onto physical Android phones, and mark `BOW-09` Done once verified.
 - **Open Blockers / Decisions:** None (`apps/mobile/assets/notification-icon.png` is already committed in the repo).
 
 ## Goal & Definition of Done
@@ -42,6 +42,7 @@ Batch all deferred native Android improvements into a single EAS Cloud build—a
 | 2026-12-07 | `BOW-09` logged in backlog | Pass | Batched all post-`BOW-02` native Android additions into one planned EAS build. |
 | 2026-12-07 | `expo prebuild --platform android --clean --no-install` | Pass | Verified `reactNativeArchitectures=arm64-v8a`, `enableMinifyInReleaseBuilds=true`, `enableShrinkResourcesInReleaseBuilds=true`, `drawable-*/notification_icon.png`, and `personaltracker` scheme. |
 | 2026-12-07 | `pnpm verify` & `pnpm --filter mobile test:rules` | Pass | `tsc --noEmit`, `eslint .` (`0` errors / `0` warnings), Jest (`17/17` suites, `108/108` tests), `gitleaks` (`0` leaks), and Firestore rules (`6/6`). |
+| 2026-12-08 | `pnpm verify` & `pnpm --filter mobile test:rules` | Pass | Post-UI/SMS/Notification Center & SOLID/DRY refactors: `tsc --noEmit`, `eslint .` (`0` errors / `0` warnings), Jest (`18/18` suites, `119/119` tests), `gitleaks` (`0` leaks), and Firestore rules (`6/6`). |
 
 ## Key Decisions & Notes
 

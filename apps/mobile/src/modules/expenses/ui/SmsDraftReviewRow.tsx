@@ -3,14 +3,17 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   Check,
+  ChevronDown,
+  CreditCard,
+  Tag,
   Trash2,
 } from 'lucide-react-native';
 import React from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { AmountText, SwipeableRow, Text } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { formatDisplayDate } from '@/core/utils';
+import { formatDisplayDateTime } from '@/core/utils';
 
 import type { ExpenseType } from '../domain';
 
@@ -37,23 +40,8 @@ export interface SmsDraftReviewRowProps {
   onApprove?: () => void;
   onDelete?: () => void;
   onPress?: () => void;
-}
-
-function formatDateAndTime(dateIso: string, receivedAtIso?: string): string {
-  const fullDate = formatDisplayDate(dateIso); // "07 Dec 2026"
-  if (!receivedAtIso) {
-    return fullDate;
-  }
-  const dt = new Date(receivedAtIso);
-  if (Number.isNaN(dt.getTime())) {
-    return fullDate;
-  }
-  const rawHours = dt.getHours();
-  const period = rawHours >= 12 ? 'PM' : 'AM';
-  const hours12 = rawHours % 12 || 12;
-  const mins = String(dt.getMinutes()).padStart(2, '0');
-  const shortDate = fullDate.replace(/\s+\d{4}$/, ''); // "07 Dec"
-  return `${shortDate}, ${hours12}:${mins} ${period}`;
+  onPressCategory?: () => void;
+  onPressSource?: () => void;
 }
 
 /**
@@ -61,11 +49,8 @@ function formatDateAndTime(dateIso: string, receivedAtIso?: string): string {
  *   - Transactions → In Review
  *   - Add Expense → Paste SMS
  *
- * Shows all 6 fields needed for 1-swipe Approve/Delete without opening Edit:
- *   Left:  Directional icon (red outgoing / green incoming / blue transfer)
- *   Mid 1: Counterparty / Merchant name (goes into Notes)
- *   Mid 2: Category (defaults to Other / Other Income) · Payment Source
- *   Right: Signed Amount over Date & Time (matches TransactionRow)
+ * Shows all fields needed for 1-swipe Approve/Delete without opening the full form,
+ * with inline tappable Category & Payment Source chips for instant quick edits.
  */
 export function SmsDraftReviewRow({
   item,
@@ -74,6 +59,8 @@ export function SmsDraftReviewRow({
   onApprove,
   onDelete,
   onPress,
+  onPressCategory,
+  onPressSource,
 }: SmsDraftReviewRowProps) {
   const { palette } = useTheme();
   const isIncoming = item.type === 'income' || item.type === 'refund';
@@ -83,12 +70,14 @@ export function SmsDraftReviewRow({
 
   const headerTitle = item.merchant?.trim() || item.senderFallback || 'Unknown merchant';
 
-  const resolvedCategoryLabel =
-    item.categoryName?.trim() || (item.type === 'income' ? 'Other Income' : 'Other');
+  const resolvedCategoryLabel = isTransfer
+    ? item.categoryName?.trim() || 'Transfer'
+    : item.categoryName?.trim() || (item.type === 'income' ? 'Other Income' : 'Other');
   const metadataLine = isTransfer
     ? item.transferDirectionLabel?.trim() || sourceLabel
     : `${resolvedCategoryLabel} · ${sourceLabel}`;
-  const dateTimeLabel = formatDateAndTime(item.dateIso, item.receivedAtIso);
+  const dateTimeLabel = formatDisplayDateTime(item.dateIso, item.receivedAtIso);
+  const showInlinePickers = !readOnly && Boolean(onPressCategory || onPressSource);
 
   const rowContent = (
     <View className="min-h-[60px] flex-row items-center gap-2.5 py-2.5">
@@ -111,7 +100,7 @@ export function SmsDraftReviewRow({
         )}
       </View>
 
-      <View className="flex-1 gap-0.5">
+      <View className="flex-1 gap-1">
         <View className="flex-row items-center justify-between gap-2">
           <Text
             variant="body"
@@ -130,15 +119,60 @@ export function SmsDraftReviewRow({
             tone={isIncoming ? 'income' : isTransfer ? 'muted' : 'expense'}
           />
         </View>
+
+        {showInlinePickers ? (
+          <View className="flex-row flex-wrap items-center gap-1.5">
+            {onPressCategory ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Change category (${resolvedCategoryLabel})`}
+                hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                onPress={onPressCategory}
+                className="max-w-[48%] flex-row items-center gap-1 rounded-lg border border-border bg-muted px-2 py-0.5 active:opacity-75"
+              >
+                <Tag size={11} color={palette.mutedForeground} />
+                <Text variant="caption" numberOfLines={1} className="shrink text-foreground">
+                  {resolvedCategoryLabel}
+                </Text>
+                <ChevronDown size={12} color={palette.mutedForeground} />
+              </Pressable>
+            ) : null}
+
+            {onPressSource ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Change payment source (${sourceLabel})`}
+                hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                onPress={onPressSource}
+                className="max-w-[48%] flex-row items-center gap-1 rounded-lg border border-border bg-muted px-2 py-0.5 active:opacity-75"
+              >
+                <CreditCard size={11} color={palette.mutedForeground} />
+                <Text variant="caption" numberOfLines={1} className="shrink text-foreground">
+                  {sourceLabel}
+                </Text>
+                <ChevronDown size={12} color={palette.mutedForeground} />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : (
+          <Text
+            variant="caption"
+            numberOfLines={1}
+            className={isTransfer ? 'text-muted-foreground' : 'text-foreground'}
+          >
+            {metadataLine}
+          </Text>
+        )}
+
         <Text
           variant="caption"
+          tabular
           numberOfLines={1}
-          className={isTransfer ? 'text-muted-foreground' : 'text-foreground'}
+          className={isTransfer ? 'opacity-80' : undefined}
         >
-          {metadataLine}
-        </Text>
-        <Text variant="caption" numberOfLines={1} className={isTransfer ? 'opacity-80' : undefined}>
-          {dateTimeLabel}
+          {showInlinePickers && isTransfer && item.transferDirectionLabel
+            ? `${item.transferDirectionLabel} · ${dateTimeLabel}`
+            : dateTimeLabel}
         </Text>
       </View>
     </View>

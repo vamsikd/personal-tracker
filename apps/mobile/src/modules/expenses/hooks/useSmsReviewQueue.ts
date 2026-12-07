@@ -28,6 +28,7 @@ import { expenseQueryKeys } from './expenseQueryKeys';
 import {
   useExpenseCategories,
   useExpenseSpace,
+  useExpensesRange,
   useMerchantAliases,
   usePaymentSources,
 } from './useExpensesData';
@@ -38,10 +39,12 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const { data: aliases = [] } = useMerchantAliases();
-  const hasAutoScannedRef = useRef(false);
+  const { data: recentExpenses = [] } = useExpensesRange();
+  const autoScannedForUidRef = useRef<string | null>(null);
   const appStateRef = useRef<string>(AppState.currentState ?? 'active');
   const scanMutateRef = useRef<() => void>(() => undefined);
   const isScanningRef = useRef(false);
+  const pendingDraftsRef = useRef<SmsDraft[]>([]);
 
   const isEligible = Boolean(userUid) && canRead && canUseSmsIngestion(permission);
 
@@ -128,18 +131,83 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
     },
   });
 
+  const updateDraftMutation = useMutation({
+    mutationFn: async (updated: SmsDraft) => {
+      await repositories.expenses.upsertSmsDrafts(spaceOwnerUid, [updated]);
+      return updated;
+    },
+    onMutate: async (updated) => {
+      const key = expenseQueryKeys.smsDrafts(spaceOwnerUid);
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<SmsDraft[]>(key);
+      queryClient.setQueryData<SmsDraft[]>(key, (prev) =>
+        prev
+          ? prev.map((d) => (d.smsMessageHash === updated.smsMessageHash ? updated : d))
+          : prev,
+      );
+      return { previous };
+    },
+    onError: (_err, _updated, ctx) => {
+      if (ctx?.previous) {
+        queryClient.setQueryData(expenseQueryKeys.smsDrafts(spaceOwnerUid), ctx.previous);
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.smsDrafts(spaceOwnerUid) });
+    },
+  });
+
   const dismissDraftMutation = useMutation({
-    mutationFn: (smsMessageHash: string) =>
-      repositories.expenses.dismissSmsDraft(
-        spaceOwnerUid,
-        smsMessageHash,
-        userUid,
-        new Date().toISOString(),
-      ),
-    onSuccess: (_void, smsMessageHash) => {
-      queryClient.setQueryData<SmsDraft[]>(
-        expenseQueryKeys.smsDrafts(spaceOwnerUid),
-        (prev) => (prev ? prev.filter((d) => d.smsMessageHash !== smsMessageHash) : prev),
+    mutationFn: async (smsMessageHash: string) => {
+      const nowIso = new Date().toISOString();
+      const liveDrafts = pendingDraftsRef.current;
+      const dismissing = liveDrafts.find((d) => d.smsMessageHash === smsMessageHash);
+
+      // If the user is deleting one duplicate leg of a paired transfer, persist the
+      // surviving leg's `transfer` type + `From → To` label first so it never reverts
+      // back to a normal `expense` once its partner disappears from In Review.
+      const preservedPartners: SmsDraft[] = [];
+      if (dismissing?.type === 'transfer' && dismissing.transferDirectionLabel && canWrite) {
+        const rawDrafts =
+          queryClient.getQueryData<SmsDraft[]>(expenseQueryKeys.smsDrafts(spaceOwnerUid)) ?? [];
+        const rawByHash = new Map(rawDrafts.map((d) => [d.smsMessageHash, d]));
+        for (const candidate of liveDrafts) {
+          if (
+            candidate.smsMessageHash !== smsMessageHash &&
+            candidate.type === 'transfer' &&
+            candidate.amountPaise === dismissing.amountPaise &&
+            candidate.transferDirectionLabel === dismissing.transferDirectionLabel
+          ) {
+            const rawDoc = rawByHash.get(candidate.smsMessageHash);
+            if (
+              rawDoc &&
+              (rawDoc.type !== 'transfer' ||
+                rawDoc.transferDirectionLabel !== candidate.transferDirectionLabel)
+            ) {
+              preservedPartners.push({
+                ...candidate,
+                updatedAt: nowIso,
+              });
+            }
+          }
+        }
+      }
+
+      if (preservedPartners.length > 0) {
+        await repositories.expenses.upsertSmsDrafts(spaceOwnerUid, preservedPartners);
+      }
+
+      await repositories.expenses.dismissSmsDraft(spaceOwnerUid, smsMessageHash, userUid, nowIso);
+      return preservedPartners;
+    },
+    onSuccess: (preservedPartners, smsMessageHash) => {
+      const preservedByHash = new Map(preservedPartners.map((d) => [d.smsMessageHash, d]));
+      queryClient.setQueryData<SmsDraft[]>(expenseQueryKeys.smsDrafts(spaceOwnerUid), (prev) =>
+        prev
+          ? prev
+              .filter((d) => d.smsMessageHash !== smsMessageHash)
+              .map((d) => preservedByHash.get(d.smsMessageHash) ?? d)
+          : prev,
       );
       void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.smsDrafts(spaceOwnerUid) });
     },
@@ -167,8 +235,12 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
         categories,
       }),
     );
-    return detectPairedTransfers(reconciled);
-  }, [aliases, categories, draftsQuery.data, paymentSources]);
+    return detectPairedTransfers(reconciled, recentExpenses);
+  }, [aliases, categories, draftsQuery.data, paymentSources, recentExpenses]);
+
+  useEffect(() => {
+    pendingDraftsRef.current = pendingDrafts;
+  }, [pendingDrafts]);
 
   const autoScanEnabled = scanMode === 'on_open' || scanMode === 'instant';
 
@@ -178,16 +250,16 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
       !isEligible ||
       !isSmsIngestionSupported() ||
       !autoScanEnabled ||
-      hasAutoScannedRef.current
+      autoScannedForUidRef.current === userUid
     ) {
       return;
     }
-    hasAutoScannedRef.current = true;
+    autoScannedForUidRef.current = userUid;
     const status = getSmsPermissionStatus();
     if (status === 'granted') {
       scanMutateRef.current();
     }
-  }, [autoScanEnabled, isEligible, options.enableAutoScan]);
+  }, [autoScanEnabled, isEligible, options.enableAutoScan, userUid]);
 
   useEffect(() => {
     if (!options.enableAutoScan || !isEligible || !isSmsIngestionSupported() || !autoScanEnabled) {
@@ -262,6 +334,7 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
     setScanMode: (mode: SmsScanMode) => setModeMutation.mutateAsync(mode),
     approveDraft: (args: { smsMessageHash: string; expense: Expense }) =>
       approveDraftMutation.mutateAsync(args),
+    updateDraft: (draft: SmsDraft) => updateDraftMutation.mutateAsync(draft),
     dismissDraft: (smsMessageHash: string) => dismissDraftMutation.mutateAsync(smsMessageHash),
     computeSmsHashAndCheckDuplicate: async (
       normalizedSms: string,

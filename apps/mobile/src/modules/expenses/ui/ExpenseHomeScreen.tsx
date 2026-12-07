@@ -1,12 +1,12 @@
 import { useRouter } from 'expo-router';
 import {
   ArrowDownLeft,
-  ArrowUpRight,
   ChevronRight,
-  MessageSquareText,
+  CreditCard,
+  Gauge,
+  PieChart,
   PiggyBank,
   Receipt,
-  SlidersHorizontal,
   Wallet,
 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
@@ -23,19 +23,26 @@ import {
   Text,
 } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { formatPaise } from '@/core/utils';
+import { formatDisplayDateTime, formatPaise } from '@/core/utils';
 
-import { buildMonthWindow, computeMonthlySummary } from '../domain';
+import {
+  buildMonthWindow,
+  computeLatestByPaymentSource,
+  computeMonthlySummary,
+  computeSafeToSpendPerDayPaise,
+} from '../domain';
 import {
   useBudgetConfig,
   useExpenseCategories,
   useExpenseSpace,
   useExpensesRange,
+  usePaymentSources,
   useSmsReviewQueue,
 } from '../hooks';
 
+import { BankBadge } from './BankBadge';
 import { BudgetRing } from './BudgetRing';
-import { CategoryBadge, getBudgetStatusColor } from './categoryVisuals';
+import { CategorySpendRow } from './CategorySpendRow';
 import { MonthSwitcher } from './MonthSwitcher';
 import { TransactionRow } from './TransactionRow';
 
@@ -52,7 +59,9 @@ export function ExpenseHomeScreen() {
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
 
   const expensesQuery = useExpensesRange(selectedMonth.startDate, selectedMonth.endDate);
+  const allExpensesQuery = useExpensesRange();
   const { categories } = useExpenseCategories();
+  const { paymentSources } = usePaymentSources();
   const budgetsQuery = useBudgetConfig();
   const smsQueue = useSmsReviewQueue({ enableAutoScan: true });
 
@@ -74,6 +83,21 @@ export function ExpenseHomeScreen() {
   const recentTransactions = useMemo(
     () => (expensesQuery.data ?? []).slice(0, 5),
     [expensesQuery.data],
+  );
+
+  const latestBySource = useMemo(
+    () => computeLatestByPaymentSource(paymentSources, allExpensesQuery.data ?? []),
+    [allExpensesQuery.data, paymentSources],
+  );
+
+  const safeToSpendPerDayPaise = useMemo(
+    () => computeSafeToSpendPerDayPaise(summary.remainingBudgetPaise, selectedMonth, now),
+    [now, selectedMonth, summary.remainingBudgetPaise],
+  );
+
+  const categoryBudgetById = useMemo(
+    () => new Map(summary.categoryBudgets.map((b) => [b.categoryId, b])),
+    [summary.categoryBudgets],
   );
 
   if (!canRead) {
@@ -100,6 +124,7 @@ export function ExpenseHomeScreen() {
             refreshing={expensesQuery.isRefetching}
             onRefresh={() => {
               void expensesQuery.refetch();
+              void allExpensesQuery.refetch();
               void budgetsQuery.refetch();
             }}
             tintColor={palette.primary}
@@ -128,17 +153,31 @@ export function ExpenseHomeScreen() {
             }
             className="flex-row items-center gap-3 rounded-2xl border border-primary-soft-border bg-primary-soft px-3.5 py-3 active:opacity-80"
           >
-            <View className="h-9 w-9 items-center justify-center rounded-xl bg-primary">
-              <MessageSquareText size={17} color={palette.primaryForeground} />
+            <View
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 21,
+                backgroundColor: palette.primary,
+              }}
+              className="items-center justify-center"
+            >
+              <Text
+                tabular
+                style={{ color: palette.primaryForeground }}
+                className="text-[18px] font-bold leading-5"
+              >
+                {smsQueue.pendingCount > 99 ? '99+' : smsQueue.pendingCount}
+              </Text>
             </View>
             <View className="flex-1 gap-0.5">
-              <Text variant="body" className="font-semibold text-foreground">
-                {`${smsQueue.pendingCount} ${smsQueue.pendingCount === 1 ? 'transaction' : 'transactions'} to review`}
+              <Text variant="body" numberOfLines={1} className="font-semibold text-foreground">
+                {smsQueue.pendingCount === 1 ? 'Transaction to Review' : 'Transactions to Review'}
               </Text>
-              <Text variant="caption">
+              <Text variant="caption" numberOfLines={1}>
                 {canWrite
-                  ? 'Tap to approve, edit, or dismiss shared SMS drafts'
-                  : 'Tap to view pending bank SMS drafts'}
+                  ? 'Tap to approve, edit, or dismiss'
+                  : 'Tap to view pending transactions'}
               </Text>
             </View>
             <ChevronRight size={18} color={palette.primary} />
@@ -163,7 +202,7 @@ export function ExpenseHomeScreen() {
           </>
         ) : (
           <>
-            <Card className="gap-3.5">
+            <Card className="gap-2.5 p-3.5">
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Monthly budget overview"
@@ -187,9 +226,12 @@ export function ExpenseHomeScreen() {
 
                   {summary.monthlyLimitPaise !== null ? (
                     <>
-                      <View className="flex-row items-baseline gap-1.5">
-                        <AmountText paise={summary.netExpensePaise} round size="lg" sign="none" />
-                        <Text variant="caption" tabular className="font-normal">
+                      <View className="flex-row flex-wrap items-baseline gap-1.5">
+                        <AmountText paise={summary.netExpensePaise} round size="hero" sign="none" />
+                        <Text
+                          tabular
+                          className="text-[15px] font-medium leading-6 text-muted-foreground"
+                        >
                           / {formatPaise(summary.monthlyLimitPaise, { round: true, spaced: true })}
                         </Text>
                       </View>
@@ -218,112 +260,60 @@ export function ExpenseHomeScreen() {
                 </View>
               </Pressable>
 
-              <Separator />
-
               <View className="flex-row gap-2">
-                <View className="flex-1 gap-1 rounded-xl bg-muted px-2.5 py-2">
-                  <View className="flex-row items-center gap-1">
-                    <ArrowUpRight size={13} color={palette.destructive} />
-                    <Text variant="caption">Expenses</Text>
-                  </View>
-                  <AmountText paise={summary.netExpensePaise} round sign="none" />
-                </View>
-
-                <View className="flex-1 gap-1 rounded-xl bg-muted px-2.5 py-2">
+                <View className="flex-1 gap-0.5 rounded-xl bg-muted px-2.5 py-2">
                   <View className="flex-row items-center gap-1">
                     <ArrowDownLeft size={13} color={palette.success} />
-                    <Text variant="caption">Income</Text>
+                    <Text variant="caption" numberOfLines={1}>
+                      Income
+                    </Text>
                   </View>
-                  <AmountText paise={summary.totalIncomePaise} round sign="none" />
+                  <AmountText paise={summary.totalIncomePaise} abbreviate size="md" sign="none" />
                 </View>
 
-                <View className="flex-1 gap-1 rounded-xl bg-muted px-2.5 py-2">
+                <View className="flex-1 gap-0.5 rounded-xl bg-muted px-2.5 py-2">
                   <View className="flex-row items-center gap-1">
                     <PiggyBank size={13} color={palette.primary} />
-                    <Text variant="caption">Savings</Text>
+                    <Text variant="caption" numberOfLines={1}>
+                      Savings
+                    </Text>
                   </View>
                   <AmountText
                     paise={summary.savingsPaise}
-                    round
+                    abbreviate
+                    size="md"
                     tone={summary.savingsPaise < 0 ? 'destructive' : 'default'}
                   />
                 </View>
+
+                <View className="flex-1 gap-0.5 rounded-xl bg-muted px-2.5 py-2">
+                  <View className="flex-row items-center gap-1">
+                    <Gauge size={13} color={palette.warning} />
+                    <Text variant="caption" numberOfLines={1}>
+                      Safe Spend
+                    </Text>
+                  </View>
+                  {safeToSpendPerDayPaise !== null ? (
+                    <View className="flex-row items-baseline gap-0.5">
+                      <AmountText
+                        paise={safeToSpendPerDayPaise}
+                        abbreviate
+                        size="md"
+                        sign="none"
+                        tone={(summary.remainingBudgetPaise ?? 0) < 0 ? 'destructive' : 'default'}
+                      />
+                      <Text className="text-[12px] font-medium leading-5 text-muted-foreground">
+                        /day
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text variant="caption" className="text-[15px] leading-6">
+                      —
+                    </Text>
+                  )}
+                </View>
               </View>
             </Card>
-
-            <SectionCard
-              title="Category Budgets"
-              icon={<SlidersHorizontal size={16} color={palette.primary} />}
-              compact
-              rightSlot={
-                canWrite ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => router.push('/expenses/budgets')}
-                    className="py-1 active:opacity-75"
-                  >
-                    <Text variant="caption" className="font-medium text-primary">
-                      {summary.categoryBudgets.length > 0 ? 'Manage' : 'Set limits'}
-                    </Text>
-                  </Pressable>
-                ) : undefined
-              }
-            >
-              {summary.categoryBudgets.length === 0 ? (
-                <Text variant="caption">
-                  No category limits configured yet. Set monthly category budgets to track spending
-                  warnings here.
-                </Text>
-              ) : (
-                <View className="gap-3 pt-1">
-                  {summary.categoryBudgets.slice(0, 5).map((item) => {
-                    const barPct = Math.min(100, Math.max(0, item.utilizationPct));
-                    const barColor = getBudgetStatusColor(item.status, palette);
-                    return (
-                      <View key={item.categoryId} className="gap-1.5">
-                        <View className="flex-row items-center gap-2.5">
-                          <CategoryBadge
-                            icon={item.icon}
-                            colorToken={item.colorToken}
-                            size="sm"
-                          />
-                          <View className="flex-1">
-                            <View className="flex-row items-center justify-between gap-2">
-                              <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
-                                {item.categoryName}
-                              </Text>
-                              <Text variant="caption" tabular className="font-medium text-foreground">
-                                {formatPaise(item.spentPaise, { round: true, spaced: true })}{' '}
-                                <Text variant="caption" tabular>
-                                  / {formatPaise(item.limitPaise, { round: true, spaced: true })}
-                                </Text>
-                              </Text>
-                              <Text
-                                variant="caption"
-                                tabular
-                                className="w-10 text-right font-semibold"
-                                style={{ color: barColor }}
-                              >
-                                {`${item.utilizationPct}%`}
-                              </Text>
-                            </View>
-                            <View className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-muted">
-                              <View
-                                style={{
-                                  width: `${barPct}%`,
-                                  backgroundColor: barColor,
-                                }}
-                                className="h-full rounded-full"
-                              />
-                            </View>
-                          </View>
-                        </View>
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
-            </SectionCard>
 
             <SectionCard
               title="Recent Transactions"
@@ -333,7 +323,12 @@ export function ExpenseHomeScreen() {
                 recentTransactions.length > 0 ? (
                   <Pressable
                     accessibilityRole="button"
-                    onPress={() => router.push('/(tabs)/transactions')}
+                    onPress={() =>
+                      router.navigate({
+                        pathname: '/(tabs)/transactions',
+                        params: { tab: 'transactions', ts: String(Date.now()) },
+                      })
+                    }
                     className="py-1 active:opacity-75"
                   >
                     <Text variant="caption" className="font-medium text-primary">
@@ -374,6 +369,163 @@ export function ExpenseHomeScreen() {
                 </View>
               )}
             </SectionCard>
+
+            <SectionCard
+              title="Top Categories"
+              icon={<PieChart size={16} color={palette.primary} />}
+              compact
+              rightSlot={
+                summary.categoryBreakdown.length > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      router.navigate({
+                        pathname: '/(tabs)/insights',
+                        params: { tab: 'categories', ts: String(Date.now()) },
+                      })
+                    }
+                    className="py-1 active:opacity-75"
+                  >
+                    <Text variant="caption" className="font-medium text-primary">
+                      View All
+                    </Text>
+                  </Pressable>
+                ) : undefined
+              }
+            >
+              {summary.categoryBreakdown.length === 0 ? (
+                <Text variant="caption">
+                  No spending recorded in {selectedMonth.fullLabel} yet.
+                </Text>
+              ) : (
+                <View className="gap-3 pt-1">
+                  {summary.categoryBreakdown.slice(0, 5).map((item) => {
+                    const budget = categoryBudgetById.get(item.categoryId);
+                    return (
+                      <Pressable
+                        key={item.categoryId}
+                        accessibilityRole="button"
+                        accessibilityLabel={`View ${item.categoryName} breakdown`}
+                        onPress={() =>
+                          router.navigate({
+                            pathname: '/(tabs)/insights',
+                            params: {
+                              tab: 'categories',
+                              categoryId: item.categoryId,
+                              ts: String(Date.now()),
+                            },
+                          })
+                        }
+                        className="active:opacity-75"
+                      >
+                        <CategorySpendRow
+                          item={item}
+                          budget={budget}
+                          totalSpendPaise={summary.grossExpensePaise}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+            </SectionCard>
+
+            {latestBySource.length > 0 ? (
+              <SectionCard
+                title="Payment Sources"
+                subtitle="Latest transaction"
+                icon={<CreditCard size={16} color={palette.primary} />}
+                compact
+                rightSlot={
+                  canWrite ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => router.push('/expenses/payment-sources')}
+                      className="py-1 active:opacity-75"
+                    >
+                      <Text variant="caption" className="font-medium text-primary">
+                        Manage
+                      </Text>
+                    </Pressable>
+                  ) : undefined
+                }
+              >
+                <View>
+                  {latestBySource.map(({ source, latestExpense }, index) => {
+                    const isIncoming =
+                      latestExpense.type === 'income' || latestExpense.type === 'refund';
+                    const isTransfer = latestExpense.type === 'transfer';
+                    const latestLabel =
+                      latestExpense.merchant?.trim() ||
+                      latestExpense.notes?.trim() ||
+                      categoryById.get(latestExpense.categoryId)?.name ||
+                      latestExpense.categoryName;
+
+                    return (
+                      <React.Fragment key={source.id}>
+                        {index > 0 ? <Separator /> : null}
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Open latest ${source.friendlyName} transaction`}
+                          onPress={() =>
+                            router.push({
+                              pathname: '/expenses/entry',
+                              params: { id: latestExpense.id },
+                            })
+                          }
+                          className="active:opacity-75"
+                        >
+                          <View className="min-h-[54px] flex-row items-center gap-3 py-2">
+                            <BankBadge
+                              name={source.friendlyName}
+                              institutionName={source.institutionName}
+                              sourceType={source.sourceType}
+                              size="md"
+                            />
+                            <View className="flex-1 gap-0.5">
+                              <View className="flex-row items-center gap-1.5">
+                                <Text
+                                  variant="body"
+                                  numberOfLines={1}
+                                  className="shrink font-medium"
+                                >
+                                  {source.friendlyName}
+                                </Text>
+                                {source.lastFourDigits ? (
+                                  <Text
+                                    variant="caption"
+                                    tabular
+                                    className="text-muted-foreground"
+                                  >
+                                    {`··${source.lastFourDigits}`}
+                                  </Text>
+                                ) : null}
+                              </View>
+                              <Text variant="caption" numberOfLines={1} className="uppercase">
+                                {latestLabel}
+                              </Text>
+                            </View>
+                            <View className="items-end gap-0.5">
+                              <AmountText
+                                paise={latestExpense.amountPaise}
+                                sign={isIncoming ? 'plus' : isTransfer ? 'none' : 'minus'}
+                                tone={isIncoming ? 'income' : isTransfer ? 'muted' : 'expense'}
+                              />
+                              <Text variant="caption" tabular>
+                                {formatDisplayDateTime(
+                                  latestExpense.transactionDate,
+                                  latestExpense.transactionAt ?? latestExpense.createdAt,
+                                )}
+                              </Text>
+                            </View>
+                          </View>
+                        </Pressable>
+                      </React.Fragment>
+                    );
+                  })}
+                </View>
+              </SectionCard>
+            ) : null}
           </>
         )}
       </ScrollView>
