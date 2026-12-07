@@ -6,6 +6,7 @@ import {
   canUseSmsIngestion,
   getSmsPermissionStatus,
   readSmsInboxSince,
+  setBackgroundSmsAlertsEnabled,
 } from '@/core/sms';
 
 import {
@@ -53,7 +54,10 @@ async function readPrefs(uid: string): Promise<StoredSmsDevicePrefs> {
     }
     const parsed = JSON.parse(raw) as Partial<StoredSmsDevicePrefs>;
     const scanMode: SmsScanMode =
-      parsed.scanMode === 'off' || parsed.scanMode === 'manual' || parsed.scanMode === 'on_open'
+      parsed.scanMode === 'off' ||
+      parsed.scanMode === 'manual' ||
+      parsed.scanMode === 'on_open' ||
+      parsed.scanMode === 'instant'
         ? parsed.scanMode
         : 'manual';
     return {
@@ -92,6 +96,7 @@ export const localSmsQueueRepository = {
     lastScannedAtMs: number | null;
   }> {
     const prefs = await readPrefs(uid);
+    setBackgroundSmsAlertsEnabled(prefs.scanMode === 'instant');
     return {
       scanMode: prefs.scanMode,
       lastScannedAtMs: prefs.lastScannedAtMs,
@@ -101,6 +106,7 @@ export const localSmsQueueRepository = {
   async setScanMode(uid: string, scanMode: SmsScanMode): Promise<SmsScanMode> {
     const prefs = await readPrefs(uid);
     await writePrefs(uid, { ...prefs, scanMode });
+    setBackgroundSmsAlertsEnabled(scanMode === 'instant');
     return scanMode;
   },
 

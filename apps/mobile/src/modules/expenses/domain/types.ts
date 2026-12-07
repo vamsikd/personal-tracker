@@ -69,7 +69,7 @@ export const CATEGORY_COLOR_TOKENS = [
 ] as const;
 export type CategoryColorToken = (typeof CATEGORY_COLOR_TOKENS)[number];
 
-export const SMS_SCAN_MODES = ['off', 'manual', 'on_open'] as const;
+export const SMS_SCAN_MODES = ['off', 'manual', 'on_open', 'instant'] as const;
 export type SmsScanMode = (typeof SMS_SCAN_MODES)[number];
 
 export const DISMISSED_SMS_MAX_HASHES = 500;

@@ -6,6 +6,7 @@ import {
   Settings,
   ShieldCheck,
   Smartphone,
+  Zap,
 } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { AppState, Linking, ScrollView, View } from 'react-native';
@@ -24,8 +25,10 @@ import {
 } from '@/components/ui';
 import {
   getSmsPermissionStatus,
+  getSmsReceivePermissionStatus,
   isSmsIngestionSupported,
   requestSmsReadPermission,
+  requestSmsReceivePermission,
   type SmsPermissionStatus,
 } from '@/core/sms';
 import { useTheme } from '@/core/theme';
@@ -108,6 +111,43 @@ export function SmsSettingsScreen() {
     }
   };
 
+  const handleSelectScanMode = async (mode: Exclude<SmsScanMode, 'off'>) => {
+    setStatusMessage(null);
+    setToggleError(null);
+
+    if (mode === 'instant' && getSmsReceivePermissionStatus() !== 'granted') {
+      setToggleBusy(true);
+      try {
+        const receiveStatus = await requestSmsReceivePermission(permission);
+        if (receiveStatus !== 'granted') {
+          setPermissionBlocked(true);
+          setToggleError(
+            'Instant SMS alerts need Android SMS permission. Open Android Settings → Permissions → SMS → Allow.',
+          );
+          return;
+        }
+      } catch (err) {
+        setToggleError(err instanceof Error ? err.message : 'Could not enable Instant SMS mode.');
+        return;
+      } finally {
+        setToggleBusy(false);
+      }
+    }
+
+    try {
+      await smsQueue.setScanMode(mode);
+    } catch (err) {
+      setToggleError(err instanceof Error ? err.message : 'Unable to update SMS scan mode.');
+    }
+  };
+
+  const activeScanMode: Exclude<SmsScanMode, 'off'> =
+    smsQueue.scanMode === 'instant'
+      ? 'instant'
+      : smsQueue.scanMode === 'on_open'
+        ? 'on_open'
+        : 'manual';
+
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
       <ScreenHeader
@@ -183,8 +223,8 @@ export function SmsSettingsScreen() {
                 </Text>
                 <SegmentedControl<Exclude<SmsScanMode, 'off'>>
                   accessibilityLabel="SMS scan frequency"
-                  value={smsQueue.scanMode === 'on_open' ? 'on_open' : 'manual'}
-                  onChange={(mode) => void smsQueue.setScanMode(mode)}
+                  value={activeScanMode}
+                  onChange={(mode) => void handleSelectScanMode(mode)}
                   options={[
                     {
                       value: 'manual',
@@ -198,9 +238,19 @@ export function SmsSettingsScreen() {
                     },
                     {
                       value: 'on_open',
-                      label: 'On App Open',
+                      label: 'On Open',
                       renderIcon: (selected) => (
                         <Smartphone
+                          size={15}
+                          color={selected ? palette.primary : palette.mutedForeground}
+                        />
+                      ),
+                    },
+                    {
+                      value: 'instant',
+                      label: 'Instant',
+                      renderIcon: (selected) => (
+                        <Zap
                           size={15}
                           color={selected ? palette.primary : palette.mutedForeground}
                         />
@@ -209,40 +259,38 @@ export function SmsSettingsScreen() {
                   ]}
                 />
                 <Text variant="caption">
-                  {smsQueue.scanMode === 'on_open'
-                    ? 'Checks recent bank SMS locally when you open Expense Tracker.'
-                    : 'Only scans when you tap Scan Inbox Now.'}
+                  {activeScanMode === 'instant'
+                    ? 'Detects incoming bank SMS in real time and alerts you immediately.'
+                    : activeScanMode === 'on_open'
+                      ? 'Checks recent bank SMS locally when you open Expense Tracker.'
+                      : 'Only scans when you tap Scan Inbox Now.'}
                 </Text>
               </View>
 
-              <View className="flex-row gap-2 pt-1">
-                <View className="flex-1">
+              <View className="gap-2 pt-1">
+                <Button
+                  label={smsQueue.isScanning ? 'Scanning...' : 'Scan Inbox Now'}
+                  variant="secondary"
+                  loading={smsQueue.isScanning}
+                  leftIcon={<RefreshCw size={15} color={palette.secondaryForeground} />}
+                  onPress={() =>
+                    void smsQueue.scanNow().then((res) => {
+                      setStatusMessage(
+                        res.addedCount > 0
+                          ? `Added ${res.addedCount} draft(s) to Transactions → In Review.`
+                          : 'No new bank transactions found.',
+                      );
+                    })
+                  }
+                />
+                {smsQueue.pendingCount > 0 ? (
                   <Button
-                    label={smsQueue.isScanning ? 'Scanning...' : 'Scan Inbox Now'}
-                    variant="secondary"
-                    loading={smsQueue.isScanning}
-                    leftIcon={<RefreshCw size={15} color={palette.secondaryForeground} />}
+                    label={`In Review (${smsQueue.pendingCount})`}
+                    leftIcon={<MessageSquareText size={15} color={palette.primaryForeground} />}
                     onPress={() =>
-                      void smsQueue.scanNow().then((res) => {
-                        setStatusMessage(
-                          res.addedCount > 0
-                            ? `Added ${res.addedCount} draft(s) to Transactions → In Review.`
-                            : 'No new bank transactions found.',
-                        );
-                      })
+                      router.push({ pathname: '/(tabs)/transactions', params: { tab: 'review' } })
                     }
                   />
-                </View>
-                {smsQueue.pendingCount > 0 ? (
-                  <View className="flex-1">
-                    <Button
-                      label={`In Review (${smsQueue.pendingCount})`}
-                      leftIcon={<MessageSquareText size={15} color={palette.primaryForeground} />}
-                      onPress={() =>
-                        router.push({ pathname: '/(tabs)/transactions', params: { tab: 'review' } })
-                      }
-                    />
-                  </View>
                 ) : null}
               </View>
             </>

@@ -1,3 +1,4 @@
+export { copyTextToClipboard } from './clipboard';
 export { cn } from './cn';
 export {
   type FormatPaiseOptions,

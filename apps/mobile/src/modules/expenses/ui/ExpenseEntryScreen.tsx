@@ -9,13 +9,14 @@ import {
   CheckCircle2,
   ChevronRight,
   ClipboardPaste,
+  Copy,
   MessageSquareText,
   Pencil,
   RotateCcw,
   Sparkles,
   X,
 } from 'lucide-react-native';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -44,7 +45,13 @@ import {
   Toggle,
 } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { formatDisplayDate, formatPaise, generateId, rupeesToPaise } from '@/core/utils';
+import {
+  copyTextToClipboard,
+  formatDisplayDate,
+  formatPaise,
+  generateId,
+  rupeesToPaise,
+} from '@/core/utils';
 
 import {
   type EntryMethod,
@@ -238,6 +245,35 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [showSourcePicker, setShowSourcePicker] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [copiedSourceSms, setCopiedSourceSms] = useState(false);
+  const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopySourceSms = async () => {
+    const text = sourceSmsInput.trim();
+    if (!text) {
+      return;
+    }
+    const ok = await copyTextToClipboard(text);
+    if (!ok) {
+      return;
+    }
+    setCopiedSourceSms(true);
+    if (copyFeedbackTimerRef.current) {
+      clearTimeout(copyFeedbackTimerRef.current);
+    }
+    copyFeedbackTimerRef.current = setTimeout(() => {
+      setCopiedSourceSms(false);
+      copyFeedbackTimerRef.current = null;
+    }, 1800);
+  };
 
   const [pastedSms, setPastedSms] = useState('');
   const [parsedPaste, setParsedPaste] = useState<ParsedSmsTransaction | null>(null);
@@ -839,14 +875,41 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                   ) : null}
                   {sourceSmsInput.trim().length > 0 ? (
                     <View className="gap-1">
-                      <View className="flex-row items-center gap-1">
-                        <Text variant="caption" className="font-medium">
-                          Source SMS
-                        </Text>
-                        <InfoTip
-                          title="Source SMS"
-                          message="Read-only original bank SMS text attached for quick reference. Auto-filled when approving from In Review or Paste SMS, and visible to members in a shared space."
-                        />
+                      <View className="flex-row items-center justify-between gap-2">
+                        <View className="flex-row items-center gap-1">
+                          <Text variant="caption" className="font-medium">
+                            Source SMS
+                          </Text>
+                          <InfoTip
+                            title="Source SMS"
+                            message="Read-only original bank SMS text attached for quick reference. Auto-filled when approving from In Review or Paste SMS, and visible to members in a shared space."
+                          />
+                        </View>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={copiedSourceSms ? 'Source SMS copied' : 'Copy Source SMS'}
+                          hitSlop={10}
+                          onPress={() => {
+                            void handleCopySourceSms();
+                          }}
+                          className="flex-row items-center gap-1 rounded-lg px-2 py-1 active:opacity-70"
+                        >
+                          {copiedSourceSms ? (
+                            <>
+                              <Check size={14} color={palette.success} />
+                              <Text variant="caption" className="font-medium text-success">
+                                Copied
+                              </Text>
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={14} color={palette.mutedForeground} />
+                              <Text variant="caption" className="text-muted-foreground">
+                                Copy
+                              </Text>
+                            </>
+                          )}
+                        </Pressable>
                       </View>
                       <View className="rounded-xl border border-border bg-muted/60 px-3 py-2.5">
                         <Text

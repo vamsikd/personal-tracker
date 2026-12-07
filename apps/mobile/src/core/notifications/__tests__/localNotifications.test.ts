@@ -19,6 +19,10 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   setItem: jest.fn(),
 }));
 
+jest.mock('@/core/sms', () => ({
+  syncNativeSmsNotificationsEnabled: jest.fn(),
+}));
+
 jest.mock('expo-notifications', () => ({
   PermissionStatus: {
     GRANTED: 'granted',
@@ -51,6 +55,12 @@ describe('localNotifications core wrapper', () => {
     resetNotificationConfigurationForTests();
     mockedStorageGet.mockResolvedValue(null);
     mockedStorageSet.mockResolvedValue();
+    mockedGetPerms.mockResolvedValue({
+      status: Notifications.PermissionStatus.UNDETERMINED,
+      granted: false,
+      canAskAgain: true,
+      expires: 'never',
+    });
     Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
   });
 

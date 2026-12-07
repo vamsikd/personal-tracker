@@ -34,6 +34,16 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         faceIDPermission: 'Allow Personal Tracker to unlock with biometrics.',
       },
     ],
+    [
+      'expo-build-properties',
+      {
+        android: {
+          enableMinifyInReleaseBuilds: true,
+          enableShrinkResourcesInReleaseBuilds: true,
+          buildArchs: ['arm64-v8a'],
+        },
+      },
+    ],
     './plugins/withFirebaseBom',
     '@react-native-firebase/app',
     '@react-native-firebase/auth',

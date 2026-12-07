@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef } from 'react';
+import { AppState } from 'react-native';
 
 import { repositories } from '@/core/di';
 import {
@@ -11,6 +12,7 @@ import {
   canUseSmsIngestion,
   getSmsPermissionStatus,
   isSmsIngestionSupported,
+  subscribeToIncomingBankSms,
 } from '@/core/sms';
 
 import {
@@ -37,6 +39,9 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
   const { paymentSources } = usePaymentSources();
   const { data: aliases = [] } = useMerchantAliases();
   const hasAutoScannedRef = useRef(false);
+  const appStateRef = useRef<string>(AppState.currentState ?? 'active');
+  const scanMutateRef = useRef<() => void>(() => undefined);
+  const isScanningRef = useRef(false);
 
   const isEligible = Boolean(userUid) && canRead && canUseSmsIngestion(permission);
 
@@ -142,6 +147,13 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
 
   const scanMode = devicePrefsQuery.data?.scanMode ?? 'manual';
 
+  useEffect(() => {
+    scanMutateRef.current = () => {
+      scanMutation.mutate();
+    };
+    isScanningRef.current = scanMutation.isPending;
+  }, [scanMutation]);
+
   const pendingDrafts = useMemo(() => {
     const rawDrafts = draftsQuery.data ?? [];
     if (rawDrafts.length === 0) {
@@ -158,12 +170,14 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
     return detectPairedTransfers(reconciled);
   }, [aliases, categories, draftsQuery.data, paymentSources]);
 
+  const autoScanEnabled = scanMode === 'on_open' || scanMode === 'instant';
+
   useEffect(() => {
     if (
       !options.enableAutoScan ||
       !isEligible ||
       !isSmsIngestionSupported() ||
-      scanMode !== 'on_open' ||
+      !autoScanEnabled ||
       hasAutoScannedRef.current
     ) {
       return;
@@ -171,9 +185,65 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
     hasAutoScannedRef.current = true;
     const status = getSmsPermissionStatus();
     if (status === 'granted') {
-      scanMutation.mutate();
+      scanMutateRef.current();
     }
-  }, [isEligible, options.enableAutoScan, scanMode, scanMutation]);
+  }, [autoScanEnabled, isEligible, options.enableAutoScan]);
+
+  useEffect(() => {
+    if (!options.enableAutoScan || !isEligible || !isSmsIngestionSupported() || !autoScanEnabled) {
+      return;
+    }
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+      if (
+        prevState === 'background' &&
+        nextState === 'active' &&
+        !isScanningRef.current &&
+        getSmsPermissionStatus() === 'granted'
+      ) {
+        scanMutateRef.current();
+      }
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, [autoScanEnabled, isEligible, options.enableAutoScan]);
+
+  useEffect(() => {
+    if (
+      !options.enableAutoScan ||
+      !isEligible ||
+      !isSmsIngestionSupported() ||
+      scanMode !== 'instant'
+    ) {
+      return;
+    }
+
+    let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const unsubscribe = subscribeToIncomingBankSms(() => {
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+      }
+      // Wait briefly so Android's SMS provider finishes committing the new message to Inbox.
+      pendingTimer = setTimeout(() => {
+        pendingTimer = null;
+        if (!isScanningRef.current && getSmsPermissionStatus() === 'granted') {
+          scanMutateRef.current();
+        }
+      }, 1200);
+    });
+
+    return () => {
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+      }
+      unsubscribe();
+    };
+  }, [isEligible, options.enableAutoScan, scanMode]);
 
   return {
     isEligible,

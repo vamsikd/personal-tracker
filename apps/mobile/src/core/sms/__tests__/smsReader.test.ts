@@ -1,27 +1,44 @@
 import { PermissionsAndroid, Platform } from 'react-native';
 
 import {
+  addNativeBankSmsReceivedListener,
   hasNativeReadSmsPermission,
+  hasNativeReceiveSmsPermission,
   isSmsReaderNativeAvailable,
   readNativeSmsInboxSince,
+  setNativeBackgroundSmsAlertsEnabled,
+  setNativeNotificationsEnabled,
 } from '../../../../modules/sms-reader';
 import {
   canUseSmsIngestion,
   getSmsPermissionStatus,
+  getSmsReceivePermissionStatus,
   isSmsIngestionSupported,
   readSmsInboxSince,
   requestSmsReadPermission,
+  requestSmsReceivePermission,
+  setBackgroundSmsAlertsEnabled,
+  subscribeToIncomingBankSms,
+  syncNativeSmsNotificationsEnabled,
 } from '../smsReader';
 
 jest.mock('../../../../modules/sms-reader', () => ({
   isSmsReaderNativeAvailable: jest.fn(),
   hasNativeReadSmsPermission: jest.fn(),
+  hasNativeReceiveSmsPermission: jest.fn(),
   readNativeSmsInboxSince: jest.fn(),
+  setNativeBackgroundSmsAlertsEnabled: jest.fn(),
+  setNativeNotificationsEnabled: jest.fn(),
+  addNativeBankSmsReceivedListener: jest.fn(),
 }));
 
 const mockedNativeAvailable = jest.mocked(isSmsReaderNativeAvailable);
 const mockedHasPermission = jest.mocked(hasNativeReadSmsPermission);
+const mockedHasReceivePermission = jest.mocked(hasNativeReceiveSmsPermission);
 const mockedReadNative = jest.mocked(readNativeSmsInboxSince);
+const mockedSetBgAlerts = jest.mocked(setNativeBackgroundSmsAlertsEnabled);
+const mockedSetNativeNotifs = jest.mocked(setNativeNotificationsEnabled);
+const mockedAddListener = jest.mocked(addNativeBankSmsReceivedListener);
 
 describe('smsReader core wrapper', () => {
   const originalOS = Platform.OS;
@@ -31,7 +48,9 @@ describe('smsReader core wrapper', () => {
     Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
     mockedNativeAvailable.mockReturnValue(true);
     mockedHasPermission.mockReturnValue(true);
+    mockedHasReceivePermission.mockReturnValue(true);
     mockedReadNative.mockResolvedValue([]);
+    mockedAddListener.mockReturnValue({ remove: jest.fn() });
   });
 
   afterAll(() => {
@@ -45,10 +64,13 @@ describe('smsReader core wrapper', () => {
     expect(canUseSmsIngestion('none')).toBe(false);
   });
 
-  it('never requests READ_SMS or reads inbox for none role', async () => {
+  it('never requests SMS permissions or reads inbox for none role', async () => {
+    const requestMultipleSpy = jest.spyOn(PermissionsAndroid, 'requestMultiple');
     const requestSpy = jest.spyOn(PermissionsAndroid, 'request');
 
     await expect(requestSmsReadPermission('none')).resolves.toBe('denied');
+    await expect(requestSmsReceivePermission('none')).resolves.toBe('denied');
+    expect(requestMultipleSpy).not.toHaveBeenCalled();
     expect(requestSpy).not.toHaveBeenCalled();
 
     await expect(
@@ -61,8 +83,46 @@ describe('smsReader core wrapper', () => {
     mockedNativeAvailable.mockReturnValue(false);
     expect(isSmsIngestionSupported()).toBe(false);
     expect(getSmsPermissionStatus()).toBe('unavailable');
+    expect(getSmsReceivePermissionStatus()).toBe('unavailable');
     await expect(requestSmsReadPermission('owner')).resolves.toBe('unavailable');
+    await expect(requestSmsReceivePermission('owner')).resolves.toBe('unavailable');
     await expect(readSmsInboxSince({ permission: 'owner', sinceMs: 0 })).resolves.toEqual([]);
+
+    setBackgroundSmsAlertsEnabled(true);
+    syncNativeSmsNotificationsEnabled(false);
+    expect(mockedSetBgAlerts).not.toHaveBeenCalled();
+    expect(mockedSetNativeNotifs).not.toHaveBeenCalled();
+  });
+
+  it('requests READ_SMS and RECEIVE_SMS together when not already granted', async () => {
+    mockedHasPermission.mockReturnValue(false);
+    mockedHasReceivePermission.mockReturnValue(false);
+    const requestMultipleSpy = jest.spyOn(PermissionsAndroid, 'requestMultiple').mockResolvedValue({
+      [PermissionsAndroid.PERMISSIONS.READ_SMS]: PermissionsAndroid.RESULTS.GRANTED,
+      [PermissionsAndroid.PERMISSIONS.RECEIVE_SMS]: PermissionsAndroid.RESULTS.GRANTED,
+    } as Awaited<ReturnType<typeof PermissionsAndroid.requestMultiple>>);
+
+    await expect(requestSmsReadPermission('owner')).resolves.toBe('granted');
+    expect(requestMultipleSpy).toHaveBeenCalledWith([
+      PermissionsAndroid.PERMISSIONS.READ_SMS,
+      PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+    ]);
+  });
+
+  it('syncs background alert & notification flags and manages incoming SMS subscriptions', () => {
+    const remove = jest.fn();
+    mockedAddListener.mockReturnValue({ remove });
+
+    setBackgroundSmsAlertsEnabled(true);
+    syncNativeSmsNotificationsEnabled(false);
+    expect(mockedSetBgAlerts).toHaveBeenCalledWith(true);
+    expect(mockedSetNativeNotifs).toHaveBeenCalledWith(false);
+
+    const listener = jest.fn();
+    const unsubscribe = subscribeToIncomingBankSms(listener);
+    expect(mockedAddListener).toHaveBeenCalledWith(listener);
+    unsubscribe();
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it('clamps sinceMs and limit before calling native reader for owner/editor', async () => {

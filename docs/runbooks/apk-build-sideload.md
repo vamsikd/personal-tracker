@@ -61,12 +61,14 @@ Confirm `git status` shows **no** `.env`, `google-services.json`, or `*.apk` fil
 
 ```powershell
 cd apps/mobile
-# Standalone sideloadable preview APK (no Metro required):
+# Standalone compact release APK (~35–45 MB, arm64-v8a + R8, no Metro required — for daily-driver & family phones):
 eas build --platform android --profile preview
 
 # Or Expo Dev Client APK (for hot-reloading against local Metro):
 eas build --platform android --profile development
 ```
+
+> **Compact APK Configuration (`BOW-09`):** `app.config.ts` enables `expo-build-properties` (`enableMinifyInReleaseBuilds: true`, `enableShrinkResourcesInReleaseBuilds: true`, `buildArchs: ['arm64-v8a']`) and keeps `com.vamsikd.personaltracker.smsreader.**` via `modules/sms-reader/android/consumer-rules.pro`. This targets all modern 64-bit physical Android phones while shrinking the sideloadable APK from ~200 MB to ~35–45 MB (note: `arm64-v8a`-only APKs will not run on `x86_64` desktop emulators).
 
 - **Local Gradle fallback (if Android SDK + NDK are installed locally):**
 
@@ -87,7 +89,7 @@ adb devices
 adb install -r path\to\personal-tracker-preview.apk
 ```
 
-> **Google Play Protect & `READ_SMS` (`BOW-08`+):** Starting with `BOW-08`, the app declares `READ_SMS` for on-device financial SMS parsing. In regions with **Google Play Protect Enhanced Fraud Protection** (including India), installing an APK with `READ_SMS` directly from Chrome, WhatsApp, or a File Manager is **hard-blocked** by Play Protect (no "Install anyway" option). Always install via **USB `adb install -r`** instead — `adb` installs cleanly with Play Protect left **ON** and also avoids Android 13+ *Restricted Settings* locks. Never leave Play Protect permanently disabled on a daily-driver device.
+> **Google Play Protect & SMS Permissions (`BOW-08` / `BOW-09`):** The app declares `READ_SMS` and `RECEIVE_SMS` for opt-in, strictly on-device financial SMS parsing and instant bank alerts. In regions with **Google Play Protect Enhanced Fraud Protection** (including India), installing an APK with SMS permissions directly from Chrome, WhatsApp, or a File Manager is **hard-blocked** by Play Protect (no "Install anyway" option). Always install via **USB `adb install -r`** instead — `adb` installs cleanly with Play Protect left **ON** and also avoids Android 13+ *Restricted Settings* locks. Never leave Play Protect permanently disabled on a daily-driver device.
 
 ## 6. Post-Install Verification Checklist
 
@@ -95,4 +97,5 @@ adb install -r path\to\personal-tracker-preview.apk
 2. **Invite-Only Gate (Uninvited Account):** Sign out → sign in with an uninvited Google account → lands on locked *"This is a private app—please reach out to get onboarded first"* screen with zero Firestore access.
 3. **Theme Persistence:** Toggle **Settings → Appearance** (`Dark` / `Light` / `System`) → force-close & relaunch → chosen theme persists cleanly.
 4. **Offline Restart Resilience:** Enable Airplane Mode → force-close & relaunch → cached Firestore state renders cleanly; any queued write syncs automatically on reconnect.
-5. **Android 13+ `READ_SMS` & Play Protect note (`BOW-08`+):** Prefer USB `adb install -r` so Google Play Protect can stay **ON** and `READ_SMS` is not locked behind *Restricted Settings*. If an APK was installed outside `adb`, open **Settings → Apps → Personal Tracker → ⋮ (top right) → Allow restricted settings** once before granting SMS permission.
+5. **Android 13+ SMS Permissions & Instant Alerts (`BOW-08` / `BOW-09`):** Prefer USB `adb install -r` so Google Play Protect can stay **ON** and SMS permissions are not locked behind *Restricted Settings*. If an APK was installed outside `adb`, open **Settings → Apps → Personal Tracker → ⋮ (top right) → Allow restricted settings** once before granting SMS permission. Under **Expense Tracker → Settings → SMS Detection**, choose `Manual`, `On Open`, or `Instant` (real-time background alerts).
+6. **App Lock & Notification Icon (`BOW-06` / `BOW-09`):** Enable **Settings → Preferences → App Lock** (verify fingerprint + device PIN fallback), confirm incoming SMS / review alerts display the monochrome `PT` status-bar icon, and verify 1-tap **Copy** on **Source SMS** inside any SMS-sourced transaction.

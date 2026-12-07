@@ -3,13 +3,18 @@ import { PermissionsAndroid, Platform } from 'react-native';
 import type { ModulePermission } from '@/core/domain';
 
 import {
+  addNativeBankSmsReceivedListener,
   hasNativeReadSmsPermission,
+  hasNativeReceiveSmsPermission,
+  type IncomingBankSmsEvent,
   isSmsReaderNativeAvailable,
   type RawSmsMessage,
   readNativeSmsInboxSince,
+  setNativeBackgroundSmsAlertsEnabled,
+  setNativeNotificationsEnabled,
 } from '../../../modules/sms-reader';
 
-export type { RawSmsMessage };
+export type { IncomingBankSmsEvent, RawSmsMessage };
 
 export type SmsPermissionStatus = 'granted' | 'denied' | 'never_ask_again' | 'unavailable';
 
@@ -37,6 +42,13 @@ export function getSmsPermissionStatus(): SmsPermissionStatus {
   return hasNativeReadSmsPermission() ? 'granted' : 'denied';
 }
 
+export function getSmsReceivePermissionStatus(): SmsPermissionStatus {
+  if (!isSmsIngestionSupported()) {
+    return 'unavailable';
+  }
+  return hasNativeReceiveSmsPermission() ? 'granted' : 'denied';
+}
+
 export async function requestSmsReadPermission(
   permission: ModulePermission,
 ): Promise<SmsPermissionStatus> {
@@ -46,19 +58,74 @@ export async function requestSmsReadPermission(
   if (!isSmsIngestionSupported()) {
     return 'unavailable';
   }
-  if (hasNativeReadSmsPermission()) {
+  if (hasNativeReadSmsPermission() && hasNativeReceiveSmsPermission()) {
     return 'granted';
   }
 
-  const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS);
+  // Request READ_SMS and RECEIVE_SMS together (same Android SMS permission group -> one prompt).
+  const results = await PermissionsAndroid.requestMultiple([
+    PermissionsAndroid.PERMISSIONS.READ_SMS,
+    PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+  ]);
+  const readResult = results[PermissionsAndroid.PERMISSIONS.READ_SMS];
 
-  if (result === PermissionsAndroid.RESULTS.GRANTED) {
+  if (readResult === PermissionsAndroid.RESULTS.GRANTED || hasNativeReadSmsPermission()) {
+    return 'granted';
+  }
+  if (readResult === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
+    return 'never_ask_again';
+  }
+  return 'denied';
+}
+
+export async function requestSmsReceivePermission(
+  permission: ModulePermission,
+): Promise<SmsPermissionStatus> {
+  if (!canUseSmsIngestion(permission)) {
+    return 'denied';
+  }
+  if (!isSmsIngestionSupported()) {
+    return 'unavailable';
+  }
+  if (hasNativeReceiveSmsPermission()) {
+    return 'granted';
+  }
+
+  const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS);
+
+  if (result === PermissionsAndroid.RESULTS.GRANTED || hasNativeReceiveSmsPermission()) {
     return 'granted';
   }
   if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
     return 'never_ask_again';
   }
   return 'denied';
+}
+
+export function setBackgroundSmsAlertsEnabled(enabled: boolean): void {
+  if (!isSmsIngestionSupported()) {
+    return;
+  }
+  setNativeBackgroundSmsAlertsEnabled(enabled);
+}
+
+export function syncNativeSmsNotificationsEnabled(enabled: boolean): void {
+  if (!isSmsIngestionSupported()) {
+    return;
+  }
+  setNativeNotificationsEnabled(enabled);
+}
+
+export function subscribeToIncomingBankSms(
+  listener: (event: IncomingBankSmsEvent) => void,
+): () => void {
+  if (!isSmsIngestionSupported()) {
+    return () => undefined;
+  }
+  const subscription = addNativeBankSmsReceivedListener(listener);
+  return () => {
+    subscription?.remove();
+  };
 }
 
 export async function readSmsInboxSince(params: {

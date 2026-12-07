@@ -10,6 +10,8 @@ import {
 } from 'expo-notifications';
 import { Platform } from 'react-native';
 
+import { syncNativeSmsNotificationsEnabled } from '@/core/sms';
+
 export const DEFAULT_NOTIFICATION_CHANNEL_ID = 'personal-tracker-general';
 export const REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID = 'personal-tracker-review';
 
@@ -57,6 +59,8 @@ export async function configureLocalNotifications(): Promise<void> {
       name: 'Expense Review Queue',
       importance: AndroidImportance.DEFAULT,
     });
+    const enabled = await getNotificationsEnabled();
+    syncNativeSmsNotificationsEnabled(enabled);
   }
 }
 
@@ -91,6 +95,7 @@ export async function getNotificationsEnabled(): Promise<boolean> {
 }
 
 export async function setNotificationsEnabled(enabled: boolean): Promise<void> {
+  syncNativeSmsNotificationsEnabled(enabled);
   try {
     await AsyncStorage.setItem(NOTIFICATIONS_ENABLED_KEY, enabled ? 'true' : 'false');
   } catch {

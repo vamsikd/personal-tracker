@@ -8,9 +8,10 @@ import androidx.core.content.ContextCompat
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.lang.ref.WeakReference
 
 /**
- * First-party, read-only Android SMS inbox reader for on-device transaction extraction (ADR-0005).
+ * First-party, read-only Android SMS inbox reader & instant bank alert bridge (ADR-0005, BOW-09).
  * Never logs, transmits, or persists raw SMS bodies outside the calling JS runtime.
  */
 class SmsReaderModule : Module() {
@@ -20,11 +21,61 @@ class SmsReaderModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("PersonalTrackerSmsReader")
 
+    Events(EVENT_BANK_SMS_RECEIVED)
+
+    OnCreate {
+      activeModuleRef = WeakReference(this@SmsReaderModule)
+      isForeground = true
+    }
+
+    OnDestroy {
+      if (activeModuleRef.get() === this@SmsReaderModule) {
+        activeModuleRef.clear()
+      }
+      isForeground = false
+      isObservingBankSms = false
+    }
+
+    OnActivityEntersForeground {
+      isForeground = true
+    }
+
+    OnActivityEntersBackground {
+      isForeground = false
+    }
+
+    OnStartObserving(EVENT_BANK_SMS_RECEIVED) {
+      isObservingBankSms = true
+    }
+
+    OnStopObserving(EVENT_BANK_SMS_RECEIVED) {
+      isObservingBankSms = false
+    }
+
     Function("hasReadSmsPermission") {
       ContextCompat.checkSelfPermission(
         context,
         Manifest.permission.READ_SMS,
       ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    Function("hasReceiveSmsPermission") {
+      ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.RECEIVE_SMS,
+      ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    Function("isBackgroundSmsAlertsEnabled") {
+      SmsReaderPreferences.isBackgroundAlertsEnabled(context)
+    }
+
+    Function("setBackgroundSmsAlertsEnabled") { enabled: Boolean ->
+      SmsReaderPreferences.setBackgroundAlertsEnabled(context, enabled)
+    }
+
+    Function("setNativeNotificationsEnabled") { enabled: Boolean ->
+      SmsReaderPreferences.setNotificationsEnabled(context, enabled)
     }
 
     AsyncFunction("readInboxSinceAsync") { sinceMs: Double, limit: Int ->
@@ -87,5 +138,36 @@ class SmsReaderModule : Module() {
 
   companion object {
     private const val MAX_LIMIT = 500
+    internal const val EVENT_BANK_SMS_RECEIVED = "onBankSmsReceived"
+
+    @Volatile
+    private var activeModuleRef: WeakReference<SmsReaderModule> = WeakReference(null)
+
+    @Volatile
+    private var isForeground: Boolean = false
+
+    @Volatile
+    private var isObservingBankSms: Boolean = false
+
+    /**
+     * Dispatches an incoming bank SMS notification to JS if the module is alive.
+     * Returns true only when the app is actively foregrounded with a JS subscriber
+     * (so [SmsBroadcastReceiver] knows whether to also show a native background notification).
+     */
+    internal fun notifyBankSmsReceived(sender: String, dateMs: Long): Boolean {
+      val module = activeModuleRef.get() ?: return false
+      return try {
+        module.sendEvent(
+          EVENT_BANK_SMS_RECEIVED,
+          mapOf(
+            "sender" to sender,
+            "dateMs" to dateMs.toDouble(),
+          ),
+        )
+        isForeground && isObservingBankSms
+      } catch (_: Throwable) {
+        false
+      }
+    }
   }
 }
