@@ -19,7 +19,6 @@ AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 | `BOW-03` | `.NET` Web API (Cloud Run) + Neon Postgres Foundation (Phase 2) | `apps/api`    | P1       | Backlog | —    | _Detail via `new-bow` when entering Phase 2_                                                        | 2026-12-04   |
 | `BOW-04` | Expense Tracker Adapter Swap & Firestore → Neon Migration       | Repo-wide     | P1       | Backlog | —    | _Go/no-go decision at Phase 2 entry (may stay on Firestore)_                                        | 2026-12-04   |
 | `BOW-05` | Extended Modules (Mutual Funds, Gmail, Calendar & Gemini)       | Repo-wide     | P2       | Backlog | —    | _Split into per-module BoWs after `BOW-04`_                                                         | 2026-12-04   |
-| `BOW-06` | Biometric & Device PIN App Lock (Local Unlock Gate)             | `apps/mobile` | P1       | Backlog | —    | [06-biometric-and-pin-app-lock.md](../apps/mobile/docs/bow/06-biometric-and-pin-app-lock.md)        | 2026-12-05   |
 | `BOW-09` | Native Android Enhancements & Compact Release APK (Background SMS, Clipboard, Notification Icon & R8) | `apps/mobile` | P1 | Backlog | [02-expenses.md](../apps/mobile/docs/specs/02-expenses.md) | [09-background-sms-and-release-apk.md](../apps/mobile/docs/bow/09-background-sms-and-release-apk.md) | 2026-12-07 |
 
 ## Completed Work
@@ -31,6 +30,7 @@ AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 | `BOW-07` | Decouple App Invites & Peer-to-Peer Module Sharing | `apps/mobile` | —    | [07-decouple-invites-and-module-sharing.md](../apps/mobile/docs/bow/07-decouple-invites-and-module-sharing.md)   | 2026-12-06   |
 | `BOW-08` | Native Android Capabilities Foundation (SMS Reader, Notifications & Biometrics) | `apps/mobile` | —    | [08-native-sms-notifications-foundation.md](../apps/mobile/docs/bow/08-native-sms-notifications-foundation.md)   | 2026-12-06   |
 | `BOW-02` | Expense Tracker + Shared SMS Review Queue (Phase 1 Module) | `apps/mobile` | [02-expenses.md](../apps/mobile/docs/specs/02-expenses.md) | [02-expenses.md](../apps/mobile/docs/bow/02-expenses.md) | 2026-12-07 |
+| `BOW-06` | Biometric & Device PIN App Lock (Local Unlock Gate) | `apps/mobile` | — | [06-biometric-and-pin-app-lock.md](../apps/mobile/docs/bow/06-biometric-and-pin-app-lock.md) | 2026-12-07 |
 
 ## Status & Priority Legend
 

@@ -9,10 +9,12 @@ import { View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { CardSkeleton, ConfirmDialog, ErrorBanner } from '@/components/feedback';
+import { AppLockOverlay } from '@/components/shell';
 import { AccessProvider, MODULE_LABELS, useAccess } from '@/core/access';
 import { AuthProvider, useAuth } from '@/core/auth';
 import { configureLocalNotifications } from '@/core/notifications';
 import { createQueryClient } from '@/core/query/queryClient';
+import { AppLockProvider } from '@/core/security';
 import { ThemeProvider, useTheme } from '@/core/theme';
 
 function AccessGateNavigator() {
@@ -169,6 +171,7 @@ function AccessGateNavigator() {
       />
 
       <PortalHost />
+      <AppLockOverlay />
     </>
   );
 }
@@ -186,7 +189,9 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <AuthProvider>
             <AccessProvider>
-              <AccessGateNavigator />
+              <AppLockProvider>
+                <AccessGateNavigator />
+              </AppLockProvider>
             </AccessProvider>
           </AuthProvider>
         </QueryClientProvider>
