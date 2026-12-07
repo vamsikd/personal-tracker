@@ -84,9 +84,14 @@ sequenceDiagram
   - Cloud Billing budget alerts configured before first deploy
 - **Phase 1 needs no billing account at all**; Phase 2 requires a card on file for the separate Cloud Run project only.
 
-## 5. On-Device SMS Ingestion Privacy Guardrail (`BOW-02`+)
+## 5. On-Device SMS Ingestion & Shared Review Queue Guardrail (`BOW-02`+, `ADR-0006`)
 
-- **100% On-Device Parsing:** Android `READ_SMS` scanning and transaction extraction run strictly locally on the user's phone (zero raw SMS transmission to Firestore, Neon, or third-party APIs).
-- **Zero Raw SMS / Sensitive Financial Leakage:** Raw SMS bodies, OTP/verification messages, account balances, and full card/account numbers MUST NEVER be written to Firestore, Postgres, logs, or crash reports.
-- **Explicit User Review Gate:** Parsed SMS candidates stay in a local on-device Review Queue; only structured fields explicitly confirmed by the user (amount in paise, merchant, category, date, optional last-4 hint, and an opaque `smsDedupeHash`) are persisted through the module repository.
-- **Per-Device Opt-In & Role Isolation:** SMS scanning is **OFF by default per device** (explicit opt-in toggle in Settings, visible only to `owner` or `editor`). When a user's `ModulePermission` is `'viewer'` (read-only), the app MUST NOT request `READ_SMS`, MUST NOT scan SMS, and MUST hide the Review Queue—and if an `'editor'` is downgraded to `'viewer'`, scanning stops immediately and any unconfirmed local SMS drafts are cleared. Each member's Review Queue stays private to their own phone; only entries explicitly confirmed by an `owner`/`editor` flow into a shared module (tagged with `createdByUid`).
+- **100% On-Device Filtering & Parsing:** Android `READ_SMS` inbox reading, OTP/promo/non-financial filtering (`isTransactionalSms`), and transaction parsing run strictly locally on the user's phone. OTPs, verification codes, promotional messages, personal texts, and full card/account numbers MUST NEVER leave the device or be written to Firestore, Postgres, logs, or crash reports.
+- **Ephemeral Space-Scoped Review Queue (`users/{spaceOwnerUid}/smsDrafts/{smsMessageHash}`):** Only parsed transactional bank SMS drafts (mirroring the `Expense` schema plus optional truncated `sourceSms` ≤ 600 chars) sync to the active space's Firestore review queue so family members share one **In Review** tab across phones.
+  - **Approve:** Atomically creates `expenses/{id}` (preserving `smsMessageHash`) and **hard-deletes** `smsDrafts/{smsMessageHash}`.
+  - **Dismiss:** Atomically records the opaque `smsMessageHash` in `expenseConfig/dismissedSms` (bounded 500-hash ring buffer, zero SMS text retained) and **hard-deletes** `smsDrafts/{smsMessageHash}`.
+- **Per-Device Opt-In & Least-Privilege Role Boundaries:**
+  - SMS scanning is **OFF / manual by default per device** (explicit opt-in toggle in Settings; scan mode & last-scan timestamp stay local in `AsyncStorage`).
+  - **Owner & Editor (`hasModuleWrite`):** May scan SMS, view/edit/approve/delete any draft in `smsDrafts`, and write confirmed `expenses`.
+  - **Viewer (`hasModuleRead`):** May opt in to scan bank SMS on their phone and submit parsed drafts (`create`/`update` strictly scoped to their own `createdByUid == request.auth.uid`) into the shared **In Review** queue so the space owner/editor can review and approve them. Viewers are **hard-denied** in `firestore.rules` from deleting drafts, dismissing drafts, or writing to `expenses`, `expenseCategories`, `paymentSources`, `merchantAliases`, or `expenseConfig`.
+  - **Non-members / Revoked members:** Hard-denied from `READ_SMS` and all Firestore paths.

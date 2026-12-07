@@ -117,9 +117,11 @@ export default function SettingsScreen() {
           <Separator />
 
           <ListRow
-            icon={<Download size={18} color={palette.mutedForeground} />}
+            icon={<Download size={18} color={palette.primary} />}
             title="Data Export"
-            subtitle="Back up your data · Coming soon"
+            subtitle="Back up your data as JSON or CSV"
+            showChevron
+            onPress={() => router.push('/data-export')}
           />
         </GroupedSection>
 

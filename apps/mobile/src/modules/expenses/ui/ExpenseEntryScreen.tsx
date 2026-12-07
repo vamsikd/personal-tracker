@@ -1,0 +1,1062 @@
+import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardPaste,
+  MessageSquareText,
+  Pencil,
+  RotateCcw,
+  Sparkles,
+  X,
+} from 'lucide-react-native';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { CardSkeleton, ConfirmDialog, ErrorBanner } from '@/components/feedback';
+import {
+  BottomSheet,
+  Button,
+  Card,
+  InfoTip,
+  ListRow,
+  ScreenHeader,
+  SectionCard,
+  SegmentedControl,
+  Separator,
+  TabBar,
+  TabContent,
+  Text,
+  Toggle,
+} from '@/components/ui';
+import { useTheme } from '@/core/theme';
+import { formatDisplayDate, formatPaise, generateId, rupeesToPaise } from '@/core/utils';
+
+import {
+  type EntryMethod,
+  EXPENSE_SCHEMA_VERSION,
+  EXPENSE_TYPES,
+  type Expense,
+  type ExpenseType,
+  formatLocalDateIso,
+  normalizeAliasKey,
+  type ParsedSmsTransaction,
+  parseFinancialSms,
+  recognizeMerchantAndCategory,
+} from '../domain';
+import {
+  useCreateExpense,
+  useExpenseById,
+  useExpenseCategories,
+  useExpenseSpace,
+  useMerchantAliases,
+  usePaymentSources,
+  useRemoveExpense,
+  useSmsReviewQueue,
+  useUpdateExpense,
+  useUpsertMerchantAlias,
+} from '../hooks';
+
+import { BankBadge } from './BankBadge';
+import { CategoryBadge } from './categoryVisuals';
+import { SmsDraftReviewRow } from './SmsDraftReviewRow';
+
+type EntryTabMode = 'manual' | 'paste';
+const ENTRY_TAB_ORDER: readonly EntryTabMode[] = ['manual', 'paste'];
+
+interface DraftPrefill {
+  draftHash: string;
+  amount: string;
+  type: ExpenseType;
+  merchant: string;
+  rawCounterparty: string | null;
+  categoryId: string | null;
+  date: string;
+  paymentSourceId: string;
+  cardLastFour: string | null;
+  sourceSms: string;
+}
+
+function firstParam(raw: string | string[] | undefined): string | undefined {
+  return Array.isArray(raw) ? raw[0] : raw;
+}
+
+function parseIsoDateToLocal(dateIso: string): Date {
+  const [y, m, d] = dateIso.split('-').map(Number);
+  if (y && m && d) {
+    return new Date(y, m - 1, d, 12, 0, 0);
+  }
+  return new Date();
+}
+
+function parseExpenseType(raw: string | undefined): ExpenseType {
+  if (raw && (EXPENSE_TYPES as readonly string[]).includes(raw)) {
+    return raw as ExpenseType;
+  }
+  return 'expense';
+}
+
+export function ExpenseEntryScreen() {
+  const params = useLocalSearchParams<{
+    id?: string;
+    mode?: string;
+    draftHash?: string;
+    prefillAmount?: string;
+    prefillType?: string;
+    prefillMerchant?: string;
+    prefillRawCounterparty?: string;
+    prefillCategoryId?: string;
+    prefillDate?: string;
+    prefillSourceId?: string;
+    prefillLastFour?: string;
+    prefillSourceSms?: string;
+  }>();
+
+  const expenseId = firstParam(params.id);
+  const initialMode: EntryTabMode = firstParam(params.mode) === 'paste' ? 'paste' : 'manual';
+  const draftHash = firstParam(params.draftHash);
+
+  const prefill: DraftPrefill | null = draftHash
+    ? {
+        draftHash,
+        amount: firstParam(params.prefillAmount) ?? '',
+        type: parseExpenseType(firstParam(params.prefillType)),
+        merchant: firstParam(params.prefillMerchant) ?? '',
+        rawCounterparty: firstParam(params.prefillRawCounterparty) ?? null,
+        categoryId: firstParam(params.prefillCategoryId) ?? null,
+        date: firstParam(params.prefillDate) ?? formatLocalDateIso(new Date()),
+        paymentSourceId: firstParam(params.prefillSourceId) ?? 'src_other',
+        cardLastFour: firstParam(params.prefillLastFour) ?? null,
+        sourceSms: firstParam(params.prefillSourceSms) ?? '',
+      }
+    : null;
+
+  const existingQuery = useExpenseById(expenseId ?? null);
+
+  if (expenseId && existingQuery.isLoading) {
+    return (
+      <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
+        <View className="p-4">
+          <CardSkeleton />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <ExpenseEntryForm
+      key={existingQuery.data?.id ?? prefill?.draftHash ?? `new-${initialMode}`}
+      existing={existingQuery.data ?? null}
+      prefill={prefill}
+      initialMode={initialMode}
+    />
+  );
+}
+
+interface ExpenseEntryFormProps {
+  existing: Expense | null;
+  prefill: DraftPrefill | null;
+  initialMode: EntryTabMode;
+}
+
+function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormProps) {
+  const router = useRouter();
+  const { palette } = useTheme();
+  const { userUid, canWrite } = useExpenseSpace();
+  const { categories } = useExpenseCategories();
+  const { paymentSources } = usePaymentSources();
+  const { data: aliases = [] } = useMerchantAliases();
+  const smsQueue = useSmsReviewQueue();
+
+  const createMutation = useCreateExpense();
+  const updateMutation = useUpdateExpense();
+  const removeMutation = useRemoveExpense();
+  const upsertAliasMutation = useUpsertMerchantAlias();
+
+  const isEditing = Boolean(existing);
+  const readOnly = !canWrite;
+  const todayIso = useMemo(() => formatLocalDateIso(new Date()), []);
+  const amountInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+
+  const [mode, setMode] = useState<EntryTabMode>(
+    isEditing || prefill ? 'manual' : initialMode,
+  );
+  const [amountInput, setAmountInput] = useState(
+    existing ? String(existing.amountPaise / 100) : (prefill?.amount ?? ''),
+  );
+  const [type, setType] = useState<ExpenseType>(
+    existing?.type ?? prefill?.type ?? 'expense',
+  );
+  const [notesInput, setNotesInput] = useState(
+    existing?.merchant ?? existing?.notes ?? prefill?.merchant ?? '',
+  );
+  const [categoryId, setCategoryId] = useState<string>(
+    existing?.categoryId ?? prefill?.categoryId ?? 'cat_groceries',
+  );
+  const [categoryTouched, setCategoryTouched] = useState(
+    Boolean(existing || prefill?.categoryId),
+  );
+  const [transactionDate, setTransactionDate] = useState<string>(
+    existing?.transactionDate ?? prefill?.date ?? todayIso,
+  );
+  const [paymentSourceId, setPaymentSourceId] = useState<string>(
+    existing?.paymentSourceId ?? prefill?.paymentSourceId ?? 'src_other',
+  );
+  const [cardLastFour, setCardLastFour] = useState<string | null>(
+    existing?.cardLastFour ?? prefill?.cardLastFour ?? null,
+  );
+  const [entryMethod, setEntryMethod] = useState<EntryMethod>(
+    existing?.entryMethod ?? (prefill ? 'sms_auto' : 'manual'),
+  );
+  const [smsMessageHash, setSmsMessageHash] = useState<string | null>(
+    existing?.smsMessageHash ?? prefill?.draftHash ?? null,
+  );
+  const [sourceSmsInput, setSourceSmsInput] = useState<string>(
+    existing?.sourceSms ?? prefill?.sourceSms ?? '',
+  );
+  const [pendingDraftHash, setPendingDraftHash] = useState<string | null>(
+    prefill?.draftHash ?? null,
+  );
+  const [rememberAlias, setRememberAlias] = useState(false);
+
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [showCategoryPicker, setShowCategoryPicker] = useState(false);
+  const [showSourcePicker, setShowSourcePicker] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [pastedSms, setPastedSms] = useState('');
+  const [parsedPaste, setParsedPaste] = useState<ParsedSmsTransaction | null>(null);
+  const [parsedPasteHash, setParsedPasteHash] = useState<string | null>(null);
+  const [pasteRawCounterparty, setPasteRawCounterparty] = useState<string | null>(null);
+  const [pasteParseError, setPasteParseError] = useState<string | null>(null);
+  const [pasteDuplicateWarning, setPasteDuplicateWarning] = useState<string | null>(null);
+  const [isParsingSms, setIsParsingSms] = useState(false);
+
+  const activeCategories = useMemo(
+    () => categories.filter((c) => c.isActive),
+    [categories],
+  );
+  const categoriesForType = useMemo(() => {
+    const targetKind = type === 'income' || type === 'refund' ? 'income' : 'expense';
+    const filtered = activeCategories.filter((c) => c.kind === targetKind);
+    return filtered.length > 0 ? filtered : activeCategories;
+  }, [activeCategories, type]);
+
+  const activeSources = useMemo(
+    () => paymentSources.filter((s) => s.isActive),
+    [paymentSources],
+  );
+
+  const suggestion = useMemo(
+    () => recognizeMerchantAndCategory(notesInput, aliases, activeCategories),
+    [activeCategories, aliases, notesInput],
+  );
+
+  const effectiveCategoryId =
+    !categoryTouched && suggestion ? suggestion.categoryId : categoryId;
+  const selectedCategory =
+    categories.find((c) => c.id === effectiveCategoryId) ?? categoriesForType[0] ?? categories[0];
+  const selectedSource =
+    paymentSources.find((s) => s.id === paymentSourceId) ??
+    paymentSources.find((s) => s.id === 'src_other') ??
+    paymentSources[0];
+
+  const trimmedNote = notesInput.trim();
+  const rawSmsAliasSource = (prefill?.rawCounterparty ?? pasteRawCounterparty)?.trim() || null;
+  // When approving an SMS draft or pasted SMS, learn the raw SMS counterparty → user's clean note & category
+  // so future SMS with that raw counterparty auto-fill Notes & Category for 1-swipe approval.
+  const aliasCandidate = (rawSmsAliasSource ?? trimmedNote).slice(0, 50);
+  const aliasMerchantTarget = (trimmedNote || rawSmsAliasSource || '').slice(0, 60);
+  const aliasCandidateKey = normalizeAliasKey(aliasCandidate);
+  const existingMatchingAlias = useMemo(
+    () => aliases.find((a) => a.normalizedAlias === aliasCandidateKey) ?? null,
+    [aliasCandidateKey, aliases],
+  );
+  const canOfferRememberAlias =
+    !readOnly &&
+    aliasCandidateKey.length >= 2 &&
+    aliasMerchantTarget.length >= 2 &&
+    Boolean(selectedCategory);
+
+  const handleParsePastedSms = async () => {
+    Keyboard.dismiss();
+    setFormError(null);
+    setPasteParseError(null);
+    setPasteDuplicateWarning(null);
+    setParsedPaste(null);
+    setParsedPasteHash(null);
+
+    const trimmed = pastedSms.trim();
+    if (trimmed.length < 10) {
+      setPasteParseError('Paste a full bank transaction SMS to parse.');
+      return;
+    }
+
+    const parsed = parseFinancialSms({
+      body: trimmed,
+      paymentSources: activeSources,
+      aliases,
+      categories: activeCategories,
+    });
+    if (!parsed) {
+      setPasteParseError(
+        'Could not extract a financial transaction from this message (OTPs and promotional messages are automatically ignored).',
+      );
+      return;
+    }
+
+    setIsParsingSms(true);
+    try {
+      const { hash, duplicate } = await smsQueue.computeSmsHashAndCheckDuplicate(
+        parsed.normalizedSms,
+      );
+      if (duplicate) {
+        setPasteDuplicateWarning(
+          `Already recorded on ${formatDisplayDate(duplicate.transactionDate)} (${formatPaise(duplicate.amountPaise, { compact: true, spaced: true })}). Swipe right to save anyway, or tap to edit.`,
+        );
+      }
+      setParsedPaste(parsed);
+      setParsedPasteHash(hash);
+    } finally {
+      setIsParsingSms(false);
+    }
+  };
+
+  const handleDateChange = (event: DateTimePickerEvent, selected?: Date) => {
+    if (Platform.OS === 'android') {
+      setShowDatePicker(false);
+    }
+    if (event.type === 'set' && selected) {
+      setTransactionDate(formatLocalDateIso(selected));
+    }
+  };
+
+  const handleSaveManual = async () => {
+    if (readOnly) {
+      return;
+    }
+    setFormError(null);
+
+    const parsedRupees = Number(amountInput.replace(/,/g, '').trim());
+    if (!Number.isFinite(parsedRupees) || parsedRupees <= 0) {
+      setFormError('Enter a valid amount greater than ₹0.');
+      return;
+    }
+    if (!selectedCategory) {
+      setFormError('Select a category.');
+      return;
+    }
+
+    const amountPaise = rupeesToPaise(parsedRupees);
+    const nowIso = new Date().toISOString();
+    const resolvedMerchant =
+      suggestion?.merchantName ?? (trimmedNote.length > 0 ? trimmedNote.slice(0, 80) : null);
+
+    const payload: Expense = {
+      id: existing?.id ?? generateId(),
+      createdByUid: existing?.createdByUid ?? userUid,
+      createdAt: existing?.createdAt ?? nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      amountPaise,
+      type,
+      categoryId: selectedCategory.id,
+      categoryName: selectedCategory.name,
+      merchant: resolvedMerchant,
+      notes: trimmedNote.length > 0 ? trimmedNote.slice(0, 240) : null,
+      transactionDate,
+      paymentSourceId: selectedSource?.id ?? null,
+      paymentSourceName: selectedSource?.friendlyName ?? 'Other',
+      sourceType: selectedSource?.sourceType ?? 'other',
+      cardLastFour: selectedSource?.lastFourDigits ?? cardLastFour,
+      entryMethod,
+      smsMessageHash,
+      sourceSms: sourceSmsInput.trim().length > 0 ? sourceSmsInput.trim().slice(0, 600) : null,
+    };
+
+    Keyboard.dismiss();
+    try {
+      if (isEditing) {
+        await updateMutation.mutateAsync(payload);
+      } else if (pendingDraftHash) {
+        await smsQueue.approveDraft({ smsMessageHash: pendingDraftHash, expense: payload });
+      } else {
+        await createMutation.mutateAsync(payload);
+      }
+
+      if (rememberAlias && canOfferRememberAlias && selectedCategory) {
+        await upsertAliasMutation
+          .mutateAsync({
+            id: existingMatchingAlias?.id ?? aliasCandidateKey,
+            alias: aliasCandidate,
+            normalizedAlias: aliasCandidateKey,
+            merchantName: aliasMerchantTarget,
+            categoryId: selectedCategory.id,
+            usageCount: (existingMatchingAlias?.usageCount ?? 0) + 1,
+            createdByUid: existingMatchingAlias?.createdByUid ?? userUid,
+            createdAt: existingMatchingAlias?.createdAt ?? nowIso,
+            updatedAt: nowIso,
+            deletedAt: null,
+            schemaVersion: EXPENSE_SCHEMA_VERSION,
+          })
+          .catch(() => undefined);
+      }
+
+      router.back();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to save transaction.');
+    }
+  };
+
+  const handleLoadParsedIntoManual = (parsed: ParsedSmsTransaction, hash: string | null) => {
+    setFormError(null);
+    setAmountInput(String(parsed.amountPaise / 100));
+    setType(parsed.type);
+    setNotesInput(parsed.merchant ?? '');
+    setPasteRawCounterparty(parsed.rawCounterparty ?? parsed.merchant ?? null);
+    if (parsed.suggestedCategoryId) {
+      setCategoryId(parsed.suggestedCategoryId);
+      setCategoryTouched(true);
+    } else {
+      setCategoryId(parsed.type === 'income' ? 'cat_other_income' : 'cat_other_expense');
+      setCategoryTouched(true);
+    }
+    setTransactionDate(parsed.transactionDate);
+    setPaymentSourceId(parsed.paymentSourceId ?? 'src_other');
+    setCardLastFour(parsed.cardLastFour);
+    setEntryMethod('sms_paste');
+    setSmsMessageHash(hash);
+    setSourceSmsInput(pastedSms.trim().slice(0, 600));
+    setPendingDraftHash(null);
+    setMode('manual');
+  };
+
+  const handleSavePastedDirect = async () => {
+    if (!parsedPaste || readOnly) {
+      return;
+    }
+    setFormError(null);
+
+    try {
+      const hash =
+        parsedPasteHash ??
+        (await smsQueue.computeSmsHashAndCheckDuplicate(parsedPaste.normalizedSms)).hash;
+
+      const targetCategory =
+        categories.find((c) => c.id === parsedPaste.suggestedCategoryId) ??
+        categories.find((c) =>
+          parsedPaste.type === 'income'
+            ? c.id === 'cat_other_income'
+            : parsedPaste.type === 'transfer'
+              ? c.id === 'cat_transfer'
+              : c.id === 'cat_other_expense',
+        ) ??
+        categories[0];
+
+      if (!targetCategory) {
+        setFormError('No category available.');
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      await createMutation.mutateAsync({
+        id: generateId(),
+        createdByUid: userUid,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+        amountPaise: parsedPaste.amountPaise,
+        type: parsedPaste.type,
+        categoryId: targetCategory.id,
+        categoryName: targetCategory.name,
+        merchant: parsedPaste.merchant ?? parsedPaste.transferDirectionLabel ?? null,
+        notes: parsedPaste.transferDirectionLabel ?? parsedPaste.merchant,
+        transactionDate: parsedPaste.transactionDate,
+        paymentSourceId: parsedPaste.paymentSourceId,
+        paymentSourceName: parsedPaste.paymentSourceName,
+        sourceType: parsedPaste.sourceType,
+        cardLastFour: parsedPaste.cardLastFour,
+        entryMethod: 'sms_paste',
+        smsMessageHash: hash,
+        sourceSms: pastedSms.trim().length > 0 ? pastedSms.trim().slice(0, 600) : null,
+      });
+      router.back();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Could not save pasted SMS.');
+    }
+  };
+
+  const handleDiscardParsedPaste = () => {
+    setParsedPaste(null);
+    setParsedPasteHash(null);
+    setPasteDuplicateWarning(null);
+    setPasteParseError(null);
+    setPastedSms('');
+  };
+
+  const isSaving =
+    createMutation.isPending || updateMutation.isPending || removeMutation.isPending;
+
+  return (
+    <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
+      <KeyboardAvoidingView behavior="padding" className="flex-1">
+        <ScreenHeader
+          title={
+            isEditing
+              ? readOnly
+                ? 'Transaction Details'
+                : 'Edit Transaction'
+              : prefill
+                ? 'Review & Save Expense'
+                : 'Add Expense'
+          }
+          subtitle={isEditing ? formatDisplayDate(transactionDate) : undefined}
+          onBack={() => router.back()}
+          backLabel="Back"
+          bordered={isEditing || Boolean(prefill) || readOnly}
+          rightSlot={
+            isEditing && !readOnly ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Delete transaction"
+                onPress={() => setConfirmDelete(true)}
+                className="rounded-xl px-2.5 py-1.5 active:opacity-75"
+              >
+                <Text variant="body" className="font-semibold text-destructive">
+                  Delete
+                </Text>
+              </Pressable>
+            ) : !isEditing && mode === 'manual' && !readOnly ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Save transaction"
+                disabled={isSaving}
+                onPress={() => void handleSaveManual()}
+                className="rounded-xl px-2.5 py-1.5 active:opacity-75"
+              >
+                <Text variant="body" className="font-semibold text-primary">
+                  {isSaving ? 'Saving...' : 'Save'}
+                </Text>
+              </Pressable>
+            ) : undefined
+          }
+        />
+
+        {!isEditing && !prefill && !readOnly ? (
+          <TabBar<EntryTabMode>
+            accessibilityLabel="Entry method tabs"
+            value={mode}
+            onChange={(next) => {
+              setMode(next);
+              setFormError(null);
+            }}
+            options={[
+              { value: 'manual', label: 'Manual', Icon: Pencil },
+              { value: 'paste', label: 'Paste SMS', Icon: ClipboardPaste },
+            ]}
+          />
+        ) : null}
+
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerClassName="gap-3 px-4 pb-10 pt-3"
+        >
+          {formError ? (
+            <ErrorBanner
+              message={formError}
+              onRetry={() => setFormError(null)}
+              retryLabel="Dismiss"
+            />
+          ) : null}
+
+          <TabContent activeIndex={ENTRY_TAB_ORDER.indexOf(mode)} className="gap-3">
+            {mode === 'manual' ? (
+              <>
+                <Card className="gap-2.5">
+                  <View className="gap-1">
+                    <Text variant="caption" className="text-center font-medium">
+                      Amount *
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Enter amount"
+                      disabled={readOnly}
+                      onPress={() => amountInputRef.current?.focus()}
+                      className="h-[52px] flex-row items-center justify-center rounded-xl border border-input bg-muted px-3.5"
+                    >
+                      <Text variant="title" className="mr-1.5 text-muted-foreground">
+                        ₹
+                      </Text>
+                      <TextInput
+                        ref={amountInputRef}
+                        value={amountInput}
+                        onChangeText={setAmountInput}
+                        editable={!readOnly}
+                        placeholder="0.00"
+                        placeholderTextColor={palette.mutedForeground}
+                        keyboardType="decimal-pad"
+                        style={{ color: palette.foreground, textAlign: 'center' }}
+                        className="min-w-[68px] text-[24px] font-bold"
+                      />
+                    </Pressable>
+                  </View>
+
+                  <View className="gap-1">
+                    <Text variant="caption" className="font-medium">
+                      Notes / Merchant (optional)
+                    </Text>
+                    <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
+                      <TextInput
+                        value={notesInput}
+                        onChangeText={setNotesInput}
+                        editable={!readOnly}
+                        placeholder="e.g., BB, Swiggy, Amazon, EMI..."
+                        placeholderTextColor={palette.mutedForeground}
+                        style={{ color: palette.foreground }}
+                        className="flex-1 py-2 text-[15px]"
+                      />
+                      {!readOnly && notesInput.length > 0 ? (
+                        <Pressable onPress={() => setNotesInput('')} className="p-1">
+                          <X size={16} color={palette.mutedForeground} />
+                        </Pressable>
+                      ) : null}
+                    </View>
+
+                    {suggestion && !readOnly ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setCategoryId(suggestion.categoryId);
+                          setCategoryTouched(true);
+                        }}
+                        className="flex-row items-center gap-2 rounded-xl border border-primary-soft-border bg-primary-soft px-3 py-2 active:opacity-80"
+                      >
+                        <Sparkles size={14} color={palette.primary} />
+                        <Text variant="caption" className="flex-1 font-medium text-foreground">
+                          {`Suggested: ${suggestion.categoryName} (${suggestion.merchantName})`}
+                        </Text>
+                        <CheckCircle2 size={15} color={palette.success} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  <View className="gap-1">
+                    <Text variant="caption" className="font-medium">
+                      Transaction Type
+                    </Text>
+                    <SegmentedControl<ExpenseType>
+                      accessibilityLabel="Transaction type"
+                      variant="tiles"
+                      value={type}
+                      disabled={readOnly}
+                      onChange={(nextType) => {
+                        setType(nextType);
+                        const nextKind =
+                          nextType === 'income' || nextType === 'refund' ? 'income' : 'expense';
+                        const currentCat = categories.find((c) => c.id === effectiveCategoryId);
+                        if (nextType === 'transfer') {
+                          setCategoryId('cat_transfer');
+                          setCategoryTouched(true);
+                        } else if (nextType === 'refund') {
+                          setCategoryId('cat_refund');
+                          setCategoryTouched(true);
+                        } else if (currentCat && currentCat.kind !== nextKind) {
+                          const fallback = activeCategories.find((c) => c.kind === nextKind);
+                          if (fallback) {
+                            setCategoryId(fallback.id);
+                            setCategoryTouched(false);
+                          }
+                        }
+                      }}
+                      options={[
+                        {
+                          value: 'expense',
+                          label: 'Expense',
+                          renderIcon: (selected) => (
+                            <ArrowUpRight
+                              size={16}
+                              color={selected ? palette.primary : palette.mutedForeground}
+                            />
+                          ),
+                        },
+                        {
+                          value: 'income',
+                          label: 'Income',
+                          renderIcon: (selected) => (
+                            <ArrowDownLeft
+                              size={16}
+                              color={selected ? palette.primary : palette.mutedForeground}
+                            />
+                          ),
+                        },
+                        {
+                          value: 'transfer',
+                          label: 'Transfer',
+                          renderIcon: (selected) => (
+                            <ArrowLeftRight
+                              size={16}
+                              color={selected ? palette.primary : palette.mutedForeground}
+                            />
+                          ),
+                        },
+                        {
+                          value: 'refund',
+                          label: 'Refund',
+                          renderIcon: (selected) => (
+                            <RotateCcw
+                              size={16}
+                              color={selected ? palette.primary : palette.mutedForeground}
+                            />
+                          ),
+                        },
+                      ]}
+                    />
+                  </View>
+
+                  <View className="gap-1">
+                    <Text variant="caption" className="font-medium">
+                      Category *
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Select category"
+                      disabled={readOnly}
+                      onPress={() => setShowCategoryPicker(true)}
+                      className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                    >
+                      {selectedCategory ? (
+                        <CategoryBadge
+                          icon={selectedCategory.icon}
+                          colorToken={selectedCategory.colorToken}
+                          size="sm"
+                        />
+                      ) : null}
+                      <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
+                        {selectedCategory?.name ?? 'Select Category'}
+                      </Text>
+                      {!readOnly ? (
+                        <ChevronRight size={17} color={palette.mutedForeground} />
+                      ) : null}
+                    </Pressable>
+                  </View>
+
+                  <View className="gap-1">
+                    <Text variant="caption" className="font-medium">
+                      Date *
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Select transaction date"
+                      disabled={readOnly}
+                      onPress={() => setShowDatePicker(true)}
+                      className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                    >
+                      <Calendar size={17} color={palette.primary} />
+                      <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
+                        {transactionDate === todayIso
+                          ? `${formatDisplayDate(transactionDate)} (Today)`
+                          : formatDisplayDate(transactionDate)}
+                      </Text>
+                      {!readOnly ? (
+                        <ChevronRight size={17} color={palette.mutedForeground} />
+                      ) : null}
+                    </Pressable>
+                  </View>
+
+                  <View className="gap-1">
+                    <Text variant="caption" className="font-medium">
+                      Payment Source (optional)
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Select payment source"
+                      disabled={readOnly}
+                      onPress={() => setShowSourcePicker(true)}
+                      className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                    >
+                      <BankBadge
+                        name={selectedSource?.friendlyName ?? 'Other'}
+                        institutionName={selectedSource?.institutionName}
+                        sourceType={selectedSource?.sourceType}
+                        size="sm"
+                      />
+                      <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
+                        {selectedSource?.friendlyName ?? 'Other'}
+                      </Text>
+                      {!readOnly ? (
+                        <ChevronRight size={17} color={palette.mutedForeground} />
+                      ) : null}
+                    </Pressable>
+                  </View>
+
+                  {!readOnly && selectedCategory ? (
+                    <>
+                      <Separator />
+                      <ListRow
+                        icon={<Sparkles size={17} color={palette.primary} />}
+                        iconContainer
+                        title={
+                          canOfferRememberAlias
+                            ? aliasCandidate.toLowerCase() !== aliasMerchantTarget.toLowerCase()
+                              ? `Map "${aliasCandidate}" → "${aliasMerchantTarget}"`
+                              : existingMatchingAlias
+                                ? `Update alias "${aliasCandidate}"`
+                                : `Remember "${aliasCandidate}"`
+                            : 'Remember as alias'
+                        }
+                        subtitle={
+                          canOfferRememberAlias
+                            ? `Auto-map to ${selectedCategory.name} for future entries & SMS`
+                            : `Enter notes / merchant above to auto-map to ${selectedCategory.name}`
+                        }
+                        rightSlot={
+                          <Toggle
+                            accessibilityLabel="Remember merchant alias"
+                            value={canOfferRememberAlias ? rememberAlias : false}
+                            disabled={!canOfferRememberAlias}
+                            onValueChange={setRememberAlias}
+                          />
+                        }
+                      />
+                    </>
+                  ) : null}
+                  {sourceSmsInput.trim().length > 0 ? (
+                    <View className="gap-1">
+                      <View className="flex-row items-center gap-1">
+                        <Text variant="caption" className="font-medium">
+                          Source SMS
+                        </Text>
+                        <InfoTip
+                          title="Source SMS"
+                          message="Read-only original bank SMS text attached for quick reference. Auto-filled when approving from In Review or Paste SMS, and visible to members in a shared space."
+                        />
+                      </View>
+                      <View className="rounded-xl border border-border bg-muted/60 px-3 py-2.5">
+                        <Text
+                          variant="caption"
+                          selectable
+                          className="text-[13px] leading-5 text-foreground/85"
+                        >
+                          {sourceSmsInput}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : null}
+                </Card>
+
+                {!readOnly ? (
+                  <Button
+                    label={
+                      isSaving
+                        ? 'Saving...'
+                        : isEditing
+                          ? 'Update Transaction'
+                          : prefill
+                            ? 'Save & Approve'
+                            : 'Save Expense'
+                    }
+                    loading={isSaving}
+                    onPress={() => void handleSaveManual()}
+                  />
+                ) : null}
+              </>
+            ) : (
+              <View className="gap-3">
+                <SectionCard
+                  title="Paste Bank SMS"
+                  infoTip="Paste any Indian bank debit, credit, UPI, or card SMS. Parsing runs 100% locally on your phone; raw SMS is never uploaded."
+                  icon={<MessageSquareText size={16} color={palette.primary} />}
+                >
+                  <TextInput
+                    value={pastedSms}
+                    onChangeText={(text) => {
+                      setPastedSms(text);
+                      setPasteParseError(null);
+                      setPasteDuplicateWarning(null);
+                      if (parsedPaste) {
+                        setParsedPaste(null);
+                        setParsedPasteHash(null);
+                      }
+                    }}
+                    multiline
+                    numberOfLines={4}
+                    textAlignVertical="top"
+                    placeholder="Paste bank transaction SMS here (e.g., ICICI Bank ACCT XX130 debited for Rs 10000 on 07-DEC-26...)"
+                    placeholderTextColor={palette.mutedForeground}
+                    style={{ color: palette.foreground }}
+                    className="min-h-[110px] rounded-xl border border-input bg-muted p-3 text-[14px]"
+                  />
+
+                  <Button
+                    label={isParsingSms ? 'Parsing...' : 'Parse SMS'}
+                    loading={isParsingSms}
+                    disabled={pastedSms.trim().length < 10}
+                    leftIcon={<Sparkles size={15} color={palette.primaryForeground} />}
+                    onPress={() => void handleParsePastedSms()}
+                  />
+
+                  {pasteParseError ? (
+                    <Text variant="caption" className="text-warning">
+                      {pasteParseError}
+                    </Text>
+                  ) : null}
+
+                  {pasteDuplicateWarning ? (
+                    <ErrorBanner
+                      message={pasteDuplicateWarning}
+                      onRetry={() => setPasteDuplicateWarning(null)}
+                      retryLabel="Dismiss"
+                    />
+                  ) : null}
+                </SectionCard>
+
+                {parsedPaste ? (
+                  <SectionCard
+                    title="Parsed Transaction"
+                    icon={<Sparkles size={16} color={palette.primary} />}
+                    compact
+                  >
+                    <Text variant="caption" className="pb-1">
+                      Swipe right to approve · Swipe left to delete · Tap to edit
+                    </Text>
+                    <SmsDraftReviewRow
+                      key={parsedPasteHash ?? parsedPaste.normalizedSms}
+                      item={{
+                        amountPaise: parsedPaste.amountPaise,
+                        type: parsedPaste.type,
+                        merchant: parsedPaste.merchant,
+                        dateIso: parsedPaste.transactionDate,
+                        categoryName: parsedPaste.suggestedCategoryName,
+                        paymentSourceId: parsedPaste.paymentSourceId,
+                        paymentSourceName: parsedPaste.paymentSourceName,
+                        cardLastFour: parsedPaste.cardLastFour,
+                        transferDirectionLabel: parsedPaste.transferDirectionLabel ?? null,
+                      }}
+                      approving={createMutation.isPending}
+                      onPress={() => handleLoadParsedIntoManual(parsedPaste, parsedPasteHash)}
+                      onApprove={() => void handleSavePastedDirect()}
+                      onDelete={handleDiscardParsedPaste}
+                    />
+                  </SectionCard>
+                ) : null}
+              </View>
+            )}
+          </TabContent>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {showDatePicker ? (
+        <DateTimePicker
+          value={parseIsoDateToLocal(transactionDate)}
+          mode="date"
+          display="default"
+          onChange={handleDateChange}
+        />
+      ) : null}
+
+      <BottomSheet
+        visible={showCategoryPicker}
+        onClose={() => setShowCategoryPicker(false)}
+        title="Select Category"
+      >
+        {categoriesForType.map((cat, idx) => (
+          <React.Fragment key={cat.id}>
+            {idx > 0 ? <Separator /> : null}
+            <ListRow
+              icon={<CategoryBadge icon={cat.icon} colorToken={cat.colorToken} size="sm" />}
+              title={cat.name}
+              rightSlot={
+                cat.id === effectiveCategoryId ? (
+                  <Check size={17} color={palette.primary} />
+                ) : undefined
+              }
+              onPress={() => {
+                setCategoryId(cat.id);
+                setCategoryTouched(true);
+                setShowCategoryPicker(false);
+              }}
+            />
+          </React.Fragment>
+        ))}
+      </BottomSheet>
+
+      <BottomSheet
+        visible={showSourcePicker}
+        onClose={() => setShowSourcePicker(false)}
+        title="Payment Source"
+      >
+        {activeSources.map((src, idx) => (
+          <React.Fragment key={src.id}>
+            {idx > 0 ? <Separator /> : null}
+            <ListRow
+              icon={
+                <BankBadge
+                  name={src.friendlyName}
+                  institutionName={src.institutionName}
+                  sourceType={src.sourceType}
+                />
+              }
+              title={src.friendlyName}
+              subtitle={
+                src.institutionName ??
+                (src.sourceType === 'credit_card'
+                  ? 'Credit Card'
+                  : src.sourceType === 'bank_account' || src.sourceType === 'debit_card'
+                    ? 'Bank Account'
+                    : src.sourceType === 'planned'
+                      ? 'Set aside for future expenses'
+                      : 'Built-in')
+              }
+              rightSlot={
+                src.id === paymentSourceId ? (
+                  <Check size={17} color={palette.primary} />
+                ) : (
+                  <ChevronRight size={16} color={palette.mutedForeground} />
+                )
+              }
+              onPress={() => {
+                setPaymentSourceId(src.id);
+                setCardLastFour(src.lastFourDigits);
+                setShowSourcePicker(false);
+              }}
+            />
+          </React.Fragment>
+        ))}
+      </BottomSheet>
+
+      <ConfirmDialog
+        visible={confirmDelete}
+        title="Delete transaction?"
+        description="This removes the transaction from your totals and transaction list."
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() => {
+          if (existing) {
+            void removeMutation.mutateAsync(existing.id).then(() => {
+              setConfirmDelete(false);
+              router.back();
+            });
+          }
+        }}
+      />
+    </SafeAreaView>
+  );
+}

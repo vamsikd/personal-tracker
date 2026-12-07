@@ -1,6 +1,10 @@
 export interface FormatPaiseOptions {
   /** Omit `.00` when the value has zero fractional paise (e.g. compact summary chips). */
   compact?: boolean;
+  /** Round to the nearest whole rupee with no decimal places (for consolidated totals/charts). */
+  round?: boolean;
+  /** Insert a non-breaking space between `₹` and digits (e.g. `"₹ 1,24,500"`). */
+  spaced?: boolean;
 }
 
 function groupIndianDigits(intStr: string): string {
@@ -13,32 +17,60 @@ function groupIndianDigits(intStr: string): string {
   return `${groupedLeading},${lastThree}`;
 }
 
+export interface SplitFormattedPaise {
+  isNegative: boolean;
+  rupees: string;
+  paise: string | null;
+}
+
+/**
+ * Splits an integer paise amount into Indian-grouped rupees and optional two-digit paise
+ * so UI components like `AmountText` can style the sign, `₹` symbol, rupees, and paise cleanly.
+ */
+export function splitFormattedPaise(
+  paise: number,
+  options: FormatPaiseOptions = {},
+): SplitFormattedPaise {
+  if (!Number.isInteger(paise)) {
+    throw new RangeError(`Expected integer paise amount, received: ${paise}`);
+  }
+  const isNegative = paise < 0;
+  const absPaise = Math.abs(paise);
+
+  if (options.round) {
+    const roundedRupees = Math.round(absPaise / 100);
+    return {
+      isNegative: isNegative && roundedRupees > 0,
+      rupees: groupIndianDigits(String(roundedRupees)),
+      paise: null,
+    };
+  }
+
+  const rupeesPart = Math.trunc(absPaise / 100);
+  const paisePart = absPaise % 100;
+
+  return {
+    isNegative,
+    rupees: groupIndianDigits(String(rupeesPart)),
+    paise: options.compact && paisePart === 0 ? null : String(paisePart).padStart(2, '0'),
+  };
+}
+
 /**
  * Formats an integer amount in paise as Indian Rupees (`₹`) with Indian digit grouping (`en-IN`).
  * Examples:
  * - `formatPaise(12450000)` -> `"₹1,24,500.00"`
  * - `formatPaise(12450000, { compact: true })` -> `"₹1,24,500"`
+ * - `formatPaise(1245050, { round: true, spaced: true })` -> `"₹\u00A012,451"`
  * - `formatPaise(-125050)` -> `"-₹1,250.50"`
  */
 export function formatPaise(paise: number, options: FormatPaiseOptions = {}): string {
-  if (!Number.isInteger(paise)) {
-    throw new RangeError(`Expected integer paise amount, received: ${paise}`);
-  }
-
-  const isNegative = paise < 0;
-  const absPaise = Math.abs(paise);
-  const rupeesPart = Math.trunc(absPaise / 100);
-  const paisePart = absPaise % 100;
-
-  const formattedRupees = groupIndianDigits(String(rupeesPart));
-  const prefix = isNegative ? '-₹' : '₹';
-
-  if (options.compact && paisePart === 0) {
-    return `${prefix}${formattedRupees}`;
-  }
-
-  const formattedPaise = String(paisePart).padStart(2, '0');
-  return `${prefix}${formattedRupees}.${formattedPaise}`;
+  const parts = splitFormattedPaise(paise, options);
+  const gap = options.spaced ? '\u00A0' : '';
+  const prefix = parts.isNegative ? `-₹${gap}` : `₹${gap}`;
+  return parts.paise === null
+    ? `${prefix}${parts.rupees}`
+    : `${prefix}${parts.rupees}.${parts.paise}`;
 }
 
 /**

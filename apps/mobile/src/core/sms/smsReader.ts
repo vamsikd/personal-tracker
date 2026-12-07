@@ -17,12 +17,13 @@ const DEFAULT_SMS_LIMIT = 200;
 const MAX_SMS_LIMIT = 500;
 
 /**
- * Security guardrail (`docs/arch/01-security-model.md` §5):
- * Read-only members (`viewer`) and non-members (`none`) MUST NEVER request `READ_SMS`
- * or scan device SMS. Only `owner` and `editor` roles may opt in.
+ * Security guardrail (`docs/arch/01-security-model.md` §5, `ADR-0006`):
+ * Active space members (`owner`, `editor`, and opt-in `viewer`) may scan their own device
+ * SMS into the shared In Review queue (`smsDrafts`); non-members (`none`) are always denied.
+ * Viewers can only submit their own parsed drafts — never approve, edit, or delete.
  */
 export function canUseSmsIngestion(permission: ModulePermission): boolean {
-  return permission === 'owner' || permission === 'editor';
+  return permission === 'owner' || permission === 'editor' || permission === 'viewer';
 }
 
 export function isSmsIngestionSupported(): boolean {
@@ -49,13 +50,7 @@ export async function requestSmsReadPermission(
     return 'granted';
   }
 
-  const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS, {
-    title: 'Allow On-Device SMS Review',
-    message:
-      'Personal Tracker scans bank and UPI transaction alerts locally on your phone to draft expenses for your review. Raw SMS messages are never uploaded.',
-    buttonPositive: 'Allow',
-    buttonNegative: 'Not Now',
-  });
+  const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS);
 
   if (result === PermissionsAndroid.RESULTS.GRANTED) {
     return 'granted';

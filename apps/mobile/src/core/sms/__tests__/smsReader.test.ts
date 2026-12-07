@@ -38,22 +38,21 @@ describe('smsReader core wrapper', () => {
     Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
   });
 
-  it('enforces role privacy guardrail: allows owner/editor, denies viewer/none', () => {
+  it('enforces role privacy guardrail: allows active members (owner/editor/viewer), denies none', () => {
     expect(canUseSmsIngestion('owner')).toBe(true);
     expect(canUseSmsIngestion('editor')).toBe(true);
-    expect(canUseSmsIngestion('viewer')).toBe(false);
+    expect(canUseSmsIngestion('viewer')).toBe(true);
     expect(canUseSmsIngestion('none')).toBe(false);
   });
 
-  it('never requests READ_SMS or reads inbox for viewer or none roles', async () => {
+  it('never requests READ_SMS or reads inbox for none role', async () => {
     const requestSpy = jest.spyOn(PermissionsAndroid, 'request');
 
-    await expect(requestSmsReadPermission('viewer')).resolves.toBe('denied');
     await expect(requestSmsReadPermission('none')).resolves.toBe('denied');
     expect(requestSpy).not.toHaveBeenCalled();
 
     await expect(
-      readSmsInboxSince({ permission: 'viewer', sinceMs: 1000 }),
+      readSmsInboxSince({ permission: 'none', sinceMs: 1000 }),
     ).resolves.toEqual([]);
     expect(mockedReadNative).not.toHaveBeenCalled();
   });

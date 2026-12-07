@@ -10,7 +10,7 @@ Every component belongs to exactly one tier—never mix tiers or bypass a lower 
 
 | Tier | Location | Owns | Allowed Imports |
 | :--- | :--- | :--- | :--- |
-| **1. UI Primitives** | `src/components/ui/` | Stateless design-system building blocks (`Text`, `Button`, `Card`, `SectionCard`, `ScreenHeader`, `ListRow`, `ProfileRow`, `Avatar`, `BrandMark`, `Badge`, `InfoTip`, `Toggle`, `SegmentedControl`, `TabBar`, `TextField`, `Separator`) | `ui/`, `core/theme`, `core/utils` |
+| **1. UI Primitives** | `src/components/ui/` | Stateless design-system building blocks (`Text`, `AmountText`, `Button`, `Card`, `SectionCard`, `BottomSheet`, `FloatingActionButton`, `SwipeableRow`, `ScreenHeader`, `ListRow`, `ProfileRow`, `Avatar`, `BrandMark`, `Badge`, `InfoTip`, `Toggle`, `SegmentedControl`, `TabBar`, `TextField`, `Separator`) | `ui/`, `core/theme`, `core/utils` |
 | **2. App Shell & Feedback** | `src/components/shell/`, `src/components/feedback/` | Cross-module chrome (`ModuleShell`, `AppTopBar`, `AppDrawer`, `ModuleTabIcon`) and standard states (`EmptyState`, `ErrorBanner`, `ConfirmDialog`, `CardSkeleton`) | `ui/`, `shell/`, `feedback/`, `core/` |
 | **3. Feature Components & Thin Routes** | `src/modules/<mod>/ui/`, `app/` | Domain-specific compositions (e.g., `ExpenseRow`, `MonthlySummaryCard`) and thin Expo Router route entrypoints | `ui/`, `shell/`, `feedback/`, own `modules/<mod>/`, `core/` |
 

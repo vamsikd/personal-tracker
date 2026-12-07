@@ -22,6 +22,13 @@ describe('formatPaise', () => {
     expect(formatPaise(-10000000, { compact: true })).toBe('-₹1,00,000');
   });
 
+  it('supports whole-rupee rounding and spaced rupee symbol for consolidated totals', () => {
+    expect(formatPaise(1245050, { round: true })).toBe('₹12,451');
+    expect(formatPaise(1245049, { round: true, spaced: true })).toBe('₹\u00A012,450');
+    expect(formatPaise(-9949, { round: true, spaced: true })).toBe('-₹\u00A099');
+    expect(formatPaise(-20, { round: true })).toBe('₹0');
+  });
+
   it('rejects non-integer paise values', () => {
     expect(() => formatPaise(10.5)).toThrow(RangeError);
     expect(() => formatPaise(Number.NaN)).toThrow(RangeError);

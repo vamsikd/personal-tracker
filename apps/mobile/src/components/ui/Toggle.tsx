@@ -4,11 +4,12 @@ import { Animated, Easing, Pressable, View } from 'react-native';
 import { useTheme } from '@/core/theme';
 import { cn } from '@/core/utils';
 
-const TRACK_WIDTH = 48;
-const TRACK_HEIGHT = 28;
-const THUMB_SIZE = 22;
-const TRACK_PADDING = 3;
-const TRAVEL_X = TRACK_WIDTH - THUMB_SIZE - TRACK_PADDING * 2;
+const TRACK_WIDTH = 42;
+const TRACK_HEIGHT = 24;
+const THUMB_SIZE = 18;
+const TRACK_BORDER = 1;
+const TRACK_PADDING = 2;
+const TRAVEL_X = TRACK_WIDTH - THUMB_SIZE - (TRACK_PADDING + TRACK_BORDER) * 2;
 
 export interface ToggleProps {
   value: boolean;
@@ -55,7 +56,7 @@ export function Toggle({
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ checked: value, disabled }}
       disabled={disabled}
-      hitSlop={10}
+      hitSlop={12}
       onPress={() => onValueChange(!value)}
       className={cn(disabled && 'opacity-50', className)}
     >
@@ -66,7 +67,7 @@ export function Toggle({
           padding: TRACK_PADDING,
           backgroundColor: value ? palette.primary : palette.muted,
           borderColor: value ? palette.primary : palette.border,
-          borderWidth: 1,
+          borderWidth: TRACK_BORDER,
         }}
         className="justify-center rounded-full"
       >

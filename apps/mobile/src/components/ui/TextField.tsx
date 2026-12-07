@@ -4,10 +4,12 @@ import { TextInput, type TextInputProps, View } from 'react-native';
 import { useTheme } from '@/core/theme';
 import { cn } from '@/core/utils';
 
+import { InfoTip } from './InfoTip';
 import { Text } from './Text';
 
 export interface TextFieldProps extends TextInputProps {
   label: string;
+  infoTip?: string;
   error?: string | null;
   helperText?: string;
   containerClassName?: string;
@@ -16,6 +18,7 @@ export interface TextFieldProps extends TextInputProps {
 
 export function TextField({
   label,
+  infoTip,
   error,
   helperText,
   containerClassName,
@@ -27,7 +30,12 @@ export function TextField({
 
   return (
     <View className={cn('gap-1.5', containerClassName)}>
-      <Text variant="caption">{label}</Text>
+      <View className="flex-row items-center gap-1">
+        <Text variant="caption" className="font-medium">
+          {label}
+        </Text>
+        {infoTip ? <InfoTip title={label.replace(/\s*\*$/, '')} message={infoTip} /> : null}
+      </View>
       <TextInput
         placeholderTextColor={placeholderTextColor ?? palette.mutedForeground}
         className={cn(
