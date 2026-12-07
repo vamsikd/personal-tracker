@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   ChevronRight,
   ClipboardPaste,
-  CreditCard,
   MessageSquareText,
   Pencil,
   RotateCcw,
@@ -30,10 +29,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CardSkeleton, ConfirmDialog, ErrorBanner } from '@/components/feedback';
 import {
-  Badge,
   BottomSheet,
   Button,
   Card,
+  InfoTip,
   ListRow,
   ScreenHeader,
   SectionCard,
@@ -55,6 +54,7 @@ import {
   type ExpenseType,
   formatLocalDateIso,
   normalizeAliasKey,
+  type ParsedSmsTransaction,
   parseFinancialSms,
   recognizeMerchantAndCategory,
 } from '../domain';
@@ -71,7 +71,9 @@ import {
   useUpsertMerchantAlias,
 } from '../hooks';
 
+import { BankBadge } from './BankBadge';
 import { CategoryBadge } from './categoryVisuals';
+import { SmsDraftReviewRow } from './SmsDraftReviewRow';
 
 type EntryTabMode = 'manual' | 'paste';
 const ENTRY_TAB_ORDER: readonly EntryTabMode[] = ['manual', 'paste'];
@@ -81,10 +83,12 @@ interface DraftPrefill {
   amount: string;
   type: ExpenseType;
   merchant: string;
+  rawCounterparty: string | null;
   categoryId: string | null;
   date: string;
   paymentSourceId: string;
   cardLastFour: string | null;
+  sourceSms: string;
 }
 
 function firstParam(raw: string | string[] | undefined): string | undefined {
@@ -114,10 +118,12 @@ export function ExpenseEntryScreen() {
     prefillAmount?: string;
     prefillType?: string;
     prefillMerchant?: string;
+    prefillRawCounterparty?: string;
     prefillCategoryId?: string;
     prefillDate?: string;
     prefillSourceId?: string;
     prefillLastFour?: string;
+    prefillSourceSms?: string;
   }>();
 
   const expenseId = firstParam(params.id);
@@ -130,10 +136,12 @@ export function ExpenseEntryScreen() {
         amount: firstParam(params.prefillAmount) ?? '',
         type: parseExpenseType(firstParam(params.prefillType)),
         merchant: firstParam(params.prefillMerchant) ?? '',
+        rawCounterparty: firstParam(params.prefillRawCounterparty) ?? null,
         categoryId: firstParam(params.prefillCategoryId) ?? null,
         date: firstParam(params.prefillDate) ?? formatLocalDateIso(new Date()),
         paymentSourceId: firstParam(params.prefillSourceId) ?? 'src_other',
         cardLastFour: firstParam(params.prefillLastFour) ?? null,
+        sourceSms: firstParam(params.prefillSourceSms) ?? '',
       }
     : null;
 
@@ -217,6 +225,9 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [smsMessageHash, setSmsMessageHash] = useState<string | null>(
     existing?.smsMessageHash ?? prefill?.draftHash ?? null,
   );
+  const [sourceSmsInput, setSourceSmsInput] = useState<string>(
+    existing?.sourceSms ?? prefill?.sourceSms ?? '',
+  );
   const [pendingDraftHash, setPendingDraftHash] = useState<string | null>(
     prefill?.draftHash ?? null,
   );
@@ -229,7 +240,12 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [formError, setFormError] = useState<string | null>(null);
 
   const [pastedSms, setPastedSms] = useState('');
+  const [parsedPaste, setParsedPaste] = useState<ParsedSmsTransaction | null>(null);
+  const [parsedPasteHash, setParsedPasteHash] = useState<string | null>(null);
+  const [pasteRawCounterparty, setPasteRawCounterparty] = useState<string | null>(null);
+  const [pasteParseError, setPasteParseError] = useState<string | null>(null);
   const [pasteDuplicateWarning, setPasteDuplicateWarning] = useState<string | null>(null);
+  const [isParsingSms, setIsParsingSms] = useState(false);
 
   const activeCategories = useMemo(
     () => categories.filter((c) => c.isActive),
@@ -261,26 +277,65 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     paymentSources[0];
 
   const trimmedNote = notesInput.trim();
-  const aliasCandidate = trimmedNote.slice(0, 50);
+  const rawSmsAliasSource = (prefill?.rawCounterparty ?? pasteRawCounterparty)?.trim() || null;
+  // When approving an SMS draft or pasted SMS, learn the raw SMS counterparty → user's clean note & category
+  // so future SMS with that raw counterparty auto-fill Notes & Category for 1-swipe approval.
+  const aliasCandidate = (rawSmsAliasSource ?? trimmedNote).slice(0, 50);
+  const aliasMerchantTarget = (trimmedNote || rawSmsAliasSource || '').slice(0, 60);
   const aliasCandidateKey = normalizeAliasKey(aliasCandidate);
   const existingMatchingAlias = useMemo(
     () => aliases.find((a) => a.normalizedAlias === aliasCandidateKey) ?? null,
     [aliasCandidateKey, aliases],
   );
   const canOfferRememberAlias =
-    !readOnly && aliasCandidateKey.length >= 2 && Boolean(selectedCategory);
+    !readOnly &&
+    aliasCandidateKey.length >= 2 &&
+    aliasMerchantTarget.length >= 2 &&
+    Boolean(selectedCategory);
 
-  const pastedPreview = useMemo(() => {
-    if (pastedSms.trim().length < 10) {
-      return null;
+  const handleParsePastedSms = async () => {
+    Keyboard.dismiss();
+    setFormError(null);
+    setPasteParseError(null);
+    setPasteDuplicateWarning(null);
+    setParsedPaste(null);
+    setParsedPasteHash(null);
+
+    const trimmed = pastedSms.trim();
+    if (trimmed.length < 10) {
+      setPasteParseError('Paste a full bank transaction SMS to parse.');
+      return;
     }
-    return parseFinancialSms({
-      body: pastedSms,
+
+    const parsed = parseFinancialSms({
+      body: trimmed,
       paymentSources: activeSources,
       aliases,
       categories: activeCategories,
     });
-  }, [activeCategories, activeSources, aliases, pastedSms]);
+    if (!parsed) {
+      setPasteParseError(
+        'Could not extract a financial transaction from this message (OTPs and promotional messages are automatically ignored).',
+      );
+      return;
+    }
+
+    setIsParsingSms(true);
+    try {
+      const { hash, duplicate } = await smsQueue.computeSmsHashAndCheckDuplicate(
+        parsed.normalizedSms,
+      );
+      if (duplicate) {
+        setPasteDuplicateWarning(
+          `Already recorded on ${formatDisplayDate(duplicate.transactionDate)} (${formatPaise(duplicate.amountPaise, { compact: true, spaced: true })}). Swipe right to save anyway, or tap to edit.`,
+        );
+      }
+      setParsedPaste(parsed);
+      setParsedPasteHash(hash);
+    } finally {
+      setIsParsingSms(false);
+    }
+  };
 
   const handleDateChange = (event: DateTimePickerEvent, selected?: Date) => {
     if (Platform.OS === 'android') {
@@ -332,18 +387,17 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       cardLastFour: selectedSource?.lastFourDigits ?? cardLastFour,
       entryMethod,
       smsMessageHash,
+      sourceSms: sourceSmsInput.trim().length > 0 ? sourceSmsInput.trim().slice(0, 600) : null,
     };
 
     Keyboard.dismiss();
     try {
       if (isEditing) {
         await updateMutation.mutateAsync(payload);
+      } else if (pendingDraftHash) {
+        await smsQueue.approveDraft({ smsMessageHash: pendingDraftHash, expense: payload });
       } else {
         await createMutation.mutateAsync(payload);
-      }
-
-      if (pendingDraftHash) {
-        await smsQueue.markApproved(pendingDraftHash);
       }
 
       if (rememberAlias && canOfferRememberAlias && selectedCategory) {
@@ -352,7 +406,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
             id: existingMatchingAlias?.id ?? aliasCandidateKey,
             alias: aliasCandidate,
             normalizedAlias: aliasCandidateKey,
-            merchantName: trimmedNote.slice(0, 60),
+            merchantName: aliasMerchantTarget,
             categoryId: selectedCategory.id,
             usageCount: (existingMatchingAlias?.usageCount ?? 0) + 1,
             createdByUid: existingMatchingAlias?.createdByUid ?? userUid,
@@ -370,22 +424,17 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     }
   };
 
-  const handleLoadParsedIntoManual = async (parsed: NonNullable<typeof pastedPreview>) => {
+  const handleLoadParsedIntoManual = (parsed: ParsedSmsTransaction, hash: string | null) => {
     setFormError(null);
-    setPasteDuplicateWarning(null);
-    const { hash, duplicate } = await smsQueue.computeSmsHashAndCheckDuplicate(
-      parsed.normalizedSms,
-    );
-    if (duplicate) {
-      setPasteDuplicateWarning(
-        `Already recorded on ${formatDisplayDate(duplicate.transactionDate)} (${formatPaise(duplicate.amountPaise, { compact: true })}).`,
-      );
-    }
     setAmountInput(String(parsed.amountPaise / 100));
     setType(parsed.type);
     setNotesInput(parsed.merchant ?? '');
+    setPasteRawCounterparty(parsed.rawCounterparty ?? parsed.merchant ?? null);
     if (parsed.suggestedCategoryId) {
       setCategoryId(parsed.suggestedCategoryId);
+      setCategoryTouched(true);
+    } else {
+      setCategoryId(parsed.type === 'income' ? 'cat_other_income' : 'cat_other_expense');
       setCategoryTouched(true);
     }
     setTransactionDate(parsed.transactionDate);
@@ -393,34 +442,30 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     setCardLastFour(parsed.cardLastFour);
     setEntryMethod('sms_paste');
     setSmsMessageHash(hash);
+    setSourceSmsInput(pastedSms.trim().slice(0, 600));
     setPendingDraftHash(null);
     setMode('manual');
   };
 
   const handleSavePastedDirect = async () => {
-    if (!pastedPreview || readOnly) {
+    if (!parsedPaste || readOnly) {
       return;
     }
     setFormError(null);
-    setPasteDuplicateWarning(null);
 
     try {
-      const { hash, duplicate } = await smsQueue.computeSmsHashAndCheckDuplicate(
-        pastedPreview.normalizedSms,
-      );
-      if (duplicate && !pasteDuplicateWarning) {
-        setPasteDuplicateWarning(
-          `Duplicate detected: already logged on ${formatDisplayDate(duplicate.transactionDate)} for ${formatPaise(duplicate.amountPaise, { compact: true })}. Tap Save Expense again to save anyway, or Edit Details.`,
-        );
-        return;
-      }
+      const hash =
+        parsedPasteHash ??
+        (await smsQueue.computeSmsHashAndCheckDuplicate(parsedPaste.normalizedSms)).hash;
 
       const targetCategory =
-        categories.find((c) => c.id === pastedPreview.suggestedCategoryId) ??
+        categories.find((c) => c.id === parsedPaste.suggestedCategoryId) ??
         categories.find((c) =>
-          pastedPreview.type === 'income'
+          parsedPaste.type === 'income'
             ? c.id === 'cat_other_income'
-            : c.id === 'cat_other_expense',
+            : parsedPaste.type === 'transfer'
+              ? c.id === 'cat_transfer'
+              : c.id === 'cat_other_expense',
         ) ??
         categories[0];
 
@@ -437,24 +482,33 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         updatedAt: nowIso,
         deletedAt: null,
         schemaVersion: EXPENSE_SCHEMA_VERSION,
-        amountPaise: pastedPreview.amountPaise,
-        type: pastedPreview.type,
+        amountPaise: parsedPaste.amountPaise,
+        type: parsedPaste.type,
         categoryId: targetCategory.id,
         categoryName: targetCategory.name,
-        merchant: pastedPreview.merchant,
-        notes: pastedPreview.merchant,
-        transactionDate: pastedPreview.transactionDate,
-        paymentSourceId: pastedPreview.paymentSourceId,
-        paymentSourceName: pastedPreview.paymentSourceName,
-        sourceType: pastedPreview.sourceType,
-        cardLastFour: pastedPreview.cardLastFour,
+        merchant: parsedPaste.merchant ?? parsedPaste.transferDirectionLabel ?? null,
+        notes: parsedPaste.transferDirectionLabel ?? parsedPaste.merchant,
+        transactionDate: parsedPaste.transactionDate,
+        paymentSourceId: parsedPaste.paymentSourceId,
+        paymentSourceName: parsedPaste.paymentSourceName,
+        sourceType: parsedPaste.sourceType,
+        cardLastFour: parsedPaste.cardLastFour,
         entryMethod: 'sms_paste',
         smsMessageHash: hash,
+        sourceSms: pastedSms.trim().length > 0 ? pastedSms.trim().slice(0, 600) : null,
       });
       router.back();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not save pasted SMS.');
     }
+  };
+
+  const handleDiscardParsedPaste = () => {
+    setParsedPaste(null);
+    setParsedPasteHash(null);
+    setPasteDuplicateWarning(null);
+    setPasteParseError(null);
+    setPastedSms('');
   };
 
   const isSaving =
@@ -737,13 +791,14 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                       onPress={() => setShowSourcePicker(true)}
                       className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
                     >
-                      <CreditCard size={17} color={palette.primary} />
+                      <BankBadge
+                        name={selectedSource?.friendlyName ?? 'Other'}
+                        institutionName={selectedSource?.institutionName}
+                        sourceType={selectedSource?.sourceType}
+                        size="sm"
+                      />
                       <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
-                        {selectedSource?.lastFourDigits
-                          ? `${selectedSource.friendlyName} ••${selectedSource.lastFourDigits}`
-                          : cardLastFour
-                            ? `${selectedSource?.friendlyName ?? 'Other'} ••${cardLastFour}`
-                            : (selectedSource?.friendlyName ?? 'Other')}
+                        {selectedSource?.friendlyName ?? 'Other'}
                       </Text>
                       {!readOnly ? (
                         <ChevronRight size={17} color={palette.mutedForeground} />
@@ -759,9 +814,11 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         iconContainer
                         title={
                           canOfferRememberAlias
-                            ? existingMatchingAlias
-                              ? `Update alias "${aliasCandidate}"`
-                              : `Remember "${aliasCandidate}"`
+                            ? aliasCandidate.toLowerCase() !== aliasMerchantTarget.toLowerCase()
+                              ? `Map "${aliasCandidate}" → "${aliasMerchantTarget}"`
+                              : existingMatchingAlias
+                                ? `Update alias "${aliasCandidate}"`
+                                : `Remember "${aliasCandidate}"`
                             : 'Remember as alias'
                         }
                         subtitle={
@@ -779,6 +836,28 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         }
                       />
                     </>
+                  ) : null}
+                  {sourceSmsInput.trim().length > 0 ? (
+                    <View className="gap-1">
+                      <View className="flex-row items-center gap-1">
+                        <Text variant="caption" className="font-medium">
+                          Source SMS
+                        </Text>
+                        <InfoTip
+                          title="Source SMS"
+                          message="Read-only original bank SMS text attached for quick reference. Auto-filled when approving from In Review or Paste SMS, and visible to members in a shared space."
+                        />
+                      </View>
+                      <View className="rounded-xl border border-border bg-muted/60 px-3 py-2.5">
+                        <Text
+                          variant="caption"
+                          selectable
+                          className="text-[13px] leading-5 text-foreground/85"
+                        >
+                          {sourceSmsInput}
+                        </Text>
+                      </View>
+                    </View>
                   ) : null}
                 </Card>
 
@@ -799,106 +878,85 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                 ) : null}
               </>
             ) : (
-              <SectionCard
-                title="Paste Bank SMS"
-                infoTip="Paste any Indian bank debit, credit, UPI, or card SMS. Parsing runs 100% locally on your phone; raw SMS is never uploaded."
-                icon={<MessageSquareText size={16} color={palette.primary} />}
-              >
-                <TextInput
-                  value={pastedSms}
-                  onChangeText={(text) => {
-                    setPastedSms(text);
-                    setPasteDuplicateWarning(null);
-                  }}
-                  multiline
-                  numberOfLines={4}
-                  textAlignVertical="top"
-                  placeholder="Paste bank transaction SMS here (e.g., Rs. 2,499 spent on HDFC Credit Card ending 4521 at AMAZON on 06-Dec-2026)"
-                  placeholderTextColor={palette.mutedForeground}
-                  style={{ color: palette.foreground }}
-                  className="min-h-[110px] rounded-xl border border-input bg-muted p-3 text-[14px]"
-                />
-
-                {pasteDuplicateWarning ? (
-                  <ErrorBanner
-                    message={pasteDuplicateWarning}
-                    onRetry={() => setPasteDuplicateWarning(null)}
-                    retryLabel="Dismiss"
+              <View className="gap-3">
+                <SectionCard
+                  title="Paste Bank SMS"
+                  infoTip="Paste any Indian bank debit, credit, UPI, or card SMS. Parsing runs 100% locally on your phone; raw SMS is never uploaded."
+                  icon={<MessageSquareText size={16} color={palette.primary} />}
+                >
+                  <TextInput
+                    value={pastedSms}
+                    onChangeText={(text) => {
+                      setPastedSms(text);
+                      setPasteParseError(null);
+                      setPasteDuplicateWarning(null);
+                      if (parsedPaste) {
+                        setParsedPaste(null);
+                        setParsedPasteHash(null);
+                      }
+                    }}
+                    multiline
+                    numberOfLines={4}
+                    textAlignVertical="top"
+                    placeholder="Paste bank transaction SMS here (e.g., ICICI Bank ACCT XX130 debited for Rs 10000 on 07-DEC-26...)"
+                    placeholderTextColor={palette.mutedForeground}
+                    style={{ color: palette.foreground }}
+                    className="min-h-[110px] rounded-xl border border-input bg-muted p-3 text-[14px]"
                   />
+
+                  <Button
+                    label={isParsingSms ? 'Parsing...' : 'Parse SMS'}
+                    loading={isParsingSms}
+                    disabled={pastedSms.trim().length < 10}
+                    leftIcon={<Sparkles size={15} color={palette.primaryForeground} />}
+                    onPress={() => void handleParsePastedSms()}
+                  />
+
+                  {pasteParseError ? (
+                    <Text variant="caption" className="text-warning">
+                      {pasteParseError}
+                    </Text>
+                  ) : null}
+
+                  {pasteDuplicateWarning ? (
+                    <ErrorBanner
+                      message={pasteDuplicateWarning}
+                      onRetry={() => setPasteDuplicateWarning(null)}
+                      retryLabel="Dismiss"
+                    />
+                  ) : null}
+                </SectionCard>
+
+                {parsedPaste ? (
+                  <SectionCard
+                    title="Parsed Transaction"
+                    icon={<Sparkles size={16} color={palette.primary} />}
+                    compact
+                  >
+                    <Text variant="caption" className="pb-1">
+                      Swipe right to approve · Swipe left to delete · Tap to edit
+                    </Text>
+                    <SmsDraftReviewRow
+                      key={parsedPasteHash ?? parsedPaste.normalizedSms}
+                      item={{
+                        amountPaise: parsedPaste.amountPaise,
+                        type: parsedPaste.type,
+                        merchant: parsedPaste.merchant,
+                        dateIso: parsedPaste.transactionDate,
+                        categoryName: parsedPaste.suggestedCategoryName,
+                        paymentSourceId: parsedPaste.paymentSourceId,
+                        paymentSourceName: parsedPaste.paymentSourceName,
+                        cardLastFour: parsedPaste.cardLastFour,
+                        transferDirectionLabel: parsedPaste.transferDirectionLabel ?? null,
+                      }}
+                      approving={createMutation.isPending}
+                      onPress={() => handleLoadParsedIntoManual(parsedPaste, parsedPasteHash)}
+                      onApprove={() => void handleSavePastedDirect()}
+                      onDelete={handleDiscardParsedPaste}
+                    />
+                  </SectionCard>
                 ) : null}
-
-                {pastedSms.trim().length >= 10 && !pastedPreview ? (
-                  <Text variant="caption" className="text-warning">
-                    Could not extract a financial transaction from this message (OTPs and
-                    promotional messages are automatically ignored).
-                  </Text>
-                ) : null}
-
-                {pastedPreview ? (
-                  <Card className="gap-2.5 bg-muted/40">
-                    <View className="flex-row items-center justify-between">
-                      <Text variant="title" tabular>
-                        {formatPaise(pastedPreview.amountPaise, { compact: true })}
-                      </Text>
-                      <Badge
-                        label={pastedPreview.type.toUpperCase()}
-                        variant={pastedPreview.type === 'income' ? 'success' : 'primary'}
-                      />
-                    </View>
-
-                    <Separator />
-
-                    <View className="gap-1">
-                      <Text variant="caption">
-                        Merchant:{' '}
-                        <Text variant="caption" className="font-semibold text-foreground">
-                          {pastedPreview.merchant ?? 'Unspecified'}
-                        </Text>
-                      </Text>
-                      <Text variant="caption">
-                        Suggested Category:{' '}
-                        <Text variant="caption" className="font-semibold text-foreground">
-                          {pastedPreview.suggestedCategoryName ?? 'Select in Edit'}
-                        </Text>
-                      </Text>
-                      <Text variant="caption">
-                        Payment Source:{' '}
-                        <Text variant="caption" className="font-semibold text-foreground">
-                          {pastedPreview.cardLastFour &&
-                          !pastedPreview.paymentSourceName.includes(pastedPreview.cardLastFour)
-                            ? `${pastedPreview.paymentSourceName} (••${pastedPreview.cardLastFour})`
-                            : pastedPreview.paymentSourceName}
-                        </Text>
-                      </Text>
-                      <Text variant="caption">
-                        Date:{' '}
-                        <Text variant="caption" className="font-semibold text-foreground">
-                          {formatDisplayDate(pastedPreview.transactionDate)}
-                        </Text>
-                      </Text>
-                    </View>
-
-                    <View className="flex-row gap-2 pt-1">
-                      <View className="flex-1">
-                        <Button
-                          label="Edit Details"
-                          variant="secondary"
-                          leftIcon={<Pencil size={15} color={palette.secondaryForeground} />}
-                          onPress={() => void handleLoadParsedIntoManual(pastedPreview)}
-                        />
-                      </View>
-                      <View className="flex-1">
-                        <Button
-                          label={createMutation.isPending ? 'Saving...' : 'Save Expense'}
-                          loading={createMutation.isPending}
-                          leftIcon={<Check size={15} color={palette.primaryForeground} />}
-                          onPress={() => void handleSavePastedDirect()}
-                        />
-                      </View>
-                    </View>
-                  </Card>
-                ) : null}
-              </SectionCard>
+              </View>
             )}
           </TabContent>
         </ScrollView>
@@ -948,14 +1006,24 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           <React.Fragment key={src.id}>
             {idx > 0 ? <Separator /> : null}
             <ListRow
-              icon={<CreditCard size={16} color={palette.primary} />}
-              iconContainer
-              title={
-                src.lastFourDigits
-                  ? `${src.friendlyName} ••${src.lastFourDigits}`
-                  : src.friendlyName
+              icon={
+                <BankBadge
+                  name={src.friendlyName}
+                  institutionName={src.institutionName}
+                  sourceType={src.sourceType}
+                />
               }
-              subtitle={src.institutionName ?? src.sourceType.replace('_', ' ')}
+              title={src.friendlyName}
+              subtitle={
+                src.institutionName ??
+                (src.sourceType === 'credit_card'
+                  ? 'Credit Card'
+                  : src.sourceType === 'bank_account' || src.sourceType === 'debit_card'
+                    ? 'Bank Account'
+                    : src.sourceType === 'planned'
+                      ? 'Set aside for future expenses'
+                      : 'Built-in')
+              }
               rightSlot={
                 src.id === paymentSourceId ? (
                   <Check size={17} color={palette.primary} />

@@ -600,5 +600,93 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
         updatedAt: NOW,
       }),
     );
+
+    // Shared SMS Review Queue (ADR-0006):
+    // - Viewer (Alice) can scan/create & update her OWN draft, and read all drafts,
+    //   but CANNOT update another user's draft, CANNOT delete/approve, and CANNOT write dismissedSms.
+    // - Owner & Editor (Bob) can read, create, update, and hard-delete drafts + write dismissedSms.
+    const makeSmsDraft = (hash: string, uid: string) => ({
+      id: hash,
+      createdByUid: uid,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      schemaVersion: 1,
+      amountPaise: 125000,
+      type: 'expense',
+      categoryId: 'cat_food',
+      categoryName: 'Food & Dining',
+      merchant: 'Swiggy',
+      notes: 'Swiggy',
+      transactionDate: '2026-12-07',
+      paymentSourceId: 'card-4521',
+      paymentSourceName: 'HDFC Regalia',
+      sourceType: 'credit_card',
+      cardLastFour: '4521',
+      entryMethod: 'sms_auto',
+      smsMessageHash: hash,
+      sourceSms: 'Rs. 1,250 spent on HDFC Card 4521 at SWIGGY on 07-Dec-2026.',
+      sender: 'VM-HDFCBK',
+      receivedAt: NOW,
+      rawCounterparty: 'SWIGGY',
+      accountSuffix: '4521',
+      transferDirectionLabel: null,
+    });
+
+    const aliceHash = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+    const ownerHash = 'f6e5d4c3b2a1f6e5d4c3b2a1f6e5d4c3';
+
+    // Alice (viewer) scans her own phone SMS into the shared queue
+    await assertSucceeds(
+      setDoc(doc(aliceDb, 'users', OWNER_UID, 'smsDrafts', aliceHash), makeSmsDraft(aliceHash, ALICE_UID)),
+    );
+    // Owner creates their own draft
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'smsDrafts', ownerHash), makeSmsDraft(ownerHash, OWNER_UID)),
+    );
+    // Alice can read both drafts and update her own draft on re-scan
+    await assertSucceeds(getDoc(doc(aliceDb, 'users', OWNER_UID, 'smsDrafts', ownerHash)));
+    await assertSucceeds(
+      updateDoc(doc(aliceDb, 'users', OWNER_UID, 'smsDrafts', aliceHash), {
+        merchant: 'Swiggy Instamart',
+        updatedAt: NOW,
+      }),
+    );
+    // Alice CANNOT update owner's draft, CANNOT delete any draft, and CANNOT write dismissedSms
+    await assertFails(
+      updateDoc(doc(aliceDb, 'users', OWNER_UID, 'smsDrafts', ownerHash), {
+        merchant: 'Tampered',
+        updatedAt: NOW,
+      }),
+    );
+    await assertFails(deleteDoc(doc(aliceDb, 'users', OWNER_UID, 'smsDrafts', aliceHash)));
+    await assertFails(
+      setDoc(doc(aliceDb, 'users', OWNER_UID, 'expenseConfig', 'dismissedSms'), {
+        id: 'dismissedSms',
+        createdByUid: ALICE_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: 1,
+        hashes: [aliceHash],
+      }),
+    );
+
+    // Editor (Bob) CAN dismiss Alice's draft (write dismissedSms + delete smsDrafts/{aliceHash})
+    const dismissBatch = writeBatch(bobDb);
+    dismissBatch.set(doc(bobDb, 'users', OWNER_UID, 'expenseConfig', 'dismissedSms'), {
+      id: 'dismissedSms',
+      createdByUid: BOB_UID,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      schemaVersion: 1,
+      hashes: [aliceHash],
+    });
+    dismissBatch.delete(doc(bobDb, 'users', OWNER_UID, 'smsDrafts', aliceHash));
+    await assertSucceeds(dismissBatch.commit());
+
+    // Viewer (Alice) can read dismissedSms so her phone skips dismissed hashes on next scan
+    await assertSucceeds(getDoc(doc(aliceDb, 'users', OWNER_UID, 'expenseConfig', 'dismissedSms')));
   });
 });

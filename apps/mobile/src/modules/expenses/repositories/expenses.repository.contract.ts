@@ -7,6 +7,7 @@ import {
   type ExpenseCategory,
   type MerchantAlias,
   type PaymentSource,
+  type SmsDraft,
 } from '../domain';
 
 import type { ExpensesRepository } from './expensesRepository';
@@ -210,6 +211,70 @@ export function runExpensesRepositoryContractTests(
       if (otherOwnerUid) {
         expect(await repo.listExpenses(otherOwnerUid)).toEqual([]);
         expect(await repo.getBudgetConfig(otherOwnerUid)).toBeNull();
+      }
+    });
+
+    it('manages shared SMS review drafts with atomic approve/dismiss cleanup (ADR-0006)', async () => {
+      const hashApprove = '11112222333344445555666677778888';
+      const hashDismiss = 'aaaabbbbccccddddeeeeffff00001111';
+      const makeDraft = (hash: string, receivedAt: string): SmsDraft => ({
+        id: hash,
+        createdByUid: ownerUid,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+        amountPaise: 75000,
+        type: 'expense',
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        merchant: 'Swiggy',
+        notes: 'Swiggy',
+        transactionDate: '2026-12-06',
+        paymentSourceId: 'card_4521',
+        paymentSourceName: 'HDFC Regalia',
+        sourceType: 'credit_card',
+        cardLastFour: '4521',
+        entryMethod: 'sms_auto',
+        smsMessageHash: hash,
+        sourceSms: 'Rs. 750 spent on HDFC Card 4521 at SWIGGY on 06-Dec-2026.',
+        sender: 'VM-HDFCBK',
+        receivedAt,
+        rawCounterparty: 'SWIGGY',
+        accountSuffix: '4521',
+        transferDirectionLabel: null,
+      });
+
+      await repo.upsertSmsDrafts(ownerUid, [
+        makeDraft(hashApprove, '2026-12-06T11:00:00.000Z'),
+        makeDraft(hashDismiss, '2026-12-06T12:00:00.000Z'),
+      ]);
+
+      const listed = await repo.listSmsDrafts(ownerUid);
+      expect(listed.map((d) => d.smsMessageHash)).toEqual([hashDismiss, hashApprove]);
+
+      // Approve atomically creates Expense and hard-deletes draft
+      const approved = buildExpense(ownerUid, {
+        id: 'exp-from-draft',
+        entryMethod: 'sms_auto',
+        smsMessageHash: hashApprove,
+      });
+      await repo.approveSmsDraft(ownerUid, hashApprove, approved);
+      expect((await repo.getExpenseById(ownerUid, 'exp-from-draft'))?.smsMessageHash).toBe(
+        hashApprove,
+      );
+      expect((await repo.listSmsDrafts(ownerUid)).map((d) => d.smsMessageHash)).toEqual([
+        hashDismiss,
+      ]);
+
+      // Dismiss atomically records hash in dismissedSms and hard-deletes draft
+      await repo.dismissSmsDraft(ownerUid, hashDismiss, ownerUid, LATER);
+      expect(await repo.listSmsDrafts(ownerUid)).toEqual([]);
+      expect(await repo.listDismissedSmsHashes(ownerUid)).toContain(hashDismiss);
+
+      if (otherOwnerUid) {
+        expect(await repo.listSmsDrafts(otherOwnerUid)).toEqual([]);
+        expect(await repo.listDismissedSmsHashes(otherOwnerUid)).toEqual([]);
       }
     });
   });

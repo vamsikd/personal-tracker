@@ -135,7 +135,7 @@ export function SmsSettingsScreen() {
 
         <SectionCard
           title="On-Device SMS Detection"
-          infoTip="All SMS parsing happens strictly on your phone. Raw SMS messages and OTPs are never sent to Firebase. Choose when Personal Tracker checks your inbox."
+          infoTip="SMS filtering and parsing happen strictly on your phone. OTPs and personal texts never leave your device; parsed bank drafts sync to your space's shared In Review queue."
           icon={<ShieldCheck size={16} color={palette.primary} />}
           compact
         >

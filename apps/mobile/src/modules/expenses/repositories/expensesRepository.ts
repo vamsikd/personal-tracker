@@ -4,6 +4,7 @@ import type {
   ExpenseCategory,
   MerchantAlias,
   PaymentSource,
+  SmsDraft,
 } from '../domain';
 
 export interface ExpenseListFilter {
@@ -13,7 +14,7 @@ export interface ExpenseListFilter {
 }
 
 /**
- * Storage-agnostic contract for the Expense Tracker module (SPEC-02, ADR-0002).
+ * Storage-agnostic contract for the Expense Tracker module (SPEC-02, ADR-0002, ADR-0006).
  * All methods are Promise-based and reject only with `RepositoryError`.
  */
 export interface ExpensesRepository {
@@ -24,6 +25,18 @@ export interface ExpensesRepository {
   createExpense(spaceOwnerUid: string, input: Expense): Promise<Expense>;
   updateExpense(spaceOwnerUid: string, input: Expense): Promise<Expense>;
   removeExpense(spaceOwnerUid: string, id: string, updatedAt: string): Promise<void>;
+
+  // Shared SMS In Review queue (ephemeral invite-queue lifecycle: hard-deleted on Approve/Dismiss)
+  listSmsDrafts(spaceOwnerUid: string): Promise<SmsDraft[]>;
+  upsertSmsDrafts(spaceOwnerUid: string, drafts: readonly SmsDraft[]): Promise<void>;
+  approveSmsDraft(spaceOwnerUid: string, smsMessageHash: string, expense: Expense): Promise<Expense>;
+  dismissSmsDraft(
+    spaceOwnerUid: string,
+    smsMessageHash: string,
+    actorUid: string,
+    nowIso: string,
+  ): Promise<void>;
+  listDismissedSmsHashes(spaceOwnerUid: string): Promise<string[]>;
 
   // Module configuration collections (scoped to spaceOwnerUid)
   listCategories(spaceOwnerUid: string): Promise<ExpenseCategory[]>;

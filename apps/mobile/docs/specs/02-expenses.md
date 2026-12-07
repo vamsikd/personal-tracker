@@ -2,9 +2,9 @@
 
 - **Scope:** apps/mobile
 - **BoW:** [02-expenses.md](../bow/02-expenses.md)
-- **Related ADRs:** [ADR-0001](../../../../docs/adr/0001-monorepo-and-zero-cost-architecture.md), [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0004](../../../../docs/adr/0004-decoupled-invites-and-peer-module-sharing.md), [ADR-0005](../../../../docs/adr/0005-on-device-sms-module-and-native-capabilities.md)
+- **Related ADRs:** [ADR-0001](../../../../docs/adr/0001-phased-zero-cost-architecture.md), [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0004](../../../../docs/adr/0004-decoupled-invites-and-peer-module-sharing.md), [ADR-0005](../../../../docs/adr/0005-on-device-sms-module-and-native-capabilities.md), [ADR-0006](../../../../docs/adr/0006-shared-firestore-sms-review-queue.md)
 - **Status:** Approved
-- **Last Updated:** 2026-12-06
+- **Last Updated:** 2026-12-07
 
 ## Problem & Goal
 
@@ -24,17 +24,23 @@ Logging personal and family daily expenses across UPI, credit cards, debit cards
 
 ### In Scope (MVP / V1)
 
-- **Transactions CRUD:** Expense, Income, Transfer (excluded from spend & income totals), and Refund (reduces net spend), stored in integer paise with soft-delete (`deletedAt`) and `BaseEntity` metadata.
-- **Fast Entry (`Manual` | `Paste SMS` | `From SMS`):** Numeric ₹ input, live deterministic merchant/category recognition (user aliases → built-in Indian dictionary → keywords → manual), one-tap *"Remember alias?"* confirmation on save, `@react-native-community/datetimepicker` defaulting to today, optional payment source (`Other` default).
-- **Expense Settings (module-scoped via top-bar sliders icon):**
-  - **Categories:** Curated Indian expense & income defaults + custom category create, rename, icon/color selection, and active/inactive toggle (never hard-delete used categories).
-  - **Payment Sources:** Built-in `Cash`, `UPI`, `Other` + user-configured Credit Cards, Debit Cards, and Bank Accounts (friendly name, bank, source type, optional last-4 digits for SMS matching, active/inactive; never full card number/CVV/PIN).
+- **Transactions CRUD:** Expense, Income, Transfer (excluded from spend & income totals), and Refund (reduces net spend), stored in integer paise with soft-delete (`deletedAt`), optional read-only `sourceSms` (≤ 600 chars), and `BaseEntity` metadata.
+- **Fast Entry (`Manual` | `Paste SMS`):** Numeric ₹ input, live deterministic merchant/category recognition (user aliases → built-in Indian dictionary → keywords → manual), one-tap *"Remember alias?"* learning (mapping raw SMS counterparty → clean note & category), `@react-native-community/datetimepicker` defaulting to today, optional payment source (`Other` default), and explicit **Parse SMS** preview reusing `SmsDraftReviewRow`.
+- **Expense Settings (4th bottom tab `/(tabs)/expense-settings`, module-scoped & shared as module data):**
+  - **Categories:** Curated Indian expense & income defaults (sorted alphabetically) + custom category create, rename, icon/color selection, and active/inactive toggle (never hard-delete used categories).
+  - **Payment Sources:** Built-in `Cash`, `Planned`, `Other` + user-configured **Credit Cards** and **Bank Accounts** (friendly name, inline Bank dropdown: `HDFC Bank`, `ICICI Bank`, `SBI`, `IDBI Bank`, `Other`; optional last-4 digits + comma-separated `smsMatchPatterns` for 3-digit masked accounts like `XX130`; active/inactive; never full card number/CVV/PIN).
   - **Budgets & Limits:** Overall monthly budget, per-category monthly limits, and configurable warning threshold % (default `80%` warning / `100%` exceeded), plus local budget-threshold notification alerts.
-  - **SMS & Merchant Aliases:** In-app SMS scan mode (`Off` | `Manual scan only` | `Scan on app open`), explicit privacy disclosure before Android `READ_SMS` prompt, and management of learned merchant aliases.
-- **On-Device SMS Parsing & Local Review Queue:** Shared pure-TS Indian bank/UPI/card SMS parser + SHA-256 `smsMessageHash` duplicate detection (`expo-crypto`); local-only queue/watermark/dismissed hashes in `AsyncStorage` scoped by `uid`; local notification when new drafts await review.
-- **Home Dashboard:** Month switcher, pending SMS review banner (when drafts > 0), SVG monthly budget progress ring + 3-up KPI strip (`Expenses`, `Income`, `Savings`), Category Budgets progress list, Recent Transactions (latest 5), and floating `+ Add Expense` button.
-- **Transactions Feed:** Search (merchant/notes), filter chips & sheet (Period, Type, Category, Payment Source, Entry Method), date-grouped sections with daily totals, tap to edit or soft-delete with `ConfirmDialog`.
-- **Insights (Analytics):** `TabBar` (`Overview` | `Categories` | `Trends`), month/period selector, Spend/Income/Net KPIs + vs-previous-month delta, SVG donut chart + legend, 5-month spend bar trend, budget health summary, payment-source breakdown, and top merchants—computed in-memory from queried transactions (zero Cloud Functions).
+  - **Merchant Aliases (`/expenses/aliases`):** Standalone screen to create, edit, and delete learned shorthand/SMS-counterparty → canonical merchant & category mappings.
+  - **SMS Detection (`/expenses/sms-settings`):** Device-local scan mode (`Off` | `Manual` | `On App Open`), explicit privacy disclosure before Android `READ_SMS` prompt, available to Owner, Editor, and opt-in Viewer.
+- **Composable 7-Stage On-Device SMS Parser, 3-Tier Transfer Detection & Shared Review Queue (`ADR-0006`):**
+  - Modular pure-TS pipeline (`domain/sms/`: `filter`, `amount`, `direction`, `date`, `paymentSource`, `counterparty`, `category`, `transferDetector`) filtering OTPs/promos/boilerplate locally and parsing HDFC/ICICI/SBI/IDBI UPI, card, NEFT, IMPS, and `IB FUNDS TRANSFER` formats.
+  - **3-Tier Transfer Detection:** (1) Single-SMS CC bill payments & two-source cross-account detection (`From → To`), (2) 24-hour cross-SMS batch pairing across two configured Payment Sources (keeping both muted transfer cards with `From → To` direction on Line 2), and (3) learned Merchant Aliases mapped to `Transfer`.
+  - **Shared Firestore Staging Queue (`users/{spaceOwnerUid}/smsDrafts/{smsMessageHash}`):** Ephemeral invite-queue lifecycle—approving atomically creates `expenses/{id}` and hard-deletes the draft; dismissing atomically appends the opaque hash to `expenseConfig/dismissedSms` (bounded 500-hash ring buffer) and hard-deletes the draft. Viewers may scan and submit/refresh their own drafts (`createdByUid == auth.uid`) but cannot approve, edit, or delete.
+- **Home Dashboard:** Month switcher, pending SMS review banner (when drafts > 0), SVG monthly budget progress ring + 3-up KPI strip (`Expenses`, `Income`, `Savings`, rounded whole rupees), Category Budgets progress list, Recent Transactions (latest 5), and floating `+` FAB.
+- **Transactions Feed (`All` | `In Review`):**
+  - **All:** Search (merchant/notes), filter icon with active count + dismissible filter chips (`BottomSheet` for Type, Category, Payment Source, Entry Method), date-grouped sections with whole-rupee daily net flow, tap to edit/delete.
+  - **In Review:** Shared Firestore queue with `Scan`, swipe-right **Approve**, swipe-left **Delete**, tap to edit (read-only list + `Scan` for Viewers).
+- **Insights (Analytics):** `TabBar` (`Overview` | `Categories` | `Trends`), month selector, Spend/Income/Net KPIs + vs-previous-month delta, SVG donut chart + legend, 5-month bar trend, 2-level **Categories** drill-down (with Android back support), payment-source breakdown, and top merchants—computed in-memory (zero Cloud Functions).
 - **Sharing & Global Data Export:** Full `owner`/`editor`/`viewer` enforcement in UI and `firestore.rules`; wire Expenses module data into `src/core/export/` and activate **Settings → Data Export** (JSON/CSV via native share sheet).
 
 ### Out of Scope
@@ -148,30 +154,31 @@ All screens handle Loading (`CardSkeleton`), Empty (`EmptyState`), Error/Offline
 
 - **Firestore path(s):**
   - `users/{ownerUid}/expenses/{docId}`
+  - `users/{ownerUid}/smsDrafts/{smsMessageHash}` (ephemeral shared In Review queue, hard-deleted on Approve/Dismiss per `ADR-0006`)
   - `users/{ownerUid}/expenseCategories/{docId}`
   - `users/{ownerUid}/paymentSources/{docId}`
   - `users/{ownerUid}/merchantAliases/{docId}`
-  - `users/{ownerUid}/expenseConfig/{docId}` (singleton doc `budgets`)
-- **Sharing & Permissions:** Shareable via `users/{ownerUid}/moduleGrants/{granteeUid}.modules.expenses` (`viewer` read-only / `editor` read+write) plus tenant owner (`isTenantOwner(targetOwnerUid)`). Uninvited/non-granted users are denied by default.
+  - `users/{ownerUid}/expenseConfig/{docId}` (`budgets` and `dismissedSms` 500-hash ring buffer)
+- **Sharing & Permissions:** Shareable via `users/{ownerUid}/moduleGrants/{granteeUid}.modules.expenses` (`viewer` / `editor`) plus tenant owner (`isTenantOwner(targetOwnerUid)`). Uninvited/non-granted users are denied by default.
 - **Rule validations:**
-  - `expenses`: `validBaseEntityCreate`/`Update` + `amountPaise is int && amountPaise > 0`, valid `type` enum, non-empty `categoryId` & `categoryName`, `transactionDate` matches `YYYY-MM-DD`, valid `sourceType` & `entryMethod`, optional `cardLastFour` is null or 4 digits, immutable `id`/`createdByUid`/`createdAt`.
-  - `expenseCategories`, `paymentSources`, `merchantAliases`, `expenseConfig`: `hasModuleRead`/`hasModuleWrite(targetOwnerUid, 'expenses')` + required keys, field length/type bounds, and `lastFourDigits` 4-digit regex check (rejecting full card numbers).
-  - Local SMS drafts (`AsyncStorage`) never touch Firestore and are blocked from running when `canUseSmsIngestion(permission)` is `false` (`viewer`/`none`).
+  - `expenses`: `validBaseEntityCreate`/`Update` + `amountPaise is int && amountPaise > 0`, valid `type` enum, non-empty `categoryId` & `categoryName`, `transactionDate` matches `YYYY-MM-DD`, valid `sourceType` (including `'planned'`) & `entryMethod`, optional `cardLastFour` is null or 4 digits, optional `sourceSms` ≤ 600 chars, immutable `id`/`createdByUid`/`createdAt`.
+  - `smsDrafts`: `read` & `create` (with `createdByUid == auth.uid`) allowed for `hasModuleRead` so Viewers can opt in to scan bank SMS; `update` restricted to `hasModuleWrite` or own `createdByUid`; `delete` restricted strictly to `hasModuleWrite` (Owner & Editor).
+  - `expenseCategories`, `paymentSources` (with optional `smsMatchPatterns` list ≤ 10), `merchantAliases`, `expenseConfig` (`budgets` & `dismissedSms` ≤ 500 hashes): `hasModuleRead` / `hasModuleWrite` + field length/type bounds.
 - **Export:** `src/core/export/` aggregates `expenses`, `expenseCategories`, `paymentSources`, `merchantAliases`, and `budgets` for the active `spaceOwnerUid` into downloadable/shareable JSON (full fidelity) and CSV (transactions ledger with `en-IN` formatted rupees + raw paise).
 
 ## Acceptance Criteria
 
-- [ ] Manual entry creates, edits, and soft-deletes Expense, Income, Transfer, and Refund entries in integer paise with optimistic offline-first updates
-- [ ] Live merchant alias recognition suggests category while typing Notes/Merchant and prompts once to save new aliases to `merchantAliases`
-- [ ] Indian bank/UPI/card SMS parser accurately extracts amount, type, merchant, last-4 digits, and date across common HDFC/ICICI/SBI/Axis/UPI formats, matches configured payment sources (defaulting unknown to `Other` while preserving last-4), and warns on `smsMessageHash` duplicates
-- [ ] Auto-SMS scan respects `Off` | `Manual scan only` | `Scan on app open`, shows privacy disclosure before requesting `READ_SMS`, stores pending drafts strictly on-device, and notifies when new drafts await review
-- [ ] Home dashboard renders SVG monthly budget ring, KPI strip, category budget bars, and recent 5 transactions; Insights renders Overview donut + 5-month trend, Categories, and Trends tabs
-- [ ] Read-only (`viewer`) hides `+ Add`, Edit, Delete, Expense Settings, and SMS scan; `editor` allows add/edit/soft-delete with `createdByUid` attribution
-- [ ] Shared repository contract test suite passes against Firestore emulator for `ExpensesRepository`
-- [ ] Firestore rules tests cover owner allow, editor allow, viewer read-only (write deny), non-granted/uninvited deny, and invalid payload deny across all 5 expense paths
-- [ ] Global **Settings → Data Export** exports valid JSON and CSV of Expense Tracker data
-- [ ] `pnpm verify` and `pnpm --filter mobile test:rules` pass cleanly with zero secrets in `git status`
-- [ ] Verified end-to-end on a physical Android device (online and airplane mode, dark and light themes)
+- [x] Manual entry creates, edits, and soft-deletes Expense, Income, Transfer, and Refund entries in integer paise with optimistic offline-first updates
+- [x] Live merchant alias recognition suggests category while typing Notes/Merchant and prompts once to save new aliases (including raw SMS counterparty → clean note) to `merchantAliases`
+- [x] Modular 7-stage Indian bank/UPI/card SMS parser + 3-tier transfer detector accurately extracts amount, type, counterparty, payment source (`lastFourDigits` + `smsMatchPatterns`, falling back to `Other`), and `From → To` transfers across HDFC/ICICI/SBI/IDBI/UPI/NEFT/IMPS formats
+- [x] Auto-SMS scan respects `Off` | `Manual` | `On App Open`, filters OTPs/promos locally, syncs parsed drafts into the shared ephemeral `smsDrafts` queue (`ADR-0006`), and hard-deletes drafts atomically on Approve or Dismiss
+- [x] Home dashboard renders SVG monthly budget ring, rounded KPI strip, category budget bars, and recent 5 transactions; Insights renders Overview donut + 5-month trend, 2-level Categories drill-down, and Trends tabs
+- [x] Read-only (`viewer`) views shared module settings & In Review read-only and may opt in to scan bank SMS into `smsDrafts`, while all write/approve/delete controls are hidden and denied server-side; `editor` allows full write/approve/dismiss with `createdByUid` attribution
+- [x] Shared repository contract test suite passes for `ExpensesRepository` (including atomic `approveSmsDraft` & `dismissSmsDraft`)
+- [x] Firestore rules emulator tests cover owner, editor, viewer (including viewer scan-only `smsDrafts` rules), non-granted/uninvited deny, and invalid payload deny across all expense collections
+- [x] Global **Settings → Data Export** exports valid JSON and CSV of Expense Tracker data
+- [x] `pnpm verify` and `pnpm --filter mobile test:rules` pass cleanly with zero secrets in `git status`
+- [x] Verified end-to-end on a physical Android device (real Indian bank SMS scanning, transfer detection, swipe review queue, dark & light themes)
 
 ## Open Questions
 

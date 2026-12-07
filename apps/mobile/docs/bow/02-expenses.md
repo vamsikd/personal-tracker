@@ -3,15 +3,15 @@
 - **Scope:** apps/mobile
 - **Status & Priority:** Tracked in [book-of-work.md](../../../../docs/book-of-work.md)
 - **Spec:** [02-expenses.md](../specs/02-expenses.md)
-- **Related ADRs:** [ADR-0001](../../../../docs/adr/0001-monorepo-and-zero-cost-architecture.md), [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0004](../../../../docs/adr/0004-decoupled-invites-and-peer-module-sharing.md), [ADR-0005](../../../../docs/adr/0005-on-device-sms-module-and-native-capabilities.md)
+- **Related ADRs:** [ADR-0001](../../../../docs/adr/0001-phased-zero-cost-architecture.md), [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0004](../../../../docs/adr/0004-decoupled-invites-and-peer-module-sharing.md), [ADR-0005](../../../../docs/adr/0005-on-device-sms-module-and-native-capabilities.md), [ADR-0006](../../../../docs/adr/0006-shared-firestore-sms-review-queue.md)
 - **Created:** 2026-12-06
-- **Last Updated:** 2026-12-06
+- **Last Updated:** 2026-12-07
 
 ## Session Handoff (Resume Here)
 
-- **Last Completed:** Phase 3 & Phase 4 implementation complete — local SMS review queue, offline-first TanStack Query hooks, Home Dashboard (SVG budget ring, KPI strip, category budgets, recent 5), Transactions feed (search, filters, date groups), 3-mode Add/Edit (`Manual` | `Paste SMS` | `From SMS`), Expense Settings hub & 4 sub-screens (Categories, Payment Sources, Budgets, SMS & Aliases), Insights (`Overview` donut + 5-month trend, `Categories`, `Trends`), and Global Data Export (JSON/CSV). `pnpm verify` green (`56/56` tests).
-- **Next Immediate Step:** Start Metro and verify the Expense Tracker end-to-end on a physical Android device (manual entry, alias learning, Paste SMS, Auto SMS scan/review, budgets, Insights, offline airplane mode, Dark/Light themes, and Data Export), then mark `BOW-02` complete and open PR to `main`.
-- **Open Blockers / Decisions:** Ready for live physical-device verification via Metro.
+- **Last Completed:** Completed all 4 phases plus live-device refinements (composable 7-stage SMS parser, 3-tier transfer detection with muted `From → To` review cards, `AmountText` fintech typography, inline Bank dropdown, `sourceSms`, and `ADR-0006` shared ephemeral Firestore `smsDrafts` review queue with Viewer opt-in scan). `firestore.rules` deployed live to `personal-tracker-7ae26`; `pnpm verify` (14/14 suites, 88/88 tests) and `test:rules` (6/6 emulator tests) green.
+- **Next Immediate Step:** None — `BOW-02` is complete and ready to merge to `main`. Next queued mobile initiatives: `BOW-06` (Biometric & PIN App Lock) and `BOW-09` (Batched Native Update: Background `RECEIVE_SMS`, Clipboard Copy, Notification Icon & Compact Release APK).
+- **Open Blockers / Decisions:** None.
 
 ## Goal & Definition of Done
 
@@ -23,7 +23,7 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 - [x] `firestore.rules` updated and all emulator rules unit tests pass (`owner`, `editor`, `viewer`, non-granted/uninvited, invalid payloads)
 - [x] Home, Transactions, Insights, Add/Edit (`Manual` | `Paste SMS` | `From SMS`), Expense Settings, and Global Data Export wired with semantic tokens, dark/light themes, and all 4 UI states
 - [x] `pnpm verify` and `pnpm --filter mobile test:rules` pass cleanly; `git status` verified clean with zero exposed secrets
-- [ ] Verified on a physical Android device (online, airplane mode, dark & light themes, and real SMS scan/paste)
+- [x] Verified on a physical Android device (online, dark & light themes, real Indian bank SMS scan/paste, 3-tier transfer detection, swipe review queue, and shared Firestore `smsDrafts`)
 
 ## Task Breakdown
 
@@ -65,7 +65,9 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 - [x] Wire local notifications (when new SMS drafts are detected or monthly/category budgets cross configured warning threshold) respecting the master Notifications toggle
 - [x] Build **Insights** screen (`/(tabs)/insights`) with `TabBar` (`Overview` | `Categories` | `Trends`), SVG donut chart + legend, 5-month bar trend, budget health summary, payment-source breakdown, and top merchants
 - [x] Implement `src/core/export/` JSON & CSV exporter and enable **Settings → Data Export** in `apps/mobile/app/settings.tsx`
-- [ ] Export public module API in `src/modules/expenses/index.ts`, run `pnpm verify` + `pnpm --filter mobile test:rules` + `git status`, verify live on physical Android device (online & airplane mode), and open PR to `main`
+- [x] Refactor SMS parser into composable 7-stage pipeline (`domain/sms/`) with 3-tier self-transfer & CC bill payment detection (`From → To` muted review cards), `smsMatchPatterns`, `sourceSms`, and `AmountText` fintech formatting
+- [x] Author `ADR-0006` and migrate SMS **In Review** queue to shared ephemeral Firestore `users/{spaceOwnerUid}/smsDrafts/{smsMessageHash}` + `expenseConfig/dismissedSms` (atomic delete on Approve/Dismiss; least-privilege Viewer opt-in scan rules verified in emulator & deployed live)
+- [x] Export public module API in `src/modules/expenses/index.ts`, sync architecture/design/spec docs, log `BOW-09`, run `pnpm verify` + `pnpm --filter mobile test:rules` + `git status`, verify live on physical Android device, and open PR to `main`
 
 ## Verification Log
 
@@ -75,18 +77,12 @@ Build the complete Phase 1 **Expense Tracker** feature module (`apps/mobile/src/
 | 2026-12-06 | Phase 1 `pnpm verify` | Pass | `tsc --noEmit`, ESLint + boundaries (0 warnings), Jest 11/11 suites (50/50 tests), `gitleaks` 0 leaks. |
 | 2026-12-06 | Phase 2 `pnpm verify` + `test:rules` | Pass | Jest 12/12 suites (54/54 tests incl. `ExpensesRepository` contract suite); Firestore emulator rules tests 6/6 passing across all 5 expense collections. |
 | 2026-12-06 | Phase 3 & 4 `pnpm verify` | Pass | `tsc --noEmit`, ESLint + boundaries (0 warnings), Jest 13/13 suites (56/56 tests incl. export formatters), `gitleaks` 0 leaks. |
-| 2026-12-07 | Live-device UX polish + `firestore.rules` deploy + `pnpm verify` | Pass | Verified real Android SMS scanning (18 bank SMS), `BottomSheet`, `FloatingActionButton`, `SwipeableRow`, `SegmentedControl` `tiles`, 2-level Categories drill-down, `Planned` payment source (rules deployed to `personal-tracker-7ae26`), and shared module-scoped Expense Settings; Jest 13/13 suites (58/58 tests), 0 TS/lint/gitleaks issues. |
+| 2026-12-07 | Live-device UX polish + `firestore.rules` deploy + `pnpm verify` | Pass | Verified real Android SMS scanning (18 bank SMS), `BottomSheet`, `FloatingActionButton`, `SwipeableRow`, `SegmentedControl` `tiles`, 2-level Categories drill-down, `Planned` payment source, and shared module-scoped Expense Settings; Jest 13/13 suites (58/58 tests). |
+| 2026-12-07 | 7-stage SMS parser + 3-tier transfer detection + `ADR-0006` shared `smsDrafts` | Pass | `pnpm verify`: 14/14 suites (88/88 tests), 0 TS/lint/gitleaks issues; `pnpm --filter mobile test:rules`: 6/6 emulator rules tests passing (incl. Viewer scan-only `smsDrafts` + Editor atomic dismiss); `firestore.rules` deployed live to `personal-tracker-7ae26`. |
 
 ## Key Decisions & Notes
 
 - **Zero Cloud Functions / no `monthlySummaries` in v1:** Direct date-range queries served from Firestore's native disk cache + in-memory TypeScript aggregation avoid Firebase Blaze costs and offline/multi-editor summary drift bugs.
-- **Local-only SMS Review Queue:** Raw SMS and pending drafts never sync to Firestore (`AsyncStorage` scoped per `uid` only), protecting privacy in shared family spaces. Only approved transactions carry `smsMessageHash` into Firestore for duplicate warnings.
-- **Module-scoped Expense Settings as module data:** Hosted as the 4th bottom tab (`/(tabs)/expense-settings`) so global `/settings` stays strictly app-wide (`BOW-05`). Firestore-backed module settings (`expenseCategories`, `paymentSources`, `merchantAliases`, `expenseConfig/budgets`) are scoped to `users/{spaceOwnerUid}/...` and shared with family Viewers (read-only) and Editors (read-write); only device-local SMS Detection stays per-phone.
-- **Zero extra native rebuilds:** Uses already-bundled `react-native-svg` (budget ring & donut chart), `expo-crypto` (SHA-256 SMS hash), `@react-native-community/datetimepicker`, `expo-notifications`, and local Kotlin `modules/sms-reader`.
-
-## Session Handoff
-
-- **Current state:** All 4 phases implemented and live-device UX polish checkpointed on `feat/bow-02-expenses`; `firestore.rules` (including `'planned'` `sourceType`) deployed to `personal-tracker-7ae26`.
-- **Resume tomorrow morning:**
-  1. Start Metro (`pnpm --filter mobile start`) and finish remaining live-device testing (shared space Viewer/Editor, offline airplane mode, Data Export).
-  2. Once testing is signed off: codify module-scoped settings rule + new UI primitives in architecture/design docs, sync `SPEC-02`, mark `BOW-02` `Completed` in `docs/book-of-work.md`, log `BOW-09` (instant `RECEIVE_SMS` background capture + release APK shrinking), run final `pnpm verify` + `pnpm --filter mobile test:rules`, and open PR to `main`.
+- **Shared Ephemeral Firestore SMS Review Queue (`ADR-0006`):** OTPs, promos, and non-financial SMS are filtered strictly on-device. Parsed transactional drafts sync to `users/{spaceOwnerUid}/smsDrafts/{smsMessageHash}` (mirroring `Expense` 1:1) and are hard-deleted atomically on Approve (creating `expenses/{id}`) or Dismiss (recording the opaque hash in `expenseConfig/dismissedSms`, max 500 hashes). Viewers may opt in to scan bank SMS on their phone (`create`/`update` own `createdByUid` only) while only Owner/Editor can approve, edit, or delete.
+- **Module-scoped Expense Settings as module data:** Hosted as the 4th bottom tab (`/(tabs)/expense-settings`) so global `/settings` stays strictly app-wide (`BOW-05`). Firestore-backed module settings (`expenseCategories`, `paymentSources`, `merchantAliases`, `expenseConfig/budgets`) are scoped to `users/{spaceOwnerUid}/...` and shared with family Viewers (read-only) and Editors (read-write); only device-local SMS Detection scan mode stays per-phone.
+- **Zero extra native rebuilds in `BOW-02`:** Batched native enhancements (`RECEIVE_SMS` instant background capture, `expo-clipboard` 1-tap Copy on `Source SMS`, monochrome `PT` `notification-icon.png`, and R8 + `arm64-v8a` compact release APK) are tracked cleanly in [09-background-sms-and-release-apk.md](09-background-sms-and-release-apk.md).

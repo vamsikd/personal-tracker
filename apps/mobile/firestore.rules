@@ -354,6 +354,14 @@ service cloud.firestore {
             && request.resource.data.smsMessageHash.size() >= 16
             && request.resource.data.smsMessageHash.size() <= 128
           )
+        )
+        && (
+          !('sourceSms' in request.resource.data)
+          || request.resource.data.sourceSms == null
+          || (
+            request.resource.data.sourceSms is string
+            && request.resource.data.sourceSms.size() <= 600
+          )
         );
     }
 
@@ -398,6 +406,14 @@ service cloud.firestore {
             && request.resource.data.lastFourDigits.matches('^\\d{4}$')
           )
         )
+        && (
+          !('smsMatchPatterns' in request.resource.data)
+          || request.resource.data.smsMatchPatterns == null
+          || (
+            request.resource.data.smsMatchPatterns is list
+            && request.resource.data.smsMatchPatterns.size() <= 10
+          )
+        )
         && request.resource.data.isActive is bool;
     }
 
@@ -429,6 +445,114 @@ service cloud.firestore {
         && request.resource.data.warningThresholdPct >= 50
         && request.resource.data.warningThresholdPct <= 99
         && request.resource.data.categoryLimits is map;
+    }
+
+    function validDismissedSmsConfigFields(docId) {
+      return docId == 'dismissedSms'
+        && request.resource.data.hashes is list
+        && request.resource.data.hashes.size() <= 500;
+    }
+
+    function validExpenseConfigFields(docId) {
+      return validBudgetConfigFields(docId) || validDismissedSmsConfigFields(docId);
+    }
+
+    function validSmsDraftFields(docId) {
+      return request.resource.data.amountPaise is int
+        && request.resource.data.amountPaise > 0
+        && request.resource.data.type in ['expense', 'income', 'transfer', 'refund']
+        && (
+          request.resource.data.categoryId == null
+          || (
+            request.resource.data.categoryId is string
+            && request.resource.data.categoryId.size() >= 1
+            && request.resource.data.categoryId.size() <= 64
+          )
+        )
+        && (
+          request.resource.data.categoryName == null
+          || (
+            request.resource.data.categoryName is string
+            && request.resource.data.categoryName.size() >= 1
+            && request.resource.data.categoryName.size() <= 50
+          )
+        )
+        && (
+          request.resource.data.merchant == null
+          || (request.resource.data.merchant is string && request.resource.data.merchant.size() <= 80)
+        )
+        && (
+          request.resource.data.notes == null
+          || (request.resource.data.notes is string && request.resource.data.notes.size() <= 240)
+        )
+        && request.resource.data.transactionDate is string
+        && request.resource.data.transactionDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && (
+          request.resource.data.paymentSourceId == null
+          || (
+            request.resource.data.paymentSourceId is string
+            && request.resource.data.paymentSourceId.size() >= 1
+            && request.resource.data.paymentSourceId.size() <= 64
+          )
+        )
+        && request.resource.data.paymentSourceName is string
+        && request.resource.data.paymentSourceName.size() >= 1
+        && request.resource.data.paymentSourceName.size() <= 60
+        && request.resource.data.sourceType in [
+          'credit_card',
+          'debit_card',
+          'bank_account',
+          'upi',
+          'cash',
+          'planned',
+          'other'
+        ]
+        && (
+          request.resource.data.cardLastFour == null
+          || (
+            request.resource.data.cardLastFour is string
+            && request.resource.data.cardLastFour.matches('^\\d{4}$')
+          )
+        )
+        && request.resource.data.entryMethod == 'sms_auto'
+        && request.resource.data.smsMessageHash == docId
+        && request.resource.data.smsMessageHash is string
+        && request.resource.data.smsMessageHash.size() >= 16
+        && request.resource.data.smsMessageHash.size() <= 128
+        && (
+          request.resource.data.sourceSms == null
+          || (
+            request.resource.data.sourceSms is string
+            && request.resource.data.sourceSms.size() <= 600
+          )
+        )
+        && request.resource.data.sender is string
+        && request.resource.data.sender.size() >= 1
+        && request.resource.data.sender.size() <= 64
+        && request.resource.data.receivedAt is string
+        && request.resource.data.receivedAt.size() >= 10
+        && request.resource.data.receivedAt.size() <= 40
+        && (
+          request.resource.data.rawCounterparty == null
+          || (
+            request.resource.data.rawCounterparty is string
+            && request.resource.data.rawCounterparty.size() <= 80
+          )
+        )
+        && (
+          request.resource.data.accountSuffix == null
+          || (
+            request.resource.data.accountSuffix is string
+            && request.resource.data.accountSuffix.matches('^\\d{3,4}$')
+          )
+        )
+        && (
+          request.resource.data.transferDirectionLabel == null
+          || (
+            request.resource.data.transferDirectionLabel is string
+            && request.resource.data.transferDirectionLabel.size() <= 120
+          )
+        );
     }
 
     // Super-Admin one-time app onboarding allowlist (auto-deleted atomically on first sign-in)
@@ -546,11 +670,32 @@ service cloud.firestore {
         allow read: if hasModuleRead(targetOwnerUid, 'expenses');
         allow create: if hasModuleWrite(targetOwnerUid, 'expenses')
           && validBaseEntityCreate(docId)
-          && validBudgetConfigFields(docId);
+          && validExpenseConfigFields(docId);
         allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
           && validBaseEntityUpdate()
-          && validBudgetConfigFields(docId);
+          && validExpenseConfigFields(docId);
         allow delete: if isTenantOwner(targetOwnerUid);
+      }
+
+      // Ephemeral shared SMS In Review staging queue (ADR-0006):
+      // - Owner, Editor, and Viewer can read and scan/create their own parsed drafts.
+      // - Viewers may only update their own drafts on re-scan; NEVER delete, approve, or dismiss.
+      // - Owner & Editor can update any draft and hard-delete drafts on Approve or Dismiss.
+      match /smsDrafts/{docId} {
+        allow read: if hasModuleRead(targetOwnerUid, 'expenses');
+        allow create: if hasModuleRead(targetOwnerUid, 'expenses')
+          && validBaseEntityCreate(docId)
+          && validSmsDraftFields(docId);
+        allow update: if (
+            hasModuleWrite(targetOwnerUid, 'expenses')
+            || (
+              hasModuleRead(targetOwnerUid, 'expenses')
+              && resource.data.createdByUid == request.auth.uid
+            )
+          )
+          && validBaseEntityUpdate()
+          && validSmsDraftFields(docId);
+        allow delete: if hasModuleWrite(targetOwnerUid, 'expenses');
       }
     }
 

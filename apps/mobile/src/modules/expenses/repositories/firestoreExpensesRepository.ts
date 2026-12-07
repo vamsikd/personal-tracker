@@ -7,6 +7,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from '@react-native-firebase/firestore';
 
 import { RepositoryError } from '@/core/domain';
@@ -15,6 +16,9 @@ import { getFirebaseFirestore } from '@/core/firebase';
 import {
   type BudgetConfig,
   budgetConfigSchema,
+  DISMISSED_SMS_MAX_HASHES,
+  dismissedSmsConfigSchema,
+  EXPENSE_SCHEMA_VERSION,
   type Expense,
   type ExpenseCategory,
   expenseCategorySchema,
@@ -23,11 +27,15 @@ import {
   merchantAliasSchema,
   type PaymentSource,
   paymentSourceSchema,
+  type SmsDraft,
+  smsDraftSchema,
 } from '../domain';
 
 import type { ExpenseListFilter, ExpensesRepository } from './expensesRepository';
 
 const BUDGETS_DOC_ID = 'budgets';
+const DISMISSED_SMS_DOC_ID = 'dismissedSms';
+const FIRESTORE_BATCH_CHUNK = 400;
 
 function mapFirestoreError(error: unknown, fallbackMessage: string): RepositoryError {
   if (error instanceof RepositoryError) {
@@ -196,6 +204,129 @@ export const firestoreExpensesRepository: ExpensesRepository = {
       });
     } catch (error) {
       throw mapFirestoreError(error, 'Unable to delete expense.');
+    }
+  },
+
+  async listSmsDrafts(spaceOwnerUid: string): Promise<SmsDraft[]> {
+    const db = getFirebaseFirestore();
+    try {
+      const snap = await getDocs(collection(db, 'users', spaceOwnerUid, 'smsDrafts'));
+      const items: SmsDraft[] = [];
+      for (const d of snap.docs) {
+        const parsed = parseDoc(smsDraftSchema, d.data() as Record<string, unknown>, d.id);
+        if (parsed && parsed.deletedAt === null) {
+          items.push(parsed);
+        }
+      }
+      return items.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to load SMS review queue.');
+    }
+  },
+
+  async upsertSmsDrafts(spaceOwnerUid: string, drafts: readonly SmsDraft[]): Promise<void> {
+    if (drafts.length === 0) {
+      return;
+    }
+    const validated = drafts.map((d) =>
+      validateOrThrow(smsDraftSchema, { ...d, id: d.smsMessageHash }, 'SMS draft'),
+    );
+    const db = getFirebaseFirestore();
+    try {
+      for (let i = 0; i < validated.length; i += FIRESTORE_BATCH_CHUNK) {
+        const chunk = validated.slice(i, i + FIRESTORE_BATCH_CHUNK);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          batch.set(doc(db, 'users', spaceOwnerUid, 'smsDrafts', item.smsMessageHash), item);
+        }
+        await batch.commit();
+      }
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to save detected SMS drafts.');
+    }
+  },
+
+  async approveSmsDraft(
+    spaceOwnerUid: string,
+    smsMessageHash: string,
+    expense: Expense,
+  ): Promise<Expense> {
+    const valid = validateOrThrow(expenseSchema, expense, 'expense');
+    const db = getFirebaseFirestore();
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'users', spaceOwnerUid, 'expenses', valid.id), valid);
+      batch.delete(doc(db, 'users', spaceOwnerUid, 'smsDrafts', smsMessageHash));
+      await batch.commit();
+      return valid;
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to approve SMS draft.');
+    }
+  },
+
+  async dismissSmsDraft(
+    spaceOwnerUid: string,
+    smsMessageHash: string,
+    actorUid: string,
+    nowIso: string,
+  ): Promise<void> {
+    const db = getFirebaseFirestore();
+    try {
+      const dismissedRef = doc(db, 'users', spaceOwnerUid, 'expenseConfig', DISMISSED_SMS_DOC_ID);
+      const existingSnap = await getDoc(dismissedRef);
+      const existing = existingSnap.exists()
+        ? parseDoc(
+            dismissedSmsConfigSchema,
+            existingSnap.data() as Record<string, unknown>,
+            existingSnap.id,
+          )
+        : null;
+
+      const prevHashes = existing?.hashes ?? [];
+      const nextHashes = prevHashes.includes(smsMessageHash)
+        ? prevHashes
+        : [...prevHashes, smsMessageHash].slice(-DISMISSED_SMS_MAX_HASHES);
+
+      const nextDoc = validateOrThrow(
+        dismissedSmsConfigSchema,
+        {
+          id: DISMISSED_SMS_DOC_ID,
+          createdByUid: existing?.createdByUid ?? actorUid,
+          createdAt: existing?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+          schemaVersion: existing?.schemaVersion ?? EXPENSE_SCHEMA_VERSION,
+          hashes: nextHashes,
+        },
+        'dismissed SMS config',
+      );
+
+      const batch = writeBatch(db);
+      batch.set(dismissedRef, nextDoc);
+      batch.delete(doc(db, 'users', spaceOwnerUid, 'smsDrafts', smsMessageHash));
+      await batch.commit();
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to dismiss SMS draft.');
+    }
+  },
+
+  async listDismissedSmsHashes(spaceOwnerUid: string): Promise<string[]> {
+    const db = getFirebaseFirestore();
+    try {
+      const snap = await getDoc(
+        doc(db, 'users', spaceOwnerUid, 'expenseConfig', DISMISSED_SMS_DOC_ID),
+      );
+      if (!snap.exists()) {
+        return [];
+      }
+      const parsed = parseDoc(
+        dismissedSmsConfigSchema,
+        snap.data() as Record<string, unknown>,
+        snap.id,
+      );
+      return parsed && parsed.deletedAt === null ? parsed.hashes : [];
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to load dismissed SMS history.');
     }
   },
 

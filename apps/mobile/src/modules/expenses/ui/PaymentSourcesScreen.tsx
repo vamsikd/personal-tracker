@@ -1,5 +1,13 @@
 import { useRouter } from 'expo-router';
-import { CreditCard, Landmark, Pencil, Wallet } from 'lucide-react-native';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  CreditCard,
+  Landmark,
+  Pencil,
+  Wallet,
+} from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -15,6 +23,7 @@ import {
   SectionCard,
   SegmentedControl,
   Separator,
+  Text,
   TextField,
   Toggle,
 } from '@/components/ui';
@@ -24,12 +33,31 @@ import { generateId } from '@/core/utils';
 import {
   EXPENSE_SCHEMA_VERSION,
   LAST_FOUR_REGEX,
+  parseSmsMatchPatternsInput,
   type PaymentSource,
   type PaymentSourceType,
 } from '../domain';
 import { useExpenseSpace, usePaymentSources, useUpsertPaymentSource } from '../hooks';
 
-type CustomSourceType = 'credit_card' | 'debit_card' | 'bank_account';
+import { BankBadge, SUPPORTED_BANKS } from './BankBadge';
+
+type CustomSourceType = 'credit_card' | 'bank_account';
+
+function formatSourceTypeLabel(sourceType: PaymentSourceType): string {
+  return sourceType === 'credit_card' ? 'Credit Card' : 'Bank Account';
+}
+
+function normalizeSupportedBank(raw: string | null | undefined): string {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) {
+    return '';
+  }
+  const lower = trimmed.toLowerCase();
+  const matched = SUPPORTED_BANKS.find(
+    (b) => lower.includes(b.label.toLowerCase()) || lower === b.value.toLowerCase(),
+  );
+  return matched ? matched.value : '';
+}
 
 export function PaymentSourcesScreen() {
   const router = useRouter();
@@ -43,8 +71,10 @@ export function PaymentSourcesScreen() {
   const [editing, setEditing] = useState<PaymentSource | null>(null);
   const [friendlyName, setFriendlyName] = useState('');
   const [institutionName, setInstitutionName] = useState('');
+  const [bankDropdownOpen, setBankDropdownOpen] = useState(false);
   const [sourceType, setSourceType] = useState<CustomSourceType>('credit_card');
   const [lastFour, setLastFour] = useState('');
+  const [smsPatternsInput, setSmsPatternsInput] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
   const customSources = useMemo(
@@ -60,8 +90,10 @@ export function PaymentSourcesScreen() {
     setEditing(null);
     setFriendlyName('');
     setInstitutionName('');
+    setBankDropdownOpen(false);
     setSourceType('credit_card');
     setLastFour('');
+    setSmsPatternsInput('');
     setFormError(null);
     setModalOpen(true);
   };
@@ -69,13 +101,11 @@ export function PaymentSourcesScreen() {
   const openEdit = (source: PaymentSource) => {
     setEditing(source);
     setFriendlyName(source.friendlyName);
-    setInstitutionName(source.institutionName ?? '');
-    setSourceType(
-      source.sourceType === 'debit_card' || source.sourceType === 'bank_account'
-        ? source.sourceType
-        : 'credit_card',
-    );
+    setInstitutionName(normalizeSupportedBank(source.institutionName));
+    setBankDropdownOpen(false);
+    setSourceType(source.sourceType === 'credit_card' ? 'credit_card' : 'bank_account');
     setLastFour(source.lastFourDigits ?? '');
+    setSmsPatternsInput((source.smsMatchPatterns ?? []).join(', '));
     setFormError(null);
     setModalOpen(true);
   };
@@ -93,6 +123,7 @@ export function PaymentSourcesScreen() {
       return;
     }
 
+    const parsedPatterns = parseSmsMatchPatternsInput(smsPatternsInput);
     const nowIso = new Date().toISOString();
     const payload: PaymentSource = {
       id: editing?.id ?? `src_${generateId().slice(0, 8)}`,
@@ -100,6 +131,7 @@ export function PaymentSourcesScreen() {
       institutionName: institutionName.trim() ? institutionName.trim().slice(0, 50) : null,
       sourceType: sourceType as PaymentSourceType,
       lastFourDigits: trimmedLastFour.length === 4 ? trimmedLastFour : null,
+      ...(parsedPatterns.length > 0 ? { smsMatchPatterns: parsedPatterns } : {}),
       isActive: editing?.isActive ?? true,
       createdByUid: editing?.createdByUid ?? userUid,
       createdAt: editing?.createdAt ?? nowIso,
@@ -156,22 +188,14 @@ export function PaymentSourcesScreen() {
                   {idx > 0 ? <Separator /> : null}
                   <ListRow
                     icon={
-                      src.sourceType === 'bank_account' ? (
-                        <Landmark size={16} color={palette.primary} />
-                      ) : (
-                        <CreditCard size={16} color={palette.primary} />
-                      )
+                      <BankBadge
+                        name={src.friendlyName}
+                        institutionName={src.institutionName}
+                        sourceType={src.sourceType}
+                      />
                     }
-                    iconContainer
-                    title={
-                      src.lastFourDigits
-                        ? `${src.friendlyName} ••${src.lastFourDigits}`
-                        : src.friendlyName
-                    }
-                    subtitle={[
-                      src.institutionName,
-                      src.sourceType.replace('_', ' '),
-                    ]
+                    title={src.friendlyName}
+                    subtitle={[src.institutionName, formatSourceTypeLabel(src.sourceType)]
                       .filter(Boolean)
                       .join(' · ')}
                     rightSlot={
@@ -213,6 +237,14 @@ export function PaymentSourcesScreen() {
             <React.Fragment key={src.id}>
               {idx > 0 ? <Separator /> : null}
               <ListRow
+                icon={
+                  <BankBadge
+                    name={src.friendlyName}
+                    institutionName={src.institutionName}
+                    sourceType={src.sourceType}
+                    size="sm"
+                  />
+                }
                 title={src.friendlyName}
                 subtitle={
                   src.sourceType === 'planned'
@@ -235,7 +267,10 @@ export function PaymentSourcesScreen() {
 
       <BottomSheet
         visible={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          setBankDropdownOpen(false);
+          setModalOpen(false);
+        }}
         title={editing ? 'Edit Payment Source' : 'Add Payment Source'}
         footer={
           <Button
@@ -254,7 +289,7 @@ export function PaymentSourcesScreen() {
           options={[
             {
               value: 'credit_card',
-              label: 'Credit',
+              label: 'Credit Card',
               renderIcon: (selected) => (
                 <CreditCard
                   size={14}
@@ -263,18 +298,8 @@ export function PaymentSourcesScreen() {
               ),
             },
             {
-              value: 'debit_card',
-              label: 'Debit',
-              renderIcon: (selected) => (
-                <Wallet
-                  size={14}
-                  color={selected ? palette.primary : palette.mutedForeground}
-                />
-              ),
-            },
-            {
               value: 'bank_account',
-              label: 'Bank A/c',
+              label: 'Bank Account',
               renderIcon: (selected) => (
                 <Landmark
                   size={14}
@@ -286,28 +311,91 @@ export function PaymentSourcesScreen() {
         />
 
         <TextField
-          label="Friendly name *"
+          label="Name *"
           value={friendlyName}
           onChangeText={setFriendlyName}
-          placeholder="e.g., HDFC Regalia, SBI Salary"
+          placeholder={sourceType === 'credit_card' ? 'e.g., HDFC Regalia' : 'e.g., ICICI Savings'}
           maxLength={50}
         />
 
-        <TextField
-          label="Bank / Institution (optional)"
-          value={institutionName}
-          onChangeText={setInstitutionName}
-          placeholder="e.g., HDFC Bank, ICICI Bank"
-          maxLength={50}
-        />
+        <View className="gap-1.5">
+          <Text variant="caption" className="font-medium">
+            Bank
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Select bank"
+            onPress={() => setBankDropdownOpen((prev) => !prev)}
+            className="min-h-[48px] flex-row items-center justify-between gap-2 rounded-xl border border-input bg-muted px-3 py-2 active:opacity-80"
+          >
+            <Text
+              variant="body"
+              numberOfLines={1}
+              className={institutionName ? 'flex-1 font-medium' : 'flex-1 text-muted-foreground'}
+            >
+              {institutionName || 'Other'}
+            </Text>
+            {bankDropdownOpen ? (
+              <ChevronUp size={18} color={palette.mutedForeground} />
+            ) : (
+              <ChevronDown size={18} color={palette.mutedForeground} />
+            )}
+          </Pressable>
+
+          {bankDropdownOpen ? (
+            <View className="overflow-hidden rounded-xl border border-border bg-background">
+              {[
+                ...SUPPORTED_BANKS.map((b) => ({ value: b.value as string, label: b.value })),
+                { value: '', label: 'Other' },
+              ].map((opt, idx) => (
+                <React.Fragment key={opt.label}>
+                  {idx > 0 ? <Separator /> : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setInstitutionName(opt.value);
+                      setBankDropdownOpen(false);
+                    }}
+                    className="min-h-[44px] flex-row items-center justify-between px-3 py-2 active:opacity-75"
+                  >
+                    <Text variant="body" numberOfLines={1} className="flex-1">
+                      {opt.label}
+                    </Text>
+                    {institutionName === opt.value ? (
+                      <Check size={16} color={palette.primary} />
+                    ) : null}
+                  </Pressable>
+                </React.Fragment>
+              ))}
+            </View>
+          ) : null}
+        </View>
 
         <TextField
-          label="Last 4 digits (optional — for SMS matching)"
+          label={sourceType === 'credit_card' ? 'Card Last 4' : 'Debit Card Last 4'}
+          infoTip={
+            sourceType === 'credit_card'
+              ? 'Last 4 digits of your credit card for automatic SMS matching. Never enter full card numbers, CVV, or PIN.'
+              : 'Last 4 digits of the debit card linked to this bank account to match POS and online debit card SMS.'
+          }
           value={lastFour}
           onChangeText={(text) => setLastFour(text.replace(/[^0-9]/g, '').slice(0, 4))}
           placeholder="4521"
           keyboardType="number-pad"
           maxLength={4}
+        />
+
+        <TextField
+          label={sourceType === 'credit_card' ? 'SMS Patterns' : 'UPI / Account Patterns'}
+          infoTip={
+            sourceType === 'credit_card'
+              ? 'Optional comma-separated masks (e.g., XX4521) if your bank uses an alternate identifier in SMS alerts.'
+              : 'Optional comma-separated account masks (e.g., XX130, 5130) so UPI, NEFT, and IMPS SMS match this same bank account.'
+          }
+          value={smsPatternsInput}
+          onChangeText={setSmsPatternsInput}
+          placeholder={sourceType === 'credit_card' ? 'e.g., XX4521' : 'e.g., XX130, 5130'}
+          maxLength={120}
         />
       </BottomSheet>
     </SafeAreaView>

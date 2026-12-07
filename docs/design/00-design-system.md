@@ -53,7 +53,7 @@ Shared visual language and mobile ergonomics for `personal-tracker`. This docume
 
 ## 4. Localization & Display Formatting
 
-- **Currency:** Indian Rupees (`₹`) with Indian digit grouping (`₹1,24,500.00`). Omit `.00` only in compact summary chips if space-constrained; show exact paise in transaction details.
+- **Currency:** Indian Rupees (`₹`) with Indian digit grouping (`−₹ 10,000` / `+₹ 5,000.50` — no space between sign and `₹`, non-breaking space between `₹` and digits). Render via **`AmountText`** with tabular numerals: show subtle decimal paise on individual transaction rows, and **whole-rupee rounding** (`round`) with zero decimals on consolidated KPI/dashboard/summary totals.
 - **Dates:** `DD MMM YYYY` (e.g., `04 Dec 2026`); group monthly feeds by `MMM YYYY` headers (e.g., `Dec 2026`).
 
 ---
@@ -73,13 +73,17 @@ Every module screen must consistently implement four core states:
 All screens and feature modules must compose from the shared primitives in `apps/mobile/src/components/ui/` rather than hand-styling ad-hoc layouts, pills, or inputs:
 
 - **`TabBar` + `TabContent`:** Standard in-screen section tabs across the app—compact text + optional leading icon (zero pills or boxes) over a bottom hairline divider (`border-border`), highlighting icon, label, and a `2px` animated sliding underline using `tabActive` / `tabInactive` tokens (`strokeWidth: 2.2 / 1.75`, matching the bottom navigation bar in dark and light mode), paired with `TabContent` directional fade/slide motion.
-- **`SegmentedControl`:** Use for 2–4 mutually exclusive options (e.g., Appearance `System | Dark | Light`, Role `Viewer | Editor`, future filter ranges). Recessed `bg-background` pill track + lighter tinted `bg-primary-soft` / `border-primary-soft-border` active pill + leading icon per option. Never use solid `bg-primary` CTA fill on selectors.
-- **`Button`:** Reserved for primary, secondary (e.g., bottom-anchored Sign Out), and destructive actions—never option pickers. Supports optional `leftIcon` / `rightIcon` for directional or semantic cues (e.g., `Mail` + `ArrowRight` on `Send Invite`, `LogOut` on `Sign Out`).
+- **`SegmentedControl`:** Use for 2–4 mutually exclusive options (e.g., Appearance `System | Dark | Light`, Role `Viewer | Editor`, Transaction Type `variant="tiles"`). Recessed `bg-background` pill track + lighter tinted `bg-primary-soft` / `border-primary-soft-border` active pill + leading icon per option. Never use solid `bg-primary` CTA fill on selectors.
+- **`Button`:** Reserved for primary, secondary (e.g., bottom-anchored Sign Out), and destructive actions—never option pickers. Supports `size` (`xs` | `sm` | `md`), `loading`, and optional `leftIcon` / `rightIcon` for directional or semantic cues.
+- **`AmountText`:** Fintech currency renderer (`sign`, `tone`, `size`, `round`) enforcing `tabular-nums`, Indian grouping, non-breaking space after `₹`, whole-rupee rounding for consolidated totals, and subtle decimal paise for individual rows.
+- **`BottomSheet`:** Standard slide-up modal sheet (`rounded-t-3xl`, `20dp` top radius, drag handle, title, scrollable body, optional pinned `footer`) for filters and create/edit forms.
+- **`FloatingActionButton`:** Primary thumb-zone circular `+` create CTA anchored bottom-right (`respectSafeArea` on stack screens without a bottom tab bar).
+- **`SwipeableRow`:** Directional swipe-to-act row (`leftActions`, `rightActions`, `4px` directional radius, split native-slide + JS height-collapse exit animation) for review queues.
 - **`Toggle`:** Standard app-wide boolean switch (`bg-primary` blue track when ON, `bg-muted` + `border-border` when OFF, crisp white round `primaryForeground` thumb in both dark and light themes, `180ms` native-driver slide) used for feature opt-ins (Notifications, SMS Scanning, App Lock).
-- **`InfoTip` & `SectionCard.infoTip`:** Move multi-line explanatory helper copy out of card bodies and behind an `Info` icon button (via `InfoTip` or `SectionCard`'s `infoTip` prop) that opens a clean fade modal card on tap—keeping forms scannable and compact on mobile screens.
+- **`InfoTip` & `SectionCard.infoTip`:** Move multi-line explanatory helper copy out of card bodies and behind an `Info` icon button (via `InfoTip`, `TextField.infoTip`, or `SectionCard.infoTip`) that opens a clean fade modal card on tap—keeping forms scannable and compact on mobile screens.
 - **`SectionCard` & `GroupedSection`:** Use `SectionCard` for cards with an inline icon header + optional `infoTip` + optional count badge (`compact` for directory lists). Use `GroupedSection` for Settings-style grouped lists with a quiet uppercase section label (`11px`, muted) above a `Card` container.
-- **`ScreenHeader`:** Standard top bar for both tab and stack screens (`title`, optional `subtitle`, optional 48dp back button, optional `rightSlot` status badge/action).
+- **`ScreenHeader`:** Standard top bar for both tab and stack screens (`title`, optional `subtitle`, optional 48dp back button, optional `rightSlot` status badge or text-only action link like `Save` / `Delete`).
 - **`ListRow`:** Standard 48dp-tall row (`icon`, optional circular `iconContainer`, `title`, `subtitle`, optional `rightSlot` / `showChevron`) inside cards and lists.
-- **`TextField`:** Standard labeled form input (`48dp` height, `rounded-lg`, inline error text directly below).
+- **`TextField`:** Standard labeled form input (`48dp` height, `rounded-lg`, optional inline `infoTip` next to label, inline error text directly below).
 - **`Avatar` & `ProfileRow`:** Circular monogram badge (`sm`/`md`/`lg`) displaying the user's first initial inside `bg-primary-soft` / `border-primary-soft-border`, composed into `ProfileRow` (`Avatar` + single-line name & email + optional role/status `Badge`) for Settings, Drawer, and Member lists with zero duplication.
 - **`BrandMark` + App Shell (`@/components/shell`):** Compact **`PT`** emblem paired with **`ModuleShell`** (declaratively composes `AppTopBar`, slide-out `AppDrawer`, and module-specific bottom tabs using `tabActive` / `tabInactive` tokens with no pill overlay). See [01-react-component-guidelines.md](../../apps/mobile/docs/arch/01-react-component-guidelines.md) for composition rules.

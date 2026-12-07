@@ -13,7 +13,13 @@ import {
   isSmsIngestionSupported,
 } from '@/core/sms';
 
-import { type Expense, reconcileSmsDraft, type SmsScanMode } from '../domain';
+import {
+  detectPairedTransfers,
+  type Expense,
+  reconcileSmsDraft,
+  type SmsDraft,
+  type SmsScanMode,
+} from '../domain';
 import { hashSmsBody, localSmsQueueRepository } from '../repositories';
 
 import { expenseQueryKeys } from './expenseQueryKeys';
@@ -26,41 +32,58 @@ import {
 
 export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
   const queryClient = useQueryClient();
-  const { userUid, spaceOwnerUid, permission, canWrite } = useExpenseSpace();
+  const { userUid, spaceOwnerUid, permission, canRead, canWrite } = useExpenseSpace();
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const { data: aliases = [] } = useMerchantAliases();
   const hasAutoScannedRef = useRef(false);
 
-  const isEligible = Boolean(userUid) && canWrite && canUseSmsIngestion(permission);
+  const isEligible = Boolean(userUid) && canRead && canUseSmsIngestion(permission);
 
-  const queueQuery = useQuery({
+  const devicePrefsQuery = useQuery({
     queryKey: expenseQueryKeys.smsQueue(userUid),
-    queryFn: () => localSmsQueueRepository.getQueueState(userUid),
+    queryFn: () => localSmsQueueRepository.getDevicePrefs(userUid),
     enabled: Boolean(userUid),
+  });
+
+  const draftsQuery = useQuery({
+    queryKey: expenseQueryKeys.smsDrafts(spaceOwnerUid),
+    queryFn: () => repositories.expenses.listSmsDrafts(spaceOwnerUid),
+    enabled: Boolean(spaceOwnerUid) && canRead,
   });
 
   const scanMutation = useMutation({
     mutationFn: async () => {
-      if (!userUid) {
+      if (!userUid || !spaceOwnerUid) {
         throw new Error('Must be signed in to scan SMS.');
       }
-      const recent = await repositories.expenses.listExpenses(spaceOwnerUid);
-      const existingConfirmedHashes = new Set<string>();
+      const [recent, dismissedHashes, existingDrafts] = await Promise.all([
+        repositories.expenses.listExpenses(spaceOwnerUid),
+        repositories.expenses.listDismissedSmsHashes(spaceOwnerUid),
+        repositories.expenses.listSmsDrafts(spaceOwnerUid),
+      ]);
+
+      const existingConfirmedOrDismissedHashes = new Set<string>(dismissedHashes);
       for (const item of recent) {
         if (item.smsMessageHash) {
-          existingConfirmedHashes.add(item.smsMessageHash);
+          existingConfirmedOrDismissedHashes.add(item.smsMessageHash);
         }
       }
 
       const result = await localSmsQueueRepository.scanDeviceInbox({
-        uid: userUid,
+        actorUid: userUid,
         permission,
         paymentSources,
         aliases,
         categories,
-        existingConfirmedHashes,
+        existingDrafts,
+        existingConfirmedOrDismissedHashes,
+        recentExpenses: recent,
       });
+
+      if (result.draftsToWrite.length > 0) {
+        await repositories.expenses.upsertSmsDrafts(spaceOwnerUid, result.draftsToWrite);
+      }
 
       if (result.addedCount > 0) {
         const notificationsAllowed = await getNotificationsEnabled();
@@ -76,6 +99,7 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
       return result;
     },
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.smsDrafts(spaceOwnerUid) });
       void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.smsQueue(userUid) });
     },
   });
@@ -87,40 +111,43 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
     },
   });
 
-  const updateDraftMutation = useMutation({
-    mutationFn: (args: { messageHash: string; status: 'approved' | 'dismissed' }) =>
-      localSmsQueueRepository.markDraftStatus(userUid, args.messageHash, args.status),
-    onSuccess: (nextPendingDrafts) => {
-      queryClient.setQueryData(
-        expenseQueryKeys.smsQueue(userUid),
-        (
-          prev:
-            | {
-                scanMode: SmsScanMode;
-                lastScannedAtMs: number | null;
-                pendingDrafts: typeof nextPendingDrafts;
-              }
-            | undefined,
-        ) =>
-          prev
-            ? {
-                ...prev,
-                pendingDrafts: nextPendingDrafts,
-              }
-            : prev,
+  const approveDraftMutation = useMutation({
+    mutationFn: (args: { smsMessageHash: string; expense: Expense }) =>
+      repositories.expenses.approveSmsDraft(spaceOwnerUid, args.smsMessageHash, args.expense),
+    onSuccess: (_saved, args) => {
+      queryClient.setQueryData<SmsDraft[]>(
+        expenseQueryKeys.smsDrafts(spaceOwnerUid),
+        (prev) => (prev ? prev.filter((d) => d.smsMessageHash !== args.smsMessageHash) : prev),
       );
-      void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.smsQueue(userUid) });
+      void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.all(spaceOwnerUid) });
     },
   });
 
-  const scanMode = queueQuery.data?.scanMode ?? 'manual';
+  const dismissDraftMutation = useMutation({
+    mutationFn: (smsMessageHash: string) =>
+      repositories.expenses.dismissSmsDraft(
+        spaceOwnerUid,
+        smsMessageHash,
+        userUid,
+        new Date().toISOString(),
+      ),
+    onSuccess: (_void, smsMessageHash) => {
+      queryClient.setQueryData<SmsDraft[]>(
+        expenseQueryKeys.smsDrafts(spaceOwnerUid),
+        (prev) => (prev ? prev.filter((d) => d.smsMessageHash !== smsMessageHash) : prev),
+      );
+      void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.smsDrafts(spaceOwnerUid) });
+    },
+  });
+
+  const scanMode = devicePrefsQuery.data?.scanMode ?? 'manual';
 
   const pendingDrafts = useMemo(() => {
-    const rawDrafts = queueQuery.data?.pendingDrafts ?? [];
+    const rawDrafts = draftsQuery.data ?? [];
     if (rawDrafts.length === 0) {
       return rawDrafts;
     }
-    return rawDrafts.map((draft) =>
+    const reconciled = rawDrafts.map((draft) =>
       reconcileSmsDraft({
         draft,
         paymentSources,
@@ -128,7 +155,8 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
         categories,
       }),
     );
-  }, [aliases, categories, paymentSources, queueQuery.data?.pendingDrafts]);
+    return detectPairedTransfers(reconciled);
+  }, [aliases, categories, draftsQuery.data, paymentSources]);
 
   useEffect(() => {
     if (
@@ -149,20 +177,22 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
 
   return {
     isEligible,
+    canManageDrafts: canWrite,
     scanMode,
-    lastScannedAtMs: queueQuery.data?.lastScannedAtMs ?? null,
+    lastScannedAtMs: devicePrefsQuery.data?.lastScannedAtMs ?? null,
     pendingDrafts,
     pendingCount: pendingDrafts.length,
-    isLoading: queueQuery.isLoading,
+    isLoading: draftsQuery.isLoading,
+    isRefetching: draftsQuery.isRefetching,
     isScanning: scanMutation.isPending,
     scanError: scanMutation.error instanceof Error ? scanMutation.error.message : null,
     lastScanAddedCount: scanMutation.data?.addedCount ?? null,
+    refetch: () => draftsQuery.refetch(),
     scanNow: () => scanMutation.mutateAsync(),
     setScanMode: (mode: SmsScanMode) => setModeMutation.mutateAsync(mode),
-    markApproved: (messageHash: string) =>
-      updateDraftMutation.mutateAsync({ messageHash, status: 'approved' }),
-    dismissDraft: (messageHash: string) =>
-      updateDraftMutation.mutateAsync({ messageHash, status: 'dismissed' }),
+    approveDraft: (args: { smsMessageHash: string; expense: Expense }) =>
+      approveDraftMutation.mutateAsync(args),
+    dismissDraft: (smsMessageHash: string) => dismissDraftMutation.mutateAsync(smsMessageHash),
     computeSmsHashAndCheckDuplicate: async (
       normalizedSms: string,
     ): Promise<{ hash: string; duplicate: Expense | null }> => {

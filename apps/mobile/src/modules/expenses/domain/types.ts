@@ -72,8 +72,7 @@ export type CategoryColorToken = (typeof CATEGORY_COLOR_TOKENS)[number];
 export const SMS_SCAN_MODES = ['off', 'manual', 'on_open'] as const;
 export type SmsScanMode = (typeof SMS_SCAN_MODES)[number];
 
-export const LOCAL_SMS_DRAFT_STATUSES = ['pending', 'approved', 'dismissed'] as const;
-export type LocalSmsDraftStatus = (typeof LOCAL_SMS_DRAFT_STATUSES)[number];
+export const DISMISSED_SMS_MAX_HASHES = 500;
 
 export interface Expense extends BaseEntity {
   amountPaise: number;
@@ -89,6 +88,8 @@ export interface Expense extends BaseEntity {
   cardLastFour: string | null;
   entryMethod: EntryMethod;
   smsMessageHash: string | null;
+  /** Optional original bank SMS text (auto-populated for SMS-detected / pasted expenses). */
+  sourceSms?: string | null;
 }
 
 export interface ExpenseCategory extends BaseEntity {
@@ -105,6 +106,8 @@ export interface PaymentSource extends BaseEntity {
   institutionName: string | null;
   sourceType: PaymentSourceType;
   lastFourDigits: string | null;
+  /** Optional extra comma-separated SMS/UPI match patterns (e.g., ["XX130", "5130", "okicici"]). */
+  smsMatchPatterns?: string[];
   isActive: boolean;
   isBuiltIn?: boolean;
 }
@@ -123,20 +126,39 @@ export interface BudgetConfig extends BaseEntity {
   categoryLimits: Record<string, number>;
 }
 
-export interface LocalSmsDraft {
-  messageHash: string;
+/**
+ * Pending parsed bank SMS draft stored in `users/{spaceOwnerUid}/smsDrafts/{smsMessageHash}` (ADR-0006).
+ * Mirrors `Expense` 1:1 so approving atomically moves it into `expenses` and hard-deletes the draft.
+ */
+export interface SmsDraft extends BaseEntity {
+  amountPaise: number;
+  type: ExpenseType;
+  categoryId: string | null;
+  categoryName: string | null;
+  merchant: string | null;
+  notes: string | null;
+  transactionDate: string; // YYYY-MM-DD local calendar date
+  paymentSourceId: string | null;
+  paymentSourceName: string;
+  sourceType: PaymentSourceType;
+  cardLastFour: string | null;
+  entryMethod: 'sms_auto';
+  smsMessageHash: string; // deterministic doc ID (`id === smsMessageHash`)
+  sourceSms: string | null; // original bank SMS text (max 600 chars)
+  // Review-only metadata
   sender: string;
-  receivedAt: string;
-  parsedAmountPaise: number;
-  parsedType: ExpenseType;
-  parsedMerchant: string | null;
-  parsedLastFour: string | null;
-  parsedDate: string;
-  suggestedCategoryId: string | null;
-  matchedPaymentSourceId: string | null;
-  matchedPaymentSourceName: string;
-  matchedSourceType: PaymentSourceType;
-  status: LocalSmsDraftStatus;
+  receivedAt: string; // ISO timestamp for display time & 24h transfer pairing
+  rawCounterparty: string | null;
+  accountSuffix: string | null;
+  transferDirectionLabel: string | null;
+}
+
+/**
+ * Bounded ring buffer of dismissed SMS hashes stored at `users/{spaceOwnerUid}/expenseConfig/dismissedSms`
+ * so hard-deleted drafts are never re-imported on subsequent 7-day inbox scans across devices.
+ */
+export interface DismissedSmsConfig extends BaseEntity {
+  hashes: string[];
 }
 
 export interface MerchantSuggestion {
@@ -151,7 +173,9 @@ export interface ParsedSmsTransaction {
   amountPaise: number;
   type: ExpenseType;
   merchant: string | null;
+  rawCounterparty: string | null;
   cardLastFour: string | null;
+  accountSuffix: string | null;
   transactionDate: string;
   paymentSourceId: string | null;
   paymentSourceName: string;
@@ -159,6 +183,8 @@ export interface ParsedSmsTransaction {
   suggestedCategoryId: string | null;
   suggestedCategoryName: string | null;
   suggestedMerchantName: string | null;
+  /** Optional `From → To` direction label when a single SMS names both source and destination accounts. */
+  transferDirectionLabel?: string | null;
   normalizedSms: string;
 }
 
@@ -188,6 +214,7 @@ export const expenseSchema = baseEntitySchema.extend({
     .nullable(),
   entryMethod: z.enum(ENTRY_METHODS),
   smsMessageHash: z.string().trim().min(16).max(128).nullable(),
+  sourceSms: z.string().trim().max(600).nullable().optional(),
 });
 
 export const expenseCategorySchema = baseEntitySchema.extend({
@@ -207,6 +234,10 @@ export const paymentSourceSchema = baseEntitySchema.extend({
     .string()
     .regex(LAST_FOUR_REGEX, 'Last 4 digits must be 4 numbers')
     .nullable(),
+  smsMatchPatterns: z
+    .array(z.string().trim().min(2).max(30))
+    .max(10)
+    .optional(),
   isActive: z.boolean(),
   isBuiltIn: z.boolean().optional(),
 });
@@ -223,6 +254,38 @@ export const budgetConfigSchema = baseEntitySchema.extend({
   monthlyLimitPaise: z.number().int().positive().nullable(),
   warningThresholdPct: z.number().int().min(50).max(99),
   categoryLimits: z.record(z.string().min(1), z.number().int().positive()),
+});
+
+export const smsDraftSchema = baseEntitySchema.extend({
+  amountPaise: z.number().int().positive('Amount must be greater than ₹0'),
+  type: z.enum(EXPENSE_TYPES),
+  categoryId: z.string().trim().min(1).max(64).nullable(),
+  categoryName: z.string().trim().min(1).max(50).nullable(),
+  merchant: z.string().trim().max(80).nullable(),
+  notes: z.string().trim().max(240).nullable(),
+  transactionDate: z.string().regex(DATE_ONLY_REGEX, 'Date must be YYYY-MM-DD'),
+  paymentSourceId: z.string().trim().min(1).max(64).nullable(),
+  paymentSourceName: z.string().trim().min(1).max(60),
+  sourceType: z.enum(PAYMENT_SOURCE_TYPES),
+  cardLastFour: z
+    .string()
+    .regex(LAST_FOUR_REGEX, 'Last 4 digits must be exactly 4 numbers')
+    .nullable(),
+  entryMethod: z.literal('sms_auto'),
+  smsMessageHash: z.string().trim().min(16).max(128),
+  sourceSms: z.string().trim().max(600).nullable(),
+  sender: z.string().trim().min(1).max(64),
+  receivedAt: z.string().trim().min(10).max(40),
+  rawCounterparty: z.string().trim().max(80).nullable(),
+  accountSuffix: z
+    .string()
+    .regex(/^\d{3,4}$/, 'Account suffix must be 3 or 4 digits')
+    .nullable(),
+  transferDirectionLabel: z.string().trim().max(120).nullable(),
+});
+
+export const dismissedSmsConfigSchema = baseEntitySchema.extend({
+  hashes: z.array(z.string().trim().min(16).max(128)).max(DISMISSED_SMS_MAX_HASHES),
 });
 
 export function normalizeAliasKey(raw: string): string {

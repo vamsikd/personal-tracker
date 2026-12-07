@@ -1,3 +1,10 @@
+export {
+  AmountText,
+  type AmountTextProps,
+  type AmountTextSign,
+  type AmountTextSize,
+  type AmountTextTone,
+} from './AmountText';
 export { Avatar, type AvatarProps } from './Avatar';
 export { Badge, type BadgeProps } from './Badge';
 export { BottomSheet, type BottomSheetProps } from './BottomSheet';

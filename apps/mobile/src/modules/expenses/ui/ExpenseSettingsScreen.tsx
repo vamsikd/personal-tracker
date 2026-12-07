@@ -102,7 +102,7 @@ export function ExpenseSettingsScreen({ embedded = false }: ExpenseSettingsScree
           subtitle={
             customSourceCount > 0
               ? `${customSourceCount} custom ${customSourceCount === 1 ? 'card/account' : 'cards/accounts'} + Cash, Planned & Other`
-              : 'Credit cards, debit cards & bank accounts + Cash, Planned & Other'
+              : 'Credit cards & bank accounts + Cash, Planned & Other'
           }
           showChevron
           onPress={() => router.push('/expenses/payment-sources')}
@@ -131,18 +131,18 @@ export function ExpenseSettingsScreen({ embedded = false }: ExpenseSettingsScree
           showChevron
           onPress={() => router.push('/expenses/aliases')}
         />
-        {canWrite ? (
-          <>
-            <Separator />
-            <ListRow
-              icon={<MessageSquareText size={18} color={palette.primary} />}
-              title="SMS Detection"
-              subtitle="On-device bank SMS capture (this phone only)"
-              showChevron
-              onPress={() => router.push('/expenses/sms-settings')}
-            />
-          </>
-        ) : null}
+        <Separator />
+        <ListRow
+          icon={<MessageSquareText size={18} color={palette.primary} />}
+          title="SMS Detection"
+          subtitle={
+            canWrite
+              ? 'On-device bank SMS capture (this phone)'
+              : 'Scan your bank SMS into shared In Review'
+          }
+          showChevron
+          onPress={() => router.push('/expenses/sms-settings')}
+        />
       </GroupedSection>
 
       <GroupedSection title="App-Wide Settings">

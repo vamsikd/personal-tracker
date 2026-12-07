@@ -3,6 +3,7 @@ import { RepositoryError } from '@/core/domain';
 import {
   type BudgetConfig,
   budgetConfigSchema,
+  DISMISSED_SMS_MAX_HASHES,
   type Expense,
   type ExpenseCategory,
   expenseCategorySchema,
@@ -11,12 +12,16 @@ import {
   merchantAliasSchema,
   type PaymentSource,
   paymentSourceSchema,
+  type SmsDraft,
+  smsDraftSchema,
 } from '../domain';
 
 import type { ExpenseListFilter, ExpensesRepository } from './expensesRepository';
 
 interface SpaceStore {
   expenses: Map<string, Expense>;
+  smsDrafts: Map<string, SmsDraft>;
+  dismissedSmsHashes: string[];
   categories: Map<string, ExpenseCategory>;
   paymentSources: Map<string, PaymentSource>;
   aliases: Map<string, MerchantAlias>;
@@ -46,6 +51,8 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
     if (!store) {
       store = {
         expenses: new Map(),
+        smsDrafts: new Map(),
+        dismissedSmsHashes: [],
         categories: new Map(),
         paymentSources: new Map(),
         aliases: new Map(),
@@ -120,6 +127,54 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
         throw new RepositoryError('not_found', 'Expense not found.');
       }
       store.expenses.set(id, { ...existing, deletedAt: updatedAt, updatedAt });
+    },
+
+    async listSmsDrafts(spaceOwnerUid: string): Promise<SmsDraft[]> {
+      return Array.from(getSpace(spaceOwnerUid).smsDrafts.values())
+        .filter((d) => d.deletedAt === null)
+        .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+        .map((d) => ({ ...d }));
+    },
+
+    async upsertSmsDrafts(spaceOwnerUid: string, drafts: readonly SmsDraft[]): Promise<void> {
+      const store = getSpace(spaceOwnerUid);
+      for (const draft of drafts) {
+        const valid = validateOrThrow(
+          smsDraftSchema,
+          { ...draft, id: draft.smsMessageHash },
+          'SMS draft',
+        );
+        store.smsDrafts.set(valid.smsMessageHash, { ...valid });
+      }
+    },
+
+    async approveSmsDraft(
+      spaceOwnerUid: string,
+      smsMessageHash: string,
+      expense: Expense,
+    ): Promise<Expense> {
+      const valid = validateOrThrow(expenseSchema, expense, 'expense');
+      const store = getSpace(spaceOwnerUid);
+      store.expenses.set(valid.id, { ...valid });
+      store.smsDrafts.delete(smsMessageHash);
+      return { ...valid };
+    },
+
+    async dismissSmsDraft(
+      spaceOwnerUid: string,
+      smsMessageHash: string,
+    ): Promise<void> {
+      const store = getSpace(spaceOwnerUid);
+      store.smsDrafts.delete(smsMessageHash);
+      if (!store.dismissedSmsHashes.includes(smsMessageHash)) {
+        store.dismissedSmsHashes = [...store.dismissedSmsHashes, smsMessageHash].slice(
+          -DISMISSED_SMS_MAX_HASHES,
+        );
+      }
+    },
+
+    async listDismissedSmsHashes(spaceOwnerUid: string): Promise<string[]> {
+      return [...getSpace(spaceOwnerUid).dismissedSmsHashes];
     },
 
     async listCategories(spaceOwnerUid: string): Promise<ExpenseCategory[]> {

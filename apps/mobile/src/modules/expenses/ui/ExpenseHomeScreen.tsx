@@ -14,6 +14,7 @@ import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 
 import { CardSkeleton, EmptyState, ErrorBanner } from '@/components/feedback';
 import {
+  AmountText,
   Badge,
   Card,
   FloatingActionButton,
@@ -115,7 +116,7 @@ export function ExpenseHomeScreen() {
           {!canWrite ? <Badge label="Read-only" variant="warning" /> : null}
         </View>
 
-        {canWrite && smsQueue.pendingCount > 0 ? (
+        {smsQueue.pendingCount > 0 ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Review detected SMS expenses"
@@ -134,7 +135,11 @@ export function ExpenseHomeScreen() {
               <Text variant="body" className="font-semibold text-foreground">
                 {`${smsQueue.pendingCount} ${smsQueue.pendingCount === 1 ? 'transaction' : 'transactions'} to review`}
               </Text>
-              <Text variant="caption">Tap to approve, edit, or dismiss on-device drafts</Text>
+              <Text variant="caption">
+                {canWrite
+                  ? 'Tap to approve, edit, or dismiss shared SMS drafts'
+                  : 'Tap to view pending bank SMS drafts'}
+              </Text>
             </View>
             <ChevronRight size={18} color={palette.primary} />
           </Pressable>
@@ -182,12 +187,12 @@ export function ExpenseHomeScreen() {
 
                   {summary.monthlyLimitPaise !== null ? (
                     <>
-                      <Text variant="heading" tabular className="text-[18px] font-bold">
-                        {formatPaise(summary.netExpensePaise, { compact: true })}{' '}
+                      <View className="flex-row items-baseline gap-1.5">
+                        <AmountText paise={summary.netExpensePaise} round size="lg" sign="none" />
                         <Text variant="caption" tabular className="font-normal">
-                          / {formatPaise(summary.monthlyLimitPaise, { compact: true })}
+                          / {formatPaise(summary.monthlyLimitPaise, { round: true, spaced: true })}
                         </Text>
-                      </Text>
+                      </View>
                       <Text
                         variant="caption"
                         tabular
@@ -198,15 +203,13 @@ export function ExpenseHomeScreen() {
                         }
                       >
                         {(summary.remainingBudgetPaise ?? 0) < 0
-                          ? `Over by ${formatPaise(Math.abs(summary.remainingBudgetPaise ?? 0), { compact: true })}`
-                          : `Remaining: ${formatPaise(summary.remainingBudgetPaise ?? 0, { compact: true })}`}
+                          ? `Over by ${formatPaise(Math.abs(summary.remainingBudgetPaise ?? 0), { round: true, spaced: true })}`
+                          : `Remaining: ${formatPaise(summary.remainingBudgetPaise ?? 0, { round: true, spaced: true })}`}
                       </Text>
                     </>
                   ) : (
                     <>
-                      <Text variant="heading" tabular className="text-[20px] font-bold">
-                        {formatPaise(summary.netExpensePaise, { compact: true })}
-                      </Text>
+                      <AmountText paise={summary.netExpensePaise} round size="hero" sign="none" />
                       <Text variant="caption">
                         {canWrite ? 'Tap to set a monthly budget limit' : 'No monthly budget set'}
                       </Text>
@@ -223,9 +226,7 @@ export function ExpenseHomeScreen() {
                     <ArrowUpRight size={13} color={palette.destructive} />
                     <Text variant="caption">Expenses</Text>
                   </View>
-                  <Text variant="body" tabular numberOfLines={1} className="font-semibold">
-                    {formatPaise(summary.netExpensePaise, { compact: true })}
-                  </Text>
+                  <AmountText paise={summary.netExpensePaise} round sign="none" />
                 </View>
 
                 <View className="flex-1 gap-1 rounded-xl bg-muted px-2.5 py-2">
@@ -233,9 +234,7 @@ export function ExpenseHomeScreen() {
                     <ArrowDownLeft size={13} color={palette.success} />
                     <Text variant="caption">Income</Text>
                   </View>
-                  <Text variant="body" tabular numberOfLines={1} className="font-semibold">
-                    {formatPaise(summary.totalIncomePaise, { compact: true })}
-                  </Text>
+                  <AmountText paise={summary.totalIncomePaise} round sign="none" />
                 </View>
 
                 <View className="flex-1 gap-1 rounded-xl bg-muted px-2.5 py-2">
@@ -243,14 +242,11 @@ export function ExpenseHomeScreen() {
                     <PiggyBank size={13} color={palette.primary} />
                     <Text variant="caption">Savings</Text>
                   </View>
-                  <Text
-                    variant="body"
-                    tabular
-                    numberOfLines={1}
-                    className={`font-semibold ${summary.savingsPaise < 0 ? 'text-destructive' : 'text-foreground'}`}
-                  >
-                    {formatPaise(summary.savingsPaise, { compact: true })}
-                  </Text>
+                  <AmountText
+                    paise={summary.savingsPaise}
+                    round
+                    tone={summary.savingsPaise < 0 ? 'destructive' : 'default'}
+                  />
                 </View>
               </View>
             </Card>
@@ -297,9 +293,9 @@ export function ExpenseHomeScreen() {
                                 {item.categoryName}
                               </Text>
                               <Text variant="caption" tabular className="font-medium text-foreground">
-                                {formatPaise(item.spentPaise, { compact: true })}{' '}
+                                {formatPaise(item.spentPaise, { round: true, spaced: true })}{' '}
                                 <Text variant="caption" tabular>
-                                  / {formatPaise(item.limitPaise, { compact: true })}
+                                  / {formatPaise(item.limitPaise, { round: true, spaced: true })}
                                 </Text>
                               </Text>
                               <Text

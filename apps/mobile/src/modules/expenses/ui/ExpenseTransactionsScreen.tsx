@@ -1,21 +1,15 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
   Filter,
   List,
   MessageSquareText,
   Receipt,
   RefreshCw,
   Search,
-  Tag,
-  Trash2,
   X,
 } from 'lucide-react-native';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  BackHandler,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -25,6 +19,7 @@ import {
 
 import { CardSkeleton, EmptyState, ErrorBanner } from '@/components/feedback';
 import {
+  AmountText,
   Badge,
   BottomSheet,
   Button,
@@ -32,7 +27,6 @@ import {
   FloatingActionButton,
   SectionCard,
   Separator,
-  SwipeableRow,
   TabBar,
   TabContent,
   Text,
@@ -43,20 +37,18 @@ import {
   requestSmsReadPermission,
 } from '@/core/sms';
 import { useTheme } from '@/core/theme';
-import { formatDisplayDate, formatPaise, generateId } from '@/core/utils';
+import { formatDisplayDate, generateId } from '@/core/utils';
 
 import {
   buildMonthWindow,
   type EntryMethod,
   EXPENSE_SCHEMA_VERSION,
-  type Expense,
   type ExpenseType,
   formatLocalDateIso,
   groupExpensesByDate,
-  type LocalSmsDraft,
+  type SmsDraft,
 } from '../domain';
 import {
-  useCreateExpense,
   useExpenseCategories,
   useExpenseSpace,
   useExpensesRange,
@@ -64,17 +56,17 @@ import {
   useSmsReviewQueue,
 } from '../hooks';
 
-import { CategoryBadge } from './categoryVisuals';
 import { MonthSwitcher } from './MonthSwitcher';
+import { SmsDraftReviewRow } from './SmsDraftReviewRow';
 import { TransactionRow } from './TransactionRow';
 
-type TransactionsTab = 'transactions' | 'review' | 'categories';
+type TransactionsTab = 'transactions' | 'review';
 type TypeFilter = 'all' | ExpenseType;
-const TAB_ORDER: readonly TransactionsTab[] = ['transactions', 'review', 'categories'];
+const TAB_ORDER: readonly TransactionsTab[] = ['transactions', 'review'];
 
 function parseInitialTab(raw: string | string[] | undefined): TransactionsTab {
   const val = Array.isArray(raw) ? raw[0] : raw;
-  if (val === 'review' || val === 'categories') {
+  if (val === 'review') {
     return val;
   }
   return 'transactions';
@@ -122,7 +114,6 @@ export function ExpenseTransactionsScreen() {
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
   const [entryFilter, setEntryFilter] = useState<EntryMethod | null>(null);
   const [filterModalOpen, setFilterModalOpen] = useState(false);
-  const [selectedCategoryGroupId, setSelectedCategoryGroupId] = useState<string | null>(null);
 
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewInfo, setReviewInfo] = useState<string | null>(null);
@@ -132,7 +123,6 @@ export function ExpenseTransactionsScreen() {
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const smsQueue = useSmsReviewQueue();
-  const createMutation = useCreateExpense();
 
   const categoryById = useMemo(
     () => new Map(categories.map((cat) => [cat.id, cat])),
@@ -179,45 +169,6 @@ export function ExpenseTransactionsScreen() {
 
   const groupedByDate = useMemo(() => groupExpensesByDate(filteredExpenses), [filteredExpenses]);
 
-  const groupedByCategory = useMemo(() => {
-    const map = new Map<string, { categoryId: string; totalPaise: number; items: Expense[] }>();
-    for (const item of expensesQuery.data ?? []) {
-      const bucket = map.get(item.categoryId) ?? {
-        categoryId: item.categoryId,
-        totalPaise: 0,
-        items: [],
-      };
-      bucket.totalPaise += item.amountPaise;
-      bucket.items.push(item);
-      map.set(item.categoryId, bucket);
-    }
-    return Array.from(map.values()).sort((a, b) => b.totalPaise - a.totalPaise);
-  }, [expensesQuery.data]);
-
-  const totalCategoryActivityPaise = useMemo(
-    () => groupedByCategory.reduce((sum, group) => sum + group.totalPaise, 0),
-    [groupedByCategory],
-  );
-
-  const selectedCategoryGroup = useMemo(
-    () =>
-      selectedCategoryGroupId
-        ? (groupedByCategory.find((g) => g.categoryId === selectedCategoryGroupId) ?? null)
-        : null,
-    [groupedByCategory, selectedCategoryGroupId],
-  );
-
-  useEffect(() => {
-    if (activeTab !== 'categories' || !selectedCategoryGroupId) {
-      return;
-    }
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      setSelectedCategoryGroupId(null);
-      return true;
-    });
-    return () => sub.remove();
-  }, [activeTab, selectedCategoryGroupId]);
-
   const handleScanSms = async () => {
     setReviewError(null);
     setReviewInfo(null);
@@ -243,19 +194,28 @@ export function ExpenseTransactionsScreen() {
       setReviewInfo(
         result.addedCount > 0
           ? `Found ${result.addedCount} new ${result.addedCount === 1 ? 'transaction' : 'transactions'} from bank SMS.`
-          : 'No new bank transactions found in recent SMS.',
+          : result.refreshedCount > 0
+            ? `Refreshed ${result.refreshedCount} pending ${result.refreshedCount === 1 ? 'draft' : 'drafts'} with latest payment sources & rules.`
+            : 'No new bank transactions found in recent SMS.',
       );
     } catch (err) {
       setReviewError(err instanceof Error ? err.message : 'SMS scan failed.');
     }
   };
 
-  const handleApproveDraft = async (draft: LocalSmsDraft) => {
+  const handleApproveDraft = async (draft: SmsDraft) => {
+    if (!canWrite) {
+      return;
+    }
     setReviewError(null);
     const targetCategory =
-      categories.find((c) => c.id === draft.suggestedCategoryId) ??
+      categories.find((c) => c.id === draft.categoryId) ??
       categories.find((c) =>
-        draft.parsedType === 'income' ? c.id === 'cat_other_income' : c.id === 'cat_other_expense',
+        draft.type === 'income'
+          ? c.id === 'cat_other_income'
+          : draft.type === 'transfer'
+            ? c.id === 'cat_transfer'
+            : c.id === 'cat_other_expense',
       ) ??
       categories[0];
 
@@ -263,31 +223,34 @@ export function ExpenseTransactionsScreen() {
       return;
     }
 
-    setApprovingHash(draft.messageHash);
+    setApprovingHash(draft.smsMessageHash);
     const nowIso = new Date().toISOString();
     try {
-      await createMutation.mutateAsync({
-        id: generateId(),
-        createdByUid: userUid,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        deletedAt: null,
-        schemaVersion: EXPENSE_SCHEMA_VERSION,
-        amountPaise: draft.parsedAmountPaise,
-        type: draft.parsedType,
-        categoryId: targetCategory.id,
-        categoryName: targetCategory.name,
-        merchant: draft.parsedMerchant,
-        notes: draft.parsedMerchant,
-        transactionDate: draft.parsedDate,
-        paymentSourceId: draft.matchedPaymentSourceId,
-        paymentSourceName: draft.matchedPaymentSourceName,
-        sourceType: draft.matchedSourceType,
-        cardLastFour: draft.parsedLastFour,
-        entryMethod: 'sms_auto',
-        smsMessageHash: draft.messageHash,
+      await smsQueue.approveDraft({
+        smsMessageHash: draft.smsMessageHash,
+        expense: {
+          id: generateId(),
+          createdByUid: userUid,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+          schemaVersion: EXPENSE_SCHEMA_VERSION,
+          amountPaise: draft.amountPaise,
+          type: draft.type,
+          categoryId: targetCategory.id,
+          categoryName: targetCategory.name,
+          merchant: draft.merchant ?? draft.transferDirectionLabel ?? null,
+          notes: draft.transferDirectionLabel ?? draft.merchant,
+          transactionDate: draft.transactionDate,
+          paymentSourceId: draft.paymentSourceId,
+          paymentSourceName: draft.paymentSourceName,
+          sourceType: draft.sourceType,
+          cardLastFour: draft.cardLastFour,
+          entryMethod: 'sms_auto',
+          smsMessageHash: draft.smsMessageHash,
+          sourceSms: draft.sourceSms ?? null,
+        },
       });
-      await smsQueue.markApproved(draft.messageHash);
     } catch (err) {
       setReviewError(err instanceof Error ? err.message : 'Unable to approve SMS draft.');
     } finally {
@@ -295,18 +258,25 @@ export function ExpenseTransactionsScreen() {
     }
   };
 
-  const handleEditDraft = (draft: LocalSmsDraft) => {
+  const handleEditDraft = (draft: SmsDraft) => {
+    if (!canWrite) {
+      return;
+    }
     router.push({
       pathname: '/expenses/entry',
       params: {
-        draftHash: draft.messageHash,
-        prefillAmount: String(draft.parsedAmountPaise / 100),
-        prefillType: draft.parsedType,
-        prefillMerchant: draft.parsedMerchant ?? '',
-        ...(draft.suggestedCategoryId ? { prefillCategoryId: draft.suggestedCategoryId } : {}),
-        prefillDate: draft.parsedDate,
-        prefillSourceId: draft.matchedPaymentSourceId ?? 'src_other',
-        ...(draft.parsedLastFour ? { prefillLastFour: draft.parsedLastFour } : {}),
+        draftHash: draft.smsMessageHash,
+        prefillAmount: String(draft.amountPaise / 100),
+        prefillType: draft.type,
+        prefillMerchant: draft.merchant ?? '',
+        ...((draft.rawCounterparty ?? draft.merchant)
+          ? { prefillRawCounterparty: draft.rawCounterparty ?? draft.merchant ?? '' }
+          : {}),
+        ...(draft.categoryId ? { prefillCategoryId: draft.categoryId } : {}),
+        prefillDate: draft.transactionDate,
+        prefillSourceId: draft.paymentSourceId ?? 'src_other',
+        ...(draft.cardLastFour ? { prefillLastFour: draft.cardLastFour } : {}),
+        ...(draft.sourceSms ? { prefillSourceSms: draft.sourceSms } : {}),
       },
     });
   };
@@ -330,27 +300,20 @@ export function ExpenseTransactionsScreen() {
       <TabBar<TransactionsTab>
         accessibilityLabel="Transactions view tabs"
         value={activeTab}
-        onChange={(nextTab) => {
-          setActiveTab(nextTab);
-          if (nextTab !== 'categories') {
-            setSelectedCategoryGroupId(null);
-          }
-        }}
+        onChange={setActiveTab}
         options={[
-          { value: 'transactions', label: 'Transactions', Icon: List },
+          { value: 'transactions', label: 'All', Icon: List },
           {
             value: 'review',
             label: 'In Review',
             Icon: MessageSquareText,
           },
-          { value: 'categories', label: 'Categories', Icon: Tag },
         ]}
       />
 
-      {activeTab !== 'review' ? (
+      {activeTab === 'transactions' ? (
         <View className="gap-2.5 border-b border-border bg-card px-4 py-2.5">
-          {activeTab === 'transactions' ? (
-            <View className="flex-row items-center gap-2">
+          <View className="flex-row items-center gap-2">
               <View className="h-10 flex-1 flex-row items-center gap-2 rounded-xl border border-input bg-muted px-3">
                 <Search size={15} color={palette.mutedForeground} />
                 <TextInput
@@ -395,25 +358,96 @@ export function ExpenseTransactionsScreen() {
                 ) : null}
               </Pressable>
             </View>
+
+          {activeFilterCount > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerClassName="flex-row items-center gap-1.5"
+            >
+              {typeFilter !== 'all' ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${typeFilter} filter`}
+                  onPress={() => setTypeFilter('all')}
+                  className="flex-row items-center gap-1 rounded-full border border-primary-soft-border bg-primary-soft px-2.5 py-1 active:opacity-75"
+                >
+                  <Text variant="caption" className="font-medium capitalize text-primary">
+                    {typeFilter}
+                  </Text>
+                  <X size={12} color={palette.primary} />
+                </Pressable>
+              ) : null}
+              {categoryFilter ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove category filter"
+                  onPress={() => setCategoryFilter(null)}
+                  className="flex-row items-center gap-1 rounded-full border border-primary-soft-border bg-primary-soft px-2.5 py-1 active:opacity-75"
+                >
+                  <Text variant="caption" className="font-medium text-primary">
+                    {categoryById.get(categoryFilter)?.name ?? 'Category'}
+                  </Text>
+                  <X size={12} color={palette.primary} />
+                </Pressable>
+              ) : null}
+              {sourceFilter ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove payment source filter"
+                  onPress={() => setSourceFilter(null)}
+                  className="flex-row items-center gap-1 rounded-full border border-primary-soft-border bg-primary-soft px-2.5 py-1 active:opacity-75"
+                >
+                  <Text variant="caption" className="font-medium text-primary">
+                    {paymentSources.find((s) => s.id === sourceFilter)?.friendlyName ?? 'Source'}
+                  </Text>
+                  <X size={12} color={palette.primary} />
+                </Pressable>
+              ) : null}
+              {entryFilter ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove entry method filter"
+                  onPress={() => setEntryFilter(null)}
+                  className="flex-row items-center gap-1 rounded-full border border-primary-soft-border bg-primary-soft px-2.5 py-1 active:opacity-75"
+                >
+                  <Text variant="caption" className="font-medium text-primary">
+                    {entryFilter === 'sms_auto'
+                      ? 'Auto SMS'
+                      : entryFilter === 'sms_paste'
+                        ? 'Pasted SMS'
+                        : 'Manual'}
+                  </Text>
+                  <X size={12} color={palette.primary} />
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear all filters"
+                onPress={() => {
+                  setTypeFilter('all');
+                  setCategoryFilter(null);
+                  setSourceFilter(null);
+                  setEntryFilter(null);
+                }}
+                className="px-2 py-1 active:opacity-75"
+              >
+                <Text variant="caption" className="font-semibold text-muted-foreground">
+                  Clear all
+                </Text>
+              </Pressable>
+            </ScrollView>
           ) : null}
 
           <View className="flex-row items-center justify-between">
             <MonthSwitcher
               value={selectedMonth}
-              onChange={(nextMonth) => {
-                setSelectedMonth(nextMonth);
-                setSelectedCategoryGroupId(null);
-              }}
+              onChange={setSelectedMonth}
               isCurrentMonth={isCurrentMonth}
-              onResetCurrent={() => {
-                setSelectedMonth(currentMonth);
-                setSelectedCategoryGroupId(null);
-              }}
+              onResetCurrent={() => setSelectedMonth(currentMonth)}
             />
             <Text variant="caption" tabular>
-              {activeTab === 'transactions'
-                ? `${filteredExpenses.length} ${filteredExpenses.length === 1 ? 'entry' : 'entries'}`
-                : `${groupedByCategory.length} ${groupedByCategory.length === 1 ? 'category' : 'categories'}`}
+              {`${filteredExpenses.length} ${filteredExpenses.length === 1 ? 'entry' : 'entries'}`}
             </Text>
           </View>
         </View>
@@ -423,8 +457,16 @@ export function ExpenseTransactionsScreen() {
         contentContainerClassName="gap-3 px-4 pb-24 pt-3"
         refreshControl={
           <RefreshControl
-            refreshing={expensesQuery.isRefetching}
-            onRefresh={() => void expensesQuery.refetch()}
+            refreshing={
+              activeTab === 'review' ? smsQueue.isRefetching : expensesQuery.isRefetching
+            }
+            onRefresh={() => {
+              if (activeTab === 'review') {
+                void smsQueue.refetch();
+              } else {
+                void expensesQuery.refetch();
+              }
+            }}
             tintColor={palette.primary}
           />
         }
@@ -480,15 +522,13 @@ export function ExpenseTransactionsScreen() {
                         {formatSectionDateHeader(group.date)}
                       </Text>
                       {group.netFlowPaise !== 0 ? (
-                        <Text
-                          variant="caption"
-                          tabular
-                          className={`font-semibold ${
-                            group.netFlowPaise > 0 ? 'text-success' : 'text-muted-foreground'
-                          }`}
-                        >
-                          {`${group.netFlowPaise > 0 ? '+' : ''}${formatPaise(group.netFlowPaise, { compact: true })}`}
-                        </Text>
+                        <AmountText
+                          paise={group.netFlowPaise}
+                          round
+                          size="sm"
+                          sign={group.netFlowPaise > 0 ? 'plus' : 'auto'}
+                          tone={group.netFlowPaise > 0 ? 'income' : 'muted'}
+                        />
                       ) : null}
                     </View>
 
@@ -513,236 +553,90 @@ export function ExpenseTransactionsScreen() {
                 ))
               )}
             </>
-          ) : activeTab === 'review' ? (
-            !canWrite ? (
-              <EmptyState
-                icon={<MessageSquareText size={22} color={palette.primary} />}
-                title="Read-only access"
-                description="SMS Review Queue is only available to Expense owners and editors."
-              />
-            ) : (
-              <SectionCard
-                title="Detected Bank SMS"
-                infoTip="Bank SMS messages are parsed strictly on your phone. Pending drafts stay local until you tap Approve."
-                icon={<MessageSquareText size={16} color={palette.primary} />}
-                compact
-                rightSlot={
-                  <Button
-                    label={smsQueue.isScanning ? 'Scanning...' : 'Scan'}
-                    variant="secondary"
-                    size="xs"
-                    loading={smsQueue.isScanning}
-                    leftIcon={<RefreshCw size={13} color={palette.secondaryForeground} />}
-                    onPress={() => void handleScanSms()}
-                  />
-                }
-              >
-                {reviewError ? (
-                  <ErrorBanner
-                    message={reviewError}
-                    onRetry={() => setReviewError(null)}
-                    retryLabel="Dismiss"
-                  />
-                ) : null}
-
-                {reviewInfo ? (
-                  <Text variant="caption" className="font-medium text-primary">
-                    {reviewInfo}
-                  </Text>
-                ) : null}
-
-                {smsQueue.pendingDrafts.length === 0 ? (
-                  <EmptyState
-                    icon={<MessageSquareText size={20} color={palette.primary} />}
-                    title="No pending SMS drafts"
-                    description="Tap Scan above to check recent bank SMS, or tap + below to add manually / paste SMS."
-                  />
-                ) : (
-                  <View className="pt-1">
-                    <Text variant="caption" className="pb-2">
-                      Swipe right to approve · Swipe left to delete · Tap to edit
-                    </Text>
-                    {smsQueue.pendingDrafts.map((draft, idx) => {
-                      const cat = categoryById.get(draft.suggestedCategoryId ?? '');
-                      const isApproving = approvingHash === draft.messageHash;
-                      const sourceLabel =
-                        draft.parsedLastFour &&
-                        !draft.matchedPaymentSourceName.includes(draft.parsedLastFour)
-                          ? `${draft.matchedPaymentSourceName} ••${draft.parsedLastFour}`
-                          : draft.matchedPaymentSourceName;
-                      return (
-                        <React.Fragment key={draft.messageHash}>
-                          {idx > 0 ? <Separator /> : null}
-                          <SwipeableRow
-                            accessibilityLabel={`Review ${draft.parsedMerchant ?? draft.sender}`}
-                            onPress={() => handleEditDraft(draft)}
-                            leftActions={[
-                              {
-                                key: 'approve',
-                                label: 'Approve',
-                                backgroundColor: palette.success,
-                                foregroundColor: palette.successForeground,
-                                icon: (
-                                  <Check
-                                    size={16}
-                                    color={palette.successForeground}
-                                    strokeWidth={2.5}
-                                  />
-                                ),
-                                loading: isApproving,
-                                exitDirection: 'right',
-                                onPress: () => void handleApproveDraft(draft),
-                              },
-                            ]}
-                            rightActions={[
-                              {
-                                key: 'delete',
-                                label: 'Delete',
-                                backgroundColor: palette.destructive,
-                                foregroundColor: palette.destructiveForeground,
-                                icon: <Trash2 size={15} color={palette.destructiveForeground} />,
-                                exitDirection: 'left',
-                                onPress: () => void smsQueue.dismissDraft(draft.messageHash),
-                              },
-                            ]}
-                          >
-                            <View className="min-h-[58px] flex-row items-center gap-2.5 py-2.5">
-                              <CategoryBadge
-                                icon={cat?.icon ?? 'tag'}
-                                colorToken={cat?.colorToken ?? 'blue'}
-                                size="sm"
-                              />
-                              <View className="flex-1 gap-0.5">
-                                <Text variant="body" numberOfLines={1} className="font-medium">
-                                  {draft.parsedMerchant ?? draft.sender}
-                                </Text>
-                                <Text variant="caption" numberOfLines={1}>
-                                  {`${cat?.name ?? 'Uncategorized'} · ${sourceLabel} · ${formatDisplayDate(draft.parsedDate)}`}
-                                </Text>
-                              </View>
-                              <Text variant="body" tabular className="font-semibold">
-                                {formatPaise(draft.parsedAmountPaise, { compact: true })}
-                              </Text>
-                            </View>
-                          </SwipeableRow>
-                        </React.Fragment>
-                      );
-                    })}
-                  </View>
-                )}
-              </SectionCard>
-            )
-          ) : expensesQuery.isLoading ? (
-            <>
-              <CardSkeleton />
-              <CardSkeleton />
-            </>
-          ) : groupedByCategory.length === 0 ? (
-            <EmptyState
-              icon={<Tag size={24} color={palette.primary} />}
-              title={`No category activity in ${selectedMonth.fullLabel}`}
-              description="Add transactions to see them grouped by category here."
-            />
           ) : (
-            <TabContent activeIndex={selectedCategoryGroup ? 1 : 0} className="gap-2">
-              {selectedCategoryGroup
-                ? (() => {
-                    const cat = categoryById.get(selectedCategoryGroup.categoryId);
-                    return (
-                      <View className="gap-2.5">
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Back to all categories"
-                          onPress={() => setSelectedCategoryGroupId(null)}
-                          className="flex-row items-center gap-1 self-start rounded-lg py-1 pr-2 active:opacity-75"
-                        >
-                          <ChevronLeft size={16} color={palette.primary} />
-                          <Text variant="caption" className="font-semibold text-primary">
-                            All Categories
-                          </Text>
-                        </Pressable>
+            <SectionCard
+              title="Detected Bank SMS"
+              infoTip="OTPs and non-financial SMS are filtered strictly on your phone. Parsed bank drafts sync to this space's shared In Review queue and are deleted once approved or removed."
+              icon={<MessageSquareText size={16} color={palette.primary} />}
+              compact
+              rightSlot={
+                <Button
+                  label={smsQueue.isScanning ? 'Scanning...' : 'Scan'}
+                  variant="secondary"
+                  size="xs"
+                  loading={smsQueue.isScanning}
+                  leftIcon={<RefreshCw size={13} color={palette.secondaryForeground} />}
+                  onPress={() => void handleScanSms()}
+                />
+              }
+            >
+              {reviewError ? (
+                <ErrorBanner
+                  message={reviewError}
+                  onRetry={() => setReviewError(null)}
+                  retryLabel="Dismiss"
+                />
+              ) : null}
 
-                        <SectionCard
-                          title={
-                            cat?.name ?? selectedCategoryGroup.items[0]?.categoryName ?? 'Category'
-                          }
-                          subtitle={`${selectedCategoryGroup.items.length} ${selectedCategoryGroup.items.length === 1 ? 'transaction' : 'transactions'}`}
-                          icon={
-                            cat ? (
-                              <CategoryBadge
-                                icon={cat.icon}
-                                colorToken={cat.colorToken}
-                                size="sm"
-                              />
-                            ) : undefined
-                          }
-                          rightSlot={
-                            <Text variant="body" tabular className="font-semibold">
-                              {formatPaise(selectedCategoryGroup.totalPaise, { compact: true })}
-                            </Text>
-                          }
-                          compact
-                        >
-                          <View>
-                            {selectedCategoryGroup.items.map((item, idx) => (
-                              <React.Fragment key={item.id}>
-                                {idx > 0 ? <Separator /> : null}
-                                <TransactionRow
-                                  expense={item}
-                                  category={cat}
-                                  showDate
-                                  onPress={() =>
-                                    router.push({
-                                      pathname: '/expenses/entry',
-                                      params: { id: item.id },
-                                    })
-                                  }
-                                />
-                              </React.Fragment>
-                            ))}
-                          </View>
-                        </SectionCard>
-                      </View>
-                    );
-                  })()
-                : groupedByCategory.map((group) => {
-                    const cat = categoryById.get(group.categoryId);
-                    const sharePct =
-                      totalCategoryActivityPaise > 0
-                        ? Math.round((group.totalPaise / totalCategoryActivityPaise) * 100)
-                        : 0;
-                    const categoryName = cat?.name ?? group.items[0]?.categoryName ?? 'Category';
+              {reviewInfo ? (
+                <Text variant="caption" className="font-medium text-primary">
+                  {reviewInfo}
+                </Text>
+              ) : null}
+
+              {smsQueue.isLoading ? (
+                <CardSkeleton />
+              ) : smsQueue.pendingDrafts.length === 0 ? (
+                <EmptyState
+                  icon={<MessageSquareText size={20} color={palette.primary} />}
+                  title="No pending SMS drafts"
+                  description={
+                    canWrite
+                      ? 'Tap Scan above to check recent bank SMS, or tap + below to add manually / paste SMS.'
+                      : 'Tap Scan above to sync recent bank SMS from your phone for the space owner to review.'
+                  }
+                />
+              ) : (
+                <View className="pt-1">
+                  <Text variant="caption" className="pb-2">
+                    {canWrite
+                      ? 'Swipe right to approve · Swipe left to delete · Tap to edit'
+                      : 'Read-only · Tap Scan above to sync bank SMS from your phone'}
+                  </Text>
+                  {smsQueue.pendingDrafts.map((draft, idx) => {
+                    const cat = categoryById.get(draft.categoryId ?? '');
+                    const isApproving = approvingHash === draft.smsMessageHash;
                     return (
-                      <Pressable
-                        key={group.categoryId}
-                        accessibilityRole="button"
-                        accessibilityLabel={`View ${categoryName} transactions`}
-                        onPress={() => setSelectedCategoryGroupId(group.categoryId)}
-                        className="flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-3 active:opacity-80"
-                      >
-                        <CategoryBadge
-                          icon={cat?.icon ?? 'tag'}
-                          colorToken={cat?.colorToken ?? 'blue'}
-                          size="sm"
+                      <React.Fragment key={draft.smsMessageHash}>
+                        {idx > 0 ? <Separator /> : null}
+                        <SmsDraftReviewRow
+                          readOnly={!canWrite}
+                          item={{
+                            amountPaise: draft.amountPaise,
+                            type: draft.type,
+                            merchant: draft.merchant,
+                            senderFallback: draft.sender,
+                            dateIso: draft.transactionDate,
+                            receivedAtIso: draft.receivedAt,
+                            categoryName: cat?.name ?? draft.categoryName ?? null,
+                            paymentSourceId: draft.paymentSourceId,
+                            paymentSourceName: draft.paymentSourceName,
+                            cardLastFour: draft.cardLastFour,
+                            transferDirectionLabel: draft.transferDirectionLabel ?? null,
+                          }}
+                          approving={isApproving}
+                          onPress={canWrite ? () => handleEditDraft(draft) : undefined}
+                          onApprove={canWrite ? () => void handleApproveDraft(draft) : undefined}
+                          onDelete={
+                            canWrite ? () => void smsQueue.dismissDraft(draft.smsMessageHash) : undefined
+                          }
                         />
-                        <View className="flex-1 gap-0.5">
-                          <Text variant="body" numberOfLines={1} className="font-semibold">
-                            {categoryName}
-                          </Text>
-                          <Text variant="caption" numberOfLines={1}>
-                            {`${group.items.length} ${group.items.length === 1 ? 'transaction' : 'transactions'} · ${sharePct}%`}
-                          </Text>
-                        </View>
-                        <View className="flex-row items-center gap-1.5">
-                          <Text variant="body" tabular className="font-semibold">
-                            {formatPaise(group.totalPaise, { compact: true })}
-                          </Text>
-                          <ChevronRight size={17} color={palette.mutedForeground} />
-                        </View>
-                      </Pressable>
+                      </React.Fragment>
                     );
                   })}
-            </TabContent>
+                </View>
+              )}
+            </SectionCard>
           )}
         </TabContent>
       </ScrollView>
@@ -842,11 +736,7 @@ export function ExpenseTransactionsScreen() {
                   onPress={() => setSourceFilter(sourceFilter === src.id ? null : src.id)}
                 >
                   <Badge
-                    label={
-                      src.lastFourDigits
-                        ? `${src.friendlyName} ••${src.lastFourDigits}`
-                        : src.friendlyName
-                    }
+                    label={src.friendlyName}
                     variant={sourceFilter === src.id ? 'primary' : 'default'}
                   />
                 </Pressable>

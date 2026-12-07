@@ -2,9 +2,9 @@ import { buildBuiltInPaymentSources, buildDefaultCategories } from '../defaults'
 import { normalizeSmsForHash, parseFinancialSms, reconcileSmsDraft } from '../smsParser';
 import {
   EXPENSE_SCHEMA_VERSION,
-  type LocalSmsDraft,
   type MerchantAlias,
   type PaymentSource,
+  type SmsDraft,
 } from '../types';
 
 const categories = buildDefaultCategories('u1');
@@ -129,6 +129,184 @@ describe('parseFinancialSms', () => {
     expect(result?.transactionDate).toBe('2026-12-04');
   });
 
+  it('extracts last 4 digits across varied Indian bank formats (Card 4521, A/c No. *1234, standalone **4521)', () => {
+    const plainCard = parseFinancialSms({
+      body: 'Rs. 1,200 spent on HDFC Bank Card 4521 at ZOMATO on 06-Dec-2026.',
+      paymentSources: customSources,
+      aliases: userAliases,
+      categories,
+    });
+    expect(plainCard?.cardLastFour).toBe('4521');
+    expect(plainCard?.paymentSourceId).toBe('card_4521');
+
+    const maskedStar = parseFinancialSms({
+      body: 'INR 450 debited from SBI A/c No. *1234 towards SWIGGY on 06-Dec-2026.',
+      paymentSources: customSources,
+      aliases: userAliases,
+      categories,
+    });
+    expect(maskedStar?.cardLastFour).toBe('1234');
+    expect(maskedStar?.paymentSourceId).toBe('acct_1234');
+
+    const standaloneStars = parseFinancialSms({
+      body: 'Paid Rs. 799 using HDFC **4521 at AMAZON on 06-Dec-2026.',
+      paymentSources: customSources,
+      aliases: userAliases,
+      categories,
+    });
+    expect(standaloneStars?.cardLastFour).toBe('4521');
+    expect(standaloneStars?.paymentSourceId).toBe('card_4521');
+  });
+
+  it('parses ICICI 3-digit masked ACCT XX130 UPI SMS and extracts "<Merchant> credited" payee', () => {
+    const sourcesWithIcici: PaymentSource[] = [
+      ...customSources,
+      {
+        id: 'acct_5130',
+        friendlyName: 'ICICI Savings',
+        institutionName: 'ICICI Bank',
+        sourceType: 'bank_account',
+        lastFourDigits: '5130',
+        isActive: true,
+        createdByUid: 'u1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+    ];
+
+    const result = parseFinancialSms({
+      body: 'ICICI Bank ACCT XX130 debited for Rs 10000 on 07-DEC-26. SRI AYYAPPA SW credited UPI-9913141092. Call 1800262 for dispute.',
+      paymentSources: sourcesWithIcici,
+      aliases: userAliases,
+      categories,
+    });
+
+    expect(result).not.toBeNull();
+    expect(result?.amountPaise).toBe(1000000);
+    expect(result?.type).toBe('expense');
+    expect(result?.transactionDate).toBe('2026-12-07');
+    expect(result?.merchant).toBe('SRI AYYAPPA SW');
+    expect(result?.paymentSourceId).toBe('acct_5130');
+    expect(result?.paymentSourceName).toBe('ICICI Savings');
+    expect(result?.sourceType).toBe('bank_account');
+    expect(result?.cardLastFour).toBe('5130');
+  });
+
+  it('matches a single bank account across both Debit Card last-4 and UPI smsMatchPatterns (e.g., XX130)', () => {
+    const unifiedIcici: PaymentSource[] = [
+      ...customSources,
+      {
+        id: 'icici_unified',
+        friendlyName: 'ICICI Savings',
+        institutionName: 'ICICI Bank',
+        sourceType: 'bank_account',
+        lastFourDigits: '4821',
+        smsMatchPatterns: ['XX130', '5130'],
+        isActive: true,
+        createdByUid: 'u1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+    ];
+
+    const debitPos = parseFinancialSms({
+      body: 'Rs. 1,500 spent on ICICI Bank Debit Card ending 4821 at DMART on 07-Dec-2026.',
+      paymentSources: unifiedIcici,
+      aliases: userAliases,
+      categories,
+    });
+    expect(debitPos?.paymentSourceId).toBe('icici_unified');
+    expect(debitPos?.paymentSourceName).toBe('ICICI Savings');
+
+    const upiAccount = parseFinancialSms({
+      body: 'ICICI Bank ACCT XX130 debited for Rs 10000 on 07-DEC-26. SRI AYYAPPA SW credited UPI-9913141092.',
+      paymentSources: unifiedIcici,
+      aliases: userAliases,
+      categories,
+    });
+    expect(upiAccount?.paymentSourceId).toBe('icici_unified');
+    expect(upiAccount?.paymentSourceName).toBe('ICICI Savings');
+    expect(upiAccount?.merchant).toBe('SRI AYYAPPA SW');
+
+    const upiCredit = parseFinancialSms({
+      body: 'Rs. 5,000 credited to ICICI Bank ACCT XX130 from RAHUL SHARMA via UPI on 07-Dec-2026.',
+      paymentSources: unifiedIcici,
+      aliases: userAliases,
+      categories,
+    });
+    expect(upiCredit?.type).toBe('income');
+    expect(upiCredit?.amountPaise).toBe(500000);
+    expect(upiCredit?.paymentSourceId).toBe('icici_unified');
+    expect(upiCredit?.merchant).toBe('RAHUL SHARMA');
+    expect(upiCredit?.rawCounterparty).toBe('RAHUL SHARMA');
+  });
+
+  it('auto-categorizes Loan EMI from SMS body even when no merchant clause is present', () => {
+    const result = parseFinancialSms({
+      body: 'Rs. 32,450 debited from your A/c XX1234 for Home Loan EMI on 05-Dec-2026.',
+      paymentSources: customSources,
+      aliases: userAliases,
+      categories,
+    });
+
+    expect(result).not.toBeNull();
+    expect(result?.amountPaise).toBe(3245000);
+    expect(result?.paymentSourceId).toBe('acct_1234');
+    expect(result?.suggestedCategoryId).toBe('cat_emi');
+    expect(result?.merchant).toBe('EMI');
+  });
+
+  it('preserves rawCounterparty while applying learned alias to friendly merchant & category for 1-swipe approval', () => {
+    const learnedAliases: MerchantAlias[] = [
+      ...userAliases,
+      {
+        id: 'sri_ayyappa_sw',
+        alias: 'SRI AYYAPPA SW',
+        normalizedAlias: 'sri_ayyappa_sw',
+        merchantName: 'Ayyappa Sweets',
+        categoryId: 'cat_food',
+        usageCount: 1,
+        createdByUid: 'u1',
+        createdAt: '2026-12-07T00:00:00.000Z',
+        updatedAt: '2026-12-07T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+    ];
+
+    const result = parseFinancialSms({
+      body: 'ICICI Bank ACCT XX130 debited for Rs 10000 on 07-DEC-26. SRI AYYAPPA SW credited UPI-9913141092.',
+      paymentSources: [
+        ...customSources,
+        {
+          id: 'icici_unified',
+          friendlyName: 'ICICI Savings',
+          institutionName: 'ICICI Bank',
+          sourceType: 'bank_account',
+          lastFourDigits: '4821',
+          smsMatchPatterns: ['XX130'],
+          isActive: true,
+          createdByUid: 'u1',
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+          deletedAt: null,
+          schemaVersion: EXPENSE_SCHEMA_VERSION,
+        },
+      ],
+      aliases: learnedAliases,
+      categories,
+    });
+
+    expect(result?.paymentSourceId).toBe('icici_unified');
+    expect(result?.rawCounterparty).toBe('SRI AYYAPPA SW');
+    expect(result?.merchant).toBe('Ayyappa Sweets');
+    expect(result?.suggestedCategoryId).toBe('cat_food');
+  });
+
   it('parses salary credit as income and refund SMS as refund', () => {
     const salary = parseFinancialSms({
       body: 'Your A/c XX1234 is credited with INR 1,20,000.00 on 01-Dec-2026 towards SALARY.',
@@ -171,6 +349,81 @@ describe('parseFinancialSms', () => {
     }
   });
 
+  it('classifies credit card bill payments and single-SMS cross-source transfers as transfer', () => {
+    const ccBill = parseFinancialSms({
+      body: 'Rs. 15,000 debited from A/c XX1234 towards HDFC Credit Card 4521 on 07-Dec-2026.',
+      paymentSources: customSources,
+      aliases: userAliases,
+      categories,
+    });
+
+    expect(ccBill).not.toBeNull();
+    expect(ccBill?.type).toBe('transfer');
+    expect(ccBill?.suggestedCategoryId).toBe('cat_transfer');
+    expect(ccBill?.transferDirectionLabel).toBe('SBI Salary Account → HDFC Regalia');
+
+    const hdfcIbTransfer = parseFinancialSms({
+      body: 'Update! INR 3,50,000.00 deposited in HDFC Bank A/c XX5555 on 07-DEC-26 for IB FUNDS TRANSFER CR-XXXXXXXXXX1234-PRIYA SHARMA.Avl bal INR 3,87,184.00. Cheque deposits in A/C are subject to clearing',
+      paymentSources: [
+        ...customSources,
+        {
+          id: 'hdfc_5555',
+          friendlyName: 'HDFC Savings',
+          institutionName: 'HDFC Bank',
+          sourceType: 'bank_account',
+          lastFourDigits: '5555',
+          isActive: true,
+          createdByUid: 'u1',
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+          deletedAt: null,
+          schemaVersion: EXPENSE_SCHEMA_VERSION,
+        },
+      ],
+      aliases: userAliases,
+      categories,
+    });
+
+    expect(hdfcIbTransfer).not.toBeNull();
+    expect(hdfcIbTransfer?.type).toBe('transfer');
+    expect(hdfcIbTransfer?.amountPaise).toBe(35000000);
+    expect(hdfcIbTransfer?.merchant).toBe('PRIYA SHARMA');
+    expect(hdfcIbTransfer?.suggestedCategoryId).toBe('cat_transfer');
+    expect(hdfcIbTransfer?.paymentSourceId).toBe('hdfc_5555');
+    expect(hdfcIbTransfer?.transferDirectionLabel).toBe('SBI Salary Account → HDFC Savings');
+  });
+
+  it('promotes SMS to transfer when a user Merchant Alias maps the counterparty to cat_transfer (Tier 3)', () => {
+    const transferAliases: MerchantAlias[] = [
+      ...userAliases,
+      {
+        id: 'self_vamsi',
+        alias: 'VAMSI SELF',
+        normalizedAlias: 'self_vamsi',
+        merchantName: 'Self Transfer',
+        categoryId: 'cat_transfer',
+        usageCount: 3,
+        createdByUid: 'u1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+    ];
+
+    const result = parseFinancialSms({
+      body: 'Your A/c XX1234 is debited for Rs. 25,000 on 07-Dec-2026 towards VAMSI SELF.',
+      paymentSources: customSources,
+      aliases: transferAliases,
+      categories,
+    });
+
+    expect(result).not.toBeNull();
+    expect(result?.type).toBe('transfer');
+    expect(result?.suggestedCategoryId).toBe('cat_transfer');
+    expect(result?.merchant).toBe('Self Transfer');
+  });
+
   it('normalizes whitespace and casing deterministically for duplicate hashing', () => {
     const a = normalizeSmsForHash('  Rs. 500   debited at  Swiggy \n on 06-Dec-2026 ');
     const b = normalizeSmsForHash('rs. 500 debited at swiggy on 06-dec-2026');
@@ -179,20 +432,32 @@ describe('parseFinancialSms', () => {
 });
 
 describe('reconcileSmsDraft', () => {
-  const staleUpiDraft: LocalSmsDraft = {
-    messageHash: 'hash_6004',
+  const staleUpiDraft: SmsDraft = {
+    id: 'hash_6004_1234567890',
+    createdByUid: 'u1',
+    createdAt: '2026-12-06T10:00:00.000Z',
+    updatedAt: '2026-12-06T10:00:00.000Z',
+    deletedAt: null,
+    schemaVersion: EXPENSE_SCHEMA_VERSION,
+    smsMessageHash: 'hash_6004_1234567890',
     sender: 'VM-HDFCBK',
     receivedAt: '2026-12-06T10:00:00.000Z',
-    parsedAmountPaise: 54000,
-    parsedType: 'expense',
-    parsedMerchant: 'BB',
-    parsedLastFour: '6004',
-    parsedDate: '2026-12-06',
-    suggestedCategoryId: null,
-    matchedPaymentSourceId: 'src_upi',
-    matchedPaymentSourceName: 'UPI',
-    matchedSourceType: 'upi',
-    status: 'pending',
+    sourceSms: null,
+    amountPaise: 54000,
+    type: 'expense',
+    categoryId: null,
+    categoryName: null,
+    merchant: 'BB',
+    notes: 'BB',
+    rawCounterparty: 'BB',
+    cardLastFour: '6004',
+    accountSuffix: '6004',
+    transactionDate: '2026-12-06',
+    paymentSourceId: 'src_upi',
+    paymentSourceName: 'UPI',
+    sourceType: 'upi',
+    entryMethod: 'sms_auto',
+    transferDirectionLabel: null,
   };
 
   it('re-matches a cached draft to a newly added card by last 4 digits and applies aliases', () => {
@@ -220,11 +485,11 @@ describe('reconcileSmsDraft', () => {
       categories,
     });
 
-    expect(reconciled.matchedPaymentSourceId).toBe('card_6004');
-    expect(reconciled.matchedPaymentSourceName).toBe('HDFC Tata Neu RuPay');
-    expect(reconciled.matchedSourceType).toBe('credit_card');
-    expect(reconciled.parsedMerchant).toBe('BigBasket');
-    expect(reconciled.suggestedCategoryId).toBe('cat_groceries');
+    expect(reconciled.paymentSourceId).toBe('card_6004');
+    expect(reconciled.paymentSourceName).toBe('HDFC Tata Neu RuPay');
+    expect(reconciled.sourceType).toBe('credit_card');
+    expect(reconciled.merchant).toBe('BigBasket');
+    expect(reconciled.categoryId).toBe('cat_groceries');
   });
 
   it('falls back stale src_upi drafts to Other when no card matches last 4 digits', () => {
@@ -235,8 +500,8 @@ describe('reconcileSmsDraft', () => {
       categories,
     });
 
-    expect(reconciled.matchedPaymentSourceId).toBe('src_other');
-    expect(reconciled.matchedPaymentSourceName).toBe('Other');
-    expect(reconciled.matchedSourceType).toBe('other');
+    expect(reconciled.paymentSourceId).toBe('src_other');
+    expect(reconciled.paymentSourceName).toBe('Other');
+    expect(reconciled.sourceType).toBe('other');
   });
 });

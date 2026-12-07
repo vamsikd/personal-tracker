@@ -2,9 +2,8 @@ import React from 'react';
 import { View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 
-import { Text } from '@/components/ui';
+import { AmountText, Text } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { formatPaise } from '@/core/utils';
 
 import type { CategoryBreakdownItem, CategoryColorToken } from '../domain';
 
@@ -96,9 +95,7 @@ export function CategoryDonutChart({
         </Svg>
 
         <View className="absolute items-center justify-center px-3">
-          <Text variant="body" tabular numberOfLines={1} className="font-bold">
-            {formatPaise(totalPaise, { compact: true })}
-          </Text>
+          <AmountText paise={totalPaise} round sign="none" />
           <Text variant="caption" className="text-[11px]">
             Expenses
           </Text>
