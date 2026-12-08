@@ -7,23 +7,28 @@ AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 3. Allowed Priority values ONLY: P0 | P1 | P2.
 4. ID format: BOW-NN (zero-padded sequential, e.g., BOW-00, BOW-01). Never reuse IDs.
 5. Keep table column order and Markdown formatting intact.
-6. Repo-wide BoWs live in `docs/bow/`; app-specific BoWs live in `apps/<app-name>/docs/bow/`.
-7. When an item reaches "Done", move its row from Active & Planned Workboard to Completed Work.
+6. Order of work & executive status live here; detailed Epics, Features, Stories, Bugs, and checklists live in GitHub Issues (linked via the GitHub column).
+7. When an item reaches "Done", move its row from Active & Planned Workboard to Completed Work and close its GitHub Feature Issue.
 8. Always update "Last Updated" (YYYY-MM-DD) whenever a row changes.
 -->
 
+## Module Epics (GitHub)
+
+| Module / Domain | GitHub Epic | Scope |
+| :-------------- | :---------- | :---- |
+| [Module Name]   | [#N — Epic: Module Name](https://github.com/vamsikd/personal-tracker/issues/N) | `apps/mobile` |
+
 ## Active & Planned Workboard
 
-| ID       | Initiative / Feature | Scope         | Priority | Status          | Spec                                           | Task Tracker (BoW)                                     | Last Updated |
-| :------- | :------------------- | :------------ | :------- | :-------------- | :--------------------------------------------- | :----------------------------------------------------- | :----------- |
-| `BOW-00` | [Initiative Title]   | Repo-wide     | P0       | **In Progress** | —                                              | [00-initiative.md](bow/00-initiative.md)               | YYYY-MM-DD   |
-| `BOW-01` | [Feature Title]      | `apps/mobile` | P0       | Planned         | [PRD](../apps/mobile/docs/specs/01-feature.md) | [01-feature.md](../apps/mobile/docs/bow/01-feature.md) | YYYY-MM-DD   |
+| ID       | Initiative / Feature | Scope         | Priority | Status      | Spec                                           | GitHub Feature                                                              | Historical BoW | Last Updated |
+| :------- | :------------------- | :------------ | :------- | :---------- | :--------------------------------------------- | :-------------------------------------------------------------------------- | :------------- | :----------- |
+| `BOW-XX` | [Feature Title]      | `apps/mobile` | P1       | In Progress | [PRD](../apps/mobile/docs/specs/XX-feature.md) | [#N](https://github.com/vamsikd/personal-tracker/issues/N) (Epic [#E](...)) | —              | YYYY-MM-DD   |
 
 ## Completed Work
 
-| ID  | Initiative / Feature | Scope | Spec | Task Tracker (BoW) | Completed On |
-| :-- | :------------------- | :---- | :--- | :----------------- | :----------- |
-| —   | _None yet_           | —     | —    | —                  | —            |
+| ID  | Initiative / Feature | Scope | Spec | Task Tracker / GitHub | Completed On |
+| :-- | :------------------- | :---- | :--- | :-------------------- | :----------- |
+| —   | _None yet_           | —     | —    | —                     | —            |
 
 ## Status & Priority Legend
 

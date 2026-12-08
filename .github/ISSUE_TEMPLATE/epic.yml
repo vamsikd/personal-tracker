@@ -1,0 +1,50 @@
+name: Epic (Module / Domain)
+description: Create a long-lived Module or Platform Epic (parent of BOW-NN Features)
+title: "Epic: "
+labels: ["type:epic"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use **Epic** for a long-lived product module or platform track (e.g., `Epic: Tasks Module`, `Epic: Mutual Funds Module`).
+        ⚠️ **Public Repo Reminder:** Never include personal emails, card/account numbers, real amounts, or raw bank SMS.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Primary Area
+      options:
+        - apps/mobile
+        - apps/api
+        - Repo-wide / Platform
+    validations:
+      required: true
+
+  - type: textarea
+    id: overview
+    attributes:
+      label: Module / Domain Overview
+      description: What problem does this module solve for personal & family tracking?
+      placeholder: Concise summary of the module and its core user value...
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Planned Features & Constraints
+      description: High-level scope, ₹0 budget constraints, and links to PRD / ADRs if any.
+      placeholder: |
+        - MVP feature slice (`BOW-NN`)
+        - Future enhancements
+        - Spec: `apps/mobile/docs/specs/...`
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public Repository Safety
+      options:
+        - label: Confirmed no personal emails, account/card digits, or real financial SMS are included.
+          required: true

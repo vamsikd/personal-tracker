@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Master Book of Work (Order of Work)
+    url: https://github.com/vamsikd/personal-tracker/blob/main/docs/book-of-work.md
+    about: Check the sequenced BOW-NN roadmap before creating a new Feature.

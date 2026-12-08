@@ -1,0 +1,61 @@
+name: Feature (BOW-NN)
+description: Create a shippable Feature slice mapped 1:1 to a BOW-NN entry in docs/book-of-work.md
+title: "BOW-XX: "
+labels: ["type:feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use **Feature** for a shippable vertical slice tracked in `docs/book-of-work.md` (`BOW-NN`) and linked as a Sub-issue under its Module Epic.
+        ⚠️ **Public Repo Reminder:** Never include personal emails, card/account numbers, real amounts, or raw bank SMS.
+
+  - type: input
+    id: bow_id
+    attributes:
+      label: Book of Work ID
+      description: Sequential ID from docs/book-of-work.md (e.g., BOW-10)
+      placeholder: BOW-10
+    validations:
+      required: true
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - P0 (Critical / MVP)
+        - P1 (Next milestone)
+        - P2 (Future enhancement)
+    validations:
+      required: true
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal & User Value
+      description: What does this Feature deliver and what does Done look like?
+    validations:
+      required: true
+
+  - type: textarea
+    id: links
+    attributes:
+      label: Parent Epic & Durable Docs
+      description: Link parent Epic issue, Feature Spec (PRD), and any related ADRs.
+      placeholder: |
+        - Parent Epic: #9
+        - Spec: `apps/mobile/docs/specs/02-expenses.md`
+        - Related ADRs: `docs/adr/...`
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: dod
+    attributes:
+      label: Definition of Done
+      options:
+        - label: Stays within ₹0 infrastructure budget (or has an approved ADR)
+        - label: "`pnpm verify` and `test:rules` pass cleanly with zero secrets"
+        - label: Verified on physical Android device (Light & Dark themes)
+        - label: Confirmed no personal emails, account/card digits, or real financial SMS are included.
+          required: true
