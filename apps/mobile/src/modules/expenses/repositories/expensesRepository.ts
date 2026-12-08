@@ -28,6 +28,11 @@ export interface ExpensesRepository {
 
   // Shared SMS In Review queue (ephemeral invite-queue lifecycle: hard-deleted on Approve/Dismiss)
   listSmsDrafts(spaceOwnerUid: string): Promise<SmsDraft[]>;
+  subscribeSmsDrafts?(
+    spaceOwnerUid: string,
+    onUpdate: (drafts: SmsDraft[]) => void,
+    onError?: (error: Error) => void,
+  ): () => void;
   upsertSmsDrafts(spaceOwnerUid: string, drafts: readonly SmsDraft[]): Promise<void>;
   approveSmsDraft(spaceOwnerUid: string, smsMessageHash: string, expense: Expense): Promise<Expense>;
   dismissSmsDraft(

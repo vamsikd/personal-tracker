@@ -6,6 +6,7 @@ import {
   canUseSmsIngestion,
   getSmsPermissionStatus,
   readSmsInboxSince,
+  setBackgroundSmsAlertsEnabled,
 } from '@/core/sms';
 
 import {
@@ -53,7 +54,10 @@ async function readPrefs(uid: string): Promise<StoredSmsDevicePrefs> {
     }
     const parsed = JSON.parse(raw) as Partial<StoredSmsDevicePrefs>;
     const scanMode: SmsScanMode =
-      parsed.scanMode === 'off' || parsed.scanMode === 'manual' || parsed.scanMode === 'on_open'
+      parsed.scanMode === 'off' ||
+      parsed.scanMode === 'manual' ||
+      parsed.scanMode === 'on_open' ||
+      parsed.scanMode === 'instant'
         ? parsed.scanMode
         : 'manual';
     return {
@@ -82,6 +86,7 @@ function hasDraftChanged(prev: SmsDraft, next: SmsDraft): boolean {
     prev.accountSuffix !== next.accountSuffix ||
     prev.categoryId !== next.categoryId ||
     prev.categoryName !== next.categoryName ||
+    (prev.transferDirection ?? null) !== (next.transferDirection ?? null) ||
     (prev.transferDirectionLabel ?? null) !== (next.transferDirectionLabel ?? null)
   );
 }
@@ -92,6 +97,7 @@ export const localSmsQueueRepository = {
     lastScannedAtMs: number | null;
   }> {
     const prefs = await readPrefs(uid);
+    setBackgroundSmsAlertsEnabled(prefs.scanMode === 'instant');
     return {
       scanMode: prefs.scanMode,
       lastScannedAtMs: prefs.lastScannedAtMs,
@@ -101,6 +107,7 @@ export const localSmsQueueRepository = {
   async setScanMode(uid: string, scanMode: SmsScanMode): Promise<SmsScanMode> {
     const prefs = await readPrefs(uid);
     await writePrefs(uid, { ...prefs, scanMode });
+    setBackgroundSmsAlertsEnabled(scanMode === 'instant');
     return scanMode;
   },
 
@@ -185,6 +192,17 @@ export const localSmsQueueRepository = {
       seenInScan.add(smsMessageHash);
 
       const existing = existingByHash.get(smsMessageHash);
+      if (existing?.manuallyEdited) {
+        refreshedByHash.set(smsMessageHash, existing);
+        continue;
+      }
+
+      const keepPersistedTransfer =
+        existing?.type === 'transfer' &&
+        Boolean(existing.transferDirectionLabel) &&
+        parsed.type !== 'refund' &&
+        !parsed.transferDirectionLabel;
+
       const freshDraft: SmsDraft = {
         id: smsMessageHash,
         createdByUid: existing?.createdByUid ?? params.actorUid,
@@ -193,9 +211,9 @@ export const localSmsQueueRepository = {
         deletedAt: null,
         schemaVersion: existing?.schemaVersion ?? EXPENSE_SCHEMA_VERSION,
         amountPaise: parsed.amountPaise,
-        type: parsed.type,
-        categoryId: parsed.suggestedCategoryId,
-        categoryName: parsed.suggestedCategoryName,
+        type: keepPersistedTransfer ? 'transfer' : parsed.type,
+        categoryId: keepPersistedTransfer ? 'cat_transfer' : parsed.suggestedCategoryId,
+        categoryName: keepPersistedTransfer ? 'Transfer' : parsed.suggestedCategoryName,
         merchant: parsed.merchant,
         notes: parsed.merchant,
         transactionDate: parsed.transactionDate,
@@ -210,7 +228,12 @@ export const localSmsQueueRepository = {
         receivedAt: receivedAtIso,
         rawCounterparty: parsed.rawCounterparty,
         accountSuffix: parsed.accountSuffix,
-        transferDirectionLabel: parsed.transferDirectionLabel ?? null,
+        transferDirection:
+          parsed.transferDirection ??
+          (keepPersistedTransfer ? (existing?.transferDirection ?? null) : null),
+        transferDirectionLabel:
+          parsed.transferDirectionLabel ??
+          (keepPersistedTransfer ? (existing?.transferDirectionLabel ?? null) : null),
       };
 
       if (existing) {

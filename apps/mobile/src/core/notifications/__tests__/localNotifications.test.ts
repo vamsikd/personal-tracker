@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import {
   configureLocalNotifications,
   DEFAULT_NOTIFICATION_CHANNEL_ID,
+  ensureNotificationPermissionIfUndetermined,
   getNotificationPermissionStatus,
   getNotificationsEnabled,
   requestNotificationPermission,
@@ -19,6 +20,10 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   setItem: jest.fn(),
 }));
 
+jest.mock('@/core/sms', () => ({
+  syncNativeSmsNotificationsEnabled: jest.fn(),
+}));
+
 jest.mock('expo-notifications', () => ({
   PermissionStatus: {
     GRANTED: 'granted',
@@ -27,6 +32,7 @@ jest.mock('expo-notifications', () => ({
   },
   AndroidImportance: {
     DEFAULT: 3,
+    HIGH: 4,
   },
   setNotificationHandler: jest.fn(),
   setNotificationChannelAsync: jest.fn().mockResolvedValue(null),
@@ -51,6 +57,12 @@ describe('localNotifications core wrapper', () => {
     resetNotificationConfigurationForTests();
     mockedStorageGet.mockResolvedValue(null);
     mockedStorageSet.mockResolvedValue();
+    mockedGetPerms.mockResolvedValue({
+      status: Notifications.PermissionStatus.UNDETERMINED,
+      granted: false,
+      canAskAgain: true,
+      expires: 'never',
+    });
     Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
   });
 
@@ -84,6 +96,24 @@ describe('localNotifications core wrapper', () => {
 
     await expect(getNotificationPermissionStatus()).resolves.toBe('granted');
     await expect(requestNotificationPermission()).resolves.toBe('granted');
+    expect(mockedReqPerms).not.toHaveBeenCalled();
+  });
+
+  it('prompts once when notification permission is undetermined and respects opt-out', async () => {
+    mockedReqPerms.mockResolvedValue({
+      status: Notifications.PermissionStatus.GRANTED,
+      granted: true,
+      canAskAgain: true,
+      expires: 'never',
+    });
+
+    await expect(ensureNotificationPermissionIfUndetermined()).resolves.toBe('granted');
+    expect(mockedReqPerms).toHaveBeenCalledTimes(1);
+    expect(mockedStorageSet).toHaveBeenCalledWith('personal-tracker.notifications.enabled', 'true');
+
+    jest.clearAllMocks();
+    mockedStorageGet.mockResolvedValue('false');
+    await ensureNotificationPermissionIfUndetermined();
     expect(mockedReqPerms).not.toHaveBeenCalled();
   });
 

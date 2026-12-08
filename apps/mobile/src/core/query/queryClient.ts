@@ -1,4 +1,5 @@
-import { QueryClient } from '@tanstack/react-query';
+import { focusManager, QueryClient } from '@tanstack/react-query';
+import { AppState, type AppStateStatus, Platform } from 'react-native';
 
 /**
  * Phase 1 in-memory TanStack Query client (ADR-0002 §4):
@@ -19,4 +20,23 @@ export function createQueryClient(): QueryClient {
       },
     },
   });
+}
+
+/**
+ * Connects TanStack Query's focus lifecycle to React Native `AppState` so returning
+ * from background automatically refetches stale shared collections (expenses, SMS drafts, budgets).
+ */
+export function setupQueryFocusManager(): () => void {
+  if (Platform.OS === 'web') {
+    return () => undefined;
+  }
+
+  const onAppStateChange = (status: AppStateStatus) => {
+    focusManager.setFocused(status === 'active');
+  };
+
+  const subscription = AppState.addEventListener('change', onAppStateChange);
+  return () => {
+    subscription.remove();
+  };
 }

@@ -10,8 +10,10 @@ import {
 } from 'expo-notifications';
 import { Platform } from 'react-native';
 
-export const DEFAULT_NOTIFICATION_CHANNEL_ID = 'personal-tracker-general';
-export const REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID = 'personal-tracker-review';
+import { syncNativeSmsNotificationsEnabled } from '@/core/sms';
+
+export const DEFAULT_NOTIFICATION_CHANNEL_ID = 'personal-tracker-general-v2';
+export const REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID = 'personal-tracker-review-v2';
 
 const NOTIFICATIONS_ENABLED_KEY = 'personal-tracker.notifications.enabled';
 
@@ -51,12 +53,14 @@ export async function configureLocalNotifications(): Promise<void> {
   if (Platform.OS === 'android') {
     await setNotificationChannelAsync(DEFAULT_NOTIFICATION_CHANNEL_ID, {
       name: 'General Alerts',
-      importance: AndroidImportance.DEFAULT,
+      importance: AndroidImportance.HIGH,
     });
     await setNotificationChannelAsync(REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID, {
       name: 'Expense Review Queue',
-      importance: AndroidImportance.DEFAULT,
+      importance: AndroidImportance.HIGH,
     });
+    const enabled = await getNotificationsEnabled();
+    syncNativeSmsNotificationsEnabled(enabled);
   }
 }
 
@@ -72,6 +76,35 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   }
   const requested = await requestPermissionsAsync();
   return mapPermissionStatus(requested.status);
+}
+
+/**
+ * Prompts once for Android 13+ notification permission if the user has never been asked
+ * (`undetermined`) and has not explicitly disabled alerts in Settings.
+ */
+export async function ensureNotificationPermissionIfUndetermined(): Promise<NotificationPermissionStatus> {
+  try {
+    const rawPref = await AsyncStorage.getItem(NOTIFICATIONS_ENABLED_KEY);
+    if (rawPref === 'false') {
+      return getNotificationPermissionStatus();
+    }
+  } catch {
+    // Ignore storage read errors and fall through to OS status check.
+  }
+
+  const current = await getNotificationPermissionStatus();
+  if (current !== 'undetermined') {
+    if (current === 'granted') {
+      syncNativeSmsNotificationsEnabled(true);
+    }
+    return current;
+  }
+
+  const next = await requestNotificationPermission();
+  if (next === 'granted') {
+    await setNotificationsEnabled(true);
+  }
+  return next;
 }
 
 export async function getNotificationsEnabled(): Promise<boolean> {
@@ -91,6 +124,7 @@ export async function getNotificationsEnabled(): Promise<boolean> {
 }
 
 export async function setNotificationsEnabled(enabled: boolean): Promise<void> {
+  syncNativeSmsNotificationsEnabled(enabled);
   try {
     await AsyncStorage.setItem(NOTIFICATIONS_ENABLED_KEY, enabled ? 'true' : 'false');
   } catch {

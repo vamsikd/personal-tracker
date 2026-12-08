@@ -1,9 +1,15 @@
 export {
   canUseSmsIngestion,
   getSmsPermissionStatus,
+  getSmsReceivePermissionStatus,
+  type IncomingBankSmsEvent,
   isSmsIngestionSupported,
   type RawSmsMessage,
   readSmsInboxSince,
   requestSmsReadPermission,
+  requestSmsReceivePermission,
+  setBackgroundSmsAlertsEnabled,
   type SmsPermissionStatus,
+  subscribeToIncomingBankSms,
+  syncNativeSmsNotificationsEnabled,
 } from './smsReader';

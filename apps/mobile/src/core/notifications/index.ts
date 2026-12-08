@@ -1,6 +1,7 @@
 export {
   configureLocalNotifications,
   DEFAULT_NOTIFICATION_CHANNEL_ID,
+  ensureNotificationPermissionIfUndetermined,
   getNotificationPermissionStatus,
   getNotificationsEnabled,
   type NotificationPermissionStatus,
@@ -9,3 +10,12 @@ export {
   sendLocalNotification,
   setNotificationsEnabled,
 } from './localNotifications';
+export {
+  appendDismissedNotificationIds,
+  type AppNotificationIcon,
+  type AppNotificationItem,
+  type AppNotificationTone,
+  filterActiveNotifications,
+  loadDismissedNotificationIds,
+  saveDismissedNotificationIds,
+} from './notificationCenter';

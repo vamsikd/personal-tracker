@@ -252,6 +252,7 @@ export function detectPairedTransfers(
       type: 'transfer',
       categoryId: 'cat_transfer',
       categoryName: 'Transfer',
+      transferDirection: 'out',
       transferDirectionLabel: directionLabel,
     };
     result[pair.inflowIdx] = {
@@ -259,6 +260,7 @@ export function detectPairedTransfers(
       type: 'transfer',
       categoryId: 'cat_transfer',
       categoryName: 'Transfer',
+      transferDirection: 'in',
       transferDirectionLabel: directionLabel,
     };
     pairedIndices.add(pair.outflowIdx);
@@ -327,6 +329,7 @@ export function detectPairedTransfers(
           type: 'transfer',
           categoryId: 'cat_transfer',
           categoryName: 'Transfer',
+          transferDirection: draftPolarity === 'inflow' ? 'in' : 'out',
           transferDirectionLabel: `${fromName} → ${toName}`,
         };
         pairedIndices.add(i);

@@ -1,11 +1,10 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   ArrowDownLeft,
   ArrowDownRight,
   ArrowUpRight,
   BarChart3,
   CheckCircle2,
-  ChevronLeft,
   ChevronRight,
   CreditCard,
   Layers,
@@ -18,6 +17,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BackHandler, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 
 import { CardSkeleton, EmptyState, ErrorBanner } from '@/components/feedback';
+import { useResetOnTabPress } from '@/components/shell';
 import {
   AmountText,
   Card,
@@ -33,6 +33,7 @@ import { formatPaise } from '@/core/utils';
 import {
   buildMonthWindow,
   buildTrailingMonthWindows,
+  compareExpensesByRecency,
   computeMonthDeltaPct,
   computeMonthlySummary,
   computeMonthlyTrends,
@@ -48,15 +49,29 @@ import {
 
 import { BankBadge } from './BankBadge';
 import { CategoryDonutChart } from './CategoryDonutChart';
-import { CategoryBadge, getCategorySwatch } from './categoryVisuals';
+import { CategorySpendRow } from './CategorySpendRow';
+import { CategoryBadge, getBudgetStatusColor, getCategorySwatch } from './categoryVisuals';
 import { MonthSwitcher } from './MonthSwitcher';
-import { TransactionRow } from './TransactionRow';
+import {
+  BreakdownDrilldownView,
+  BreakdownListRow,
+  BreakdownSummaryRow,
+} from './SpendBreakdownRow';
 
 type InsightsTab = 'overview' | 'categories' | 'trends';
 const TAB_ORDER: readonly InsightsTab[] = ['overview', 'categories', 'trends'];
 
+function parseInitialInsightsTab(raw: string | string[] | undefined): InsightsTab {
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  if (val === 'categories' || val === 'trends') {
+    return val;
+  }
+  return 'overview';
+}
+
 export function ExpenseInsightsScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string; categoryId?: string; ts?: string }>();
   const { palette, resolvedTheme } = useTheme();
   const { canRead, canWrite } = useExpenseSpace();
 
@@ -66,8 +81,31 @@ export function ExpenseInsightsScreen() {
     [now],
   );
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
-  const [activeTab, setActiveTab] = useState<InsightsTab>('overview');
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const paramTab = Array.isArray(params.tab) ? params.tab[0] : params.tab;
+  const paramCategoryId = Array.isArray(params.categoryId)
+    ? params.categoryId[0]
+    : params.categoryId;
+  const paramTs = Array.isArray(params.ts) ? params.ts[0] : params.ts;
+  const paramTabKey = paramTab ? `${paramTab}:${paramCategoryId ?? ''}:${paramTs ?? ''}` : undefined;
+  const [activeTab, setActiveTab] = useState<InsightsTab>(() => parseInitialInsightsTab(paramTab));
+  const [lastParamTabKey, setLastParamTabKey] = useState<string | undefined>(paramTabKey);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(
+    paramCategoryId ?? null,
+  );
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
+
+  if (paramTab && paramTabKey !== lastParamTabKey) {
+    setLastParamTabKey(paramTabKey);
+    setActiveTab(parseInitialInsightsTab(paramTab));
+    setSelectedCategoryId(paramCategoryId ?? null);
+    setSelectedSourceId(null);
+  }
+
+  useResetOnTabPress(() => {
+    setActiveTab('overview');
+    setSelectedCategoryId(null);
+    setSelectedSourceId(null);
+  });
 
   const trailingWindows = useMemo(
     () => buildTrailingMonthWindows(selectedMonth.year, selectedMonth.month, 5),
@@ -149,22 +187,54 @@ export function ExpenseInsightsScreen() {
     () =>
       selectedCategoryId
         ? currentMonthExpenses
-            .filter((item) => item.type === 'expense' && item.categoryId === selectedCategoryId)
-            .sort((a, b) => b.transactionDate.localeCompare(a.transactionDate))
+            .filter(
+              (item) =>
+                (item.type === 'expense' || item.type === 'refund') &&
+                item.categoryId === selectedCategoryId,
+            )
+            .sort(compareExpensesByRecency)
         : [],
     [currentMonthExpenses, selectedCategoryId],
   );
 
+  const selectedSourceSummary = useMemo(
+    () =>
+      selectedSourceId
+        ? (summary.paymentSourceBreakdown.find((s) => s.paymentSourceId === selectedSourceId) ??
+          null)
+        : null,
+    [selectedSourceId, summary.paymentSourceBreakdown],
+  );
+
+  const selectedSourceTransactions = useMemo(
+    () =>
+      selectedSourceId
+        ? currentMonthExpenses
+            .filter(
+              (item) =>
+                item.type === 'expense' && (item.paymentSourceId ?? 'src_other') === selectedSourceId,
+            )
+            .sort(compareExpensesByRecency)
+        : [],
+    [currentMonthExpenses, selectedSourceId],
+  );
+
   useEffect(() => {
-    if (activeTab !== 'categories' || !selectedCategoryId) {
+    const canPopCategory = activeTab === 'categories' && Boolean(selectedCategoryId);
+    const canPopSource = activeTab === 'trends' && Boolean(selectedSourceId);
+    if (!canPopCategory && !canPopSource) {
       return;
     }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      setSelectedCategoryId(null);
+      if (canPopCategory) {
+        setSelectedCategoryId(null);
+      } else if (canPopSource) {
+        setSelectedSourceId(null);
+      }
       return true;
     });
     return () => sub.remove();
-  }, [activeTab, selectedCategoryId]);
+  }, [activeTab, selectedCategoryId, selectedSourceId]);
 
   if (!canRead) {
     return (
@@ -188,11 +258,13 @@ export function ExpenseInsightsScreen() {
           onChange={(nextMonth) => {
             setSelectedMonth(nextMonth);
             setSelectedCategoryId(null);
+            setSelectedSourceId(null);
           }}
           isCurrentMonth={isCurrentMonth}
           onResetCurrent={() => {
             setSelectedMonth(currentMonth);
             setSelectedCategoryId(null);
+            setSelectedSourceId(null);
           }}
         />
       </View>
@@ -204,6 +276,9 @@ export function ExpenseInsightsScreen() {
           setActiveTab(nextTab);
           if (nextTab !== 'categories') {
             setSelectedCategoryId(null);
+          }
+          if (nextTab !== 'trends') {
+            setSelectedSourceId(null);
           }
         }}
         options={[
@@ -311,7 +386,7 @@ export function ExpenseInsightsScreen() {
                     <View className="pt-1">
                       <CategoryDonutChart
                         items={summary.categoryBreakdown}
-                        totalPaise={summary.grossExpensePaise}
+                        totalPaise={summary.netExpensePaise}
                       />
                     </View>
                   )}
@@ -387,57 +462,27 @@ export function ExpenseInsightsScreen() {
             ) : activeTab === 'categories' ? (
               <TabContent activeIndex={selectedCategorySummary ? 1 : 0}>
                 {selectedCategorySummary ? (
-                  <View className="gap-2.5">
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Back to all categories"
-                      onPress={() => setSelectedCategoryId(null)}
-                      className="flex-row items-center gap-1 self-start rounded-lg py-1 pr-2 active:opacity-75"
-                    >
-                      <ChevronLeft size={16} color={palette.primary} />
-                      <Text variant="caption" className="font-semibold text-primary">
-                        All Categories
-                      </Text>
-                    </Pressable>
-
-                    <SectionCard
-                      title={selectedCategorySummary.categoryName}
-                      subtitle={`${selectedCategoryTransactions.length} ${selectedCategoryTransactions.length === 1 ? 'transaction' : 'transactions'} · ${selectedCategorySummary.sharePct}% of spend`}
-                      icon={
-                        <CategoryBadge
-                          icon={selectedCategorySummary.icon}
-                          colorToken={selectedCategorySummary.colorToken}
-                          size="sm"
-                        />
-                      }
-                      rightSlot={
-                        <AmountText paise={selectedCategorySummary.amountPaise} round sign="none" />
-                      }
-                      compact
-                    >
-                      <View>
-                        {selectedCategoryTransactions.map((item, idx) => (
-                          <React.Fragment key={item.id}>
-                            {idx > 0 ? <Separator /> : null}
-                            <TransactionRow
-                              expense={item}
-                              category={categoryById.get(item.categoryId)}
-                              showDate
-                              onPress={() =>
-                                router.push({
-                                  pathname: '/expenses/entry',
-                                  params: { id: item.id },
-                                })
-                              }
-                            />
-                          </React.Fragment>
-                        ))}
-                      </View>
-                    </SectionCard>
-                  </View>
+                  <BreakdownDrilldownView
+                    backLabel="All Categories"
+                    onBack={() => setSelectedCategoryId(null)}
+                    summary={
+                      <CategorySpendRow
+                        item={selectedCategorySummary}
+                        budget={summary.categoryBudgets.find(
+                          (b) => b.categoryId === selectedCategorySummary.categoryId,
+                        )}
+                        totalSpendPaise={summary.netExpensePaise}
+                      />
+                    }
+                    transactions={selectedCategoryTransactions}
+                    categoryById={categoryById}
+                    onSelectTransaction={(id) =>
+                      router.push({ pathname: '/expenses/entry', params: { id } })
+                    }
+                  />
                 ) : (
                   <SectionCard
-                    title={`Categories · ${selectedMonth.fullLabel}`}
+                    title="Categories"
                     icon={<Layers size={16} color={palette.primary} />}
                     count={summary.categoryBreakdown.length}
                     compact
@@ -451,50 +496,36 @@ export function ExpenseInsightsScreen() {
                     ) : (
                       <View className="gap-3 pt-1">
                         {summary.categoryBreakdown.map((item, idx) => {
+                          const budget = summary.categoryBudgets.find(
+                            (b) => b.categoryId === item.categoryId,
+                          );
                           const swatch = getCategorySwatch(item.colorToken, resolvedTheme);
+                          const barColor = budget
+                            ? getBudgetStatusColor(budget.status, palette)
+                            : swatch.fg;
+
                           return (
                             <React.Fragment key={item.categoryId}>
                               {idx > 0 ? <Separator /> : null}
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={`View ${item.categoryName} transactions`}
-                                onPress={() => setSelectedCategoryId(item.categoryId)}
-                                className="gap-1.5 py-0.5 active:opacity-75"
-                              >
-                                <View className="flex-row items-center gap-3">
+                              <BreakdownListRow
+                                icon={
                                   <CategoryBadge
                                     icon={item.icon}
                                     colorToken={item.colorToken}
                                     size="sm"
                                   />
-                                  <View className="flex-1">
-                                    <Text variant="body" className="font-medium">
-                                      {item.categoryName}
-                                    </Text>
-                                    <Text variant="caption">
-                                      {`${item.transactionCount} ${item.transactionCount === 1 ? 'transaction' : 'transactions'}`}
-                                    </Text>
-                                  </View>
-                                  <View className="flex-row items-center gap-1.5">
-                                    <View className="items-end">
-                                      <AmountText paise={item.amountPaise} round sign="none" />
-                                      <Text variant="caption" tabular>
-                                        {`${item.sharePct}%`}
-                                      </Text>
-                                    </View>
-                                    <ChevronRight size={16} color={palette.mutedForeground} />
-                                  </View>
-                                </View>
-                                <View className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                                  <View
-                                    style={{
-                                      width: `${Math.max(3, item.sharePct)}%`,
-                                      backgroundColor: swatch.fg,
-                                    }}
-                                    className="h-full rounded-full"
-                                  />
-                                </View>
-                              </Pressable>
+                                }
+                                title={item.categoryName}
+                                transactionCount={item.transactionCount}
+                                amountPaise={item.amountPaise}
+                                percentage={budget ? budget.utilizationPct : item.sharePct}
+                                denominatorPaise={
+                                  budget ? budget.limitPaise : summary.netExpensePaise
+                                }
+                                highlightPercentage={Boolean(budget)}
+                                barColor={barColor}
+                                onPress={() => setSelectedCategoryId(item.categoryId)}
+                              />
                             </React.Fragment>
                           );
                         })}
@@ -504,78 +535,116 @@ export function ExpenseInsightsScreen() {
                 )}
               </TabContent>
             ) : (
-              <View className="gap-3">
-                <SectionCard
-                  title="By Payment Source"
-                  icon={<CreditCard size={16} color={palette.primary} />}
-                  count={summary.paymentSourceBreakdown.length}
-                  compact
-                >
-                  {summary.paymentSourceBreakdown.length === 0 ? (
-                    <Text variant="caption">
-                      No expenses recorded for {selectedMonth.fullLabel}.
-                    </Text>
-                  ) : (
-                    <View className="gap-2.5 pt-1">
-                      {summary.paymentSourceBreakdown.map((src, idx) => {
-                        const meta = sourceById.get(src.paymentSourceId);
-                        return (
-                          <React.Fragment key={src.paymentSourceId}>
-                            {idx > 0 ? <Separator /> : null}
-                            <View className="flex-row items-center gap-3">
-                              <BankBadge
-                                name={src.paymentSourceName}
-                                institutionName={meta?.institutionName}
-                                sourceType={meta?.sourceType}
-                                size="sm"
-                              />
-                              <View className="flex-1">
-                                <Text variant="body" className="font-medium">
-                                  {src.paymentSourceName}
-                                </Text>
-                                <Text variant="caption">
-                                  {`${src.transactionCount} ${src.transactionCount === 1 ? 'txn' : 'txns'} · ${src.sharePct}%`}
-                                </Text>
-                              </View>
-                              <AmountText paise={src.amountPaise} round sign="none" />
-                            </View>
-                          </React.Fragment>
-                        );
-                      })}
-                    </View>
-                  )}
-                </SectionCard>
+              <TabContent activeIndex={selectedSourceSummary ? 1 : 0}>
+                {selectedSourceSummary ? (
+                  <BreakdownDrilldownView
+                    backLabel="All Trends"
+                    onBack={() => setSelectedSourceId(null)}
+                    summary={(() => {
+                      const meta = sourceById.get(selectedSourceSummary.paymentSourceId);
+                      return (
+                        <BreakdownSummaryRow
+                          icon={
+                            <BankBadge
+                              name={selectedSourceSummary.paymentSourceName}
+                              institutionName={meta?.institutionName}
+                              sourceType={meta?.sourceType}
+                              size="sm"
+                            />
+                          }
+                          title={selectedSourceSummary.paymentSourceName}
+                          amountPaise={selectedSourceSummary.amountPaise}
+                          percentage={selectedSourceSummary.sharePct}
+                          denominatorPaise={summary.grossExpensePaise}
+                          barColor={palette.primary}
+                        />
+                      );
+                    })()}
+                    transactions={selectedSourceTransactions}
+                    categoryById={categoryById}
+                    onSelectTransaction={(id) =>
+                      router.push({ pathname: '/expenses/entry', params: { id } })
+                    }
+                  />
+                ) : (
+                  <View className="gap-3">
+                    <SectionCard
+                      title="By Payment Source"
+                      icon={<CreditCard size={16} color={palette.primary} />}
+                      count={summary.paymentSourceBreakdown.length}
+                      compact
+                    >
+                      {summary.paymentSourceBreakdown.length === 0 ? (
+                        <Text variant="caption">
+                          No expenses recorded for {selectedMonth.fullLabel}.
+                        </Text>
+                      ) : (
+                        <View className="gap-3 pt-1">
+                          {summary.paymentSourceBreakdown.map((src, idx) => {
+                            const meta = sourceById.get(src.paymentSourceId);
+                            return (
+                              <React.Fragment key={src.paymentSourceId}>
+                                {idx > 0 ? <Separator /> : null}
+                                <BreakdownListRow
+                                  icon={
+                                    <BankBadge
+                                      name={src.paymentSourceName}
+                                      institutionName={meta?.institutionName}
+                                      sourceType={meta?.sourceType}
+                                      size="sm"
+                                    />
+                                  }
+                                  title={src.paymentSourceName}
+                                  transactionCount={src.transactionCount}
+                                  amountPaise={src.amountPaise}
+                                  percentage={src.sharePct}
+                                  denominatorPaise={summary.grossExpensePaise}
+                                  barColor={palette.primary}
+                                  onPress={() => setSelectedSourceId(src.paymentSourceId)}
+                                />
+                              </React.Fragment>
+                            );
+                          })}
+                        </View>
+                      )}
+                    </SectionCard>
 
-                <SectionCard
-                  title="Top Merchants"
-                  icon={<Store size={16} color={palette.primary} />}
-                  count={summary.topMerchants.length}
-                  compact
-                >
-                  {summary.topMerchants.length === 0 ? (
-                    <Text variant="caption">No merchants recorded this month.</Text>
-                  ) : (
-                    <View className="gap-2.5 pt-1">
-                      {summary.topMerchants.map((m, idx) => (
-                        <React.Fragment key={m.merchantLabel}>
-                          {idx > 0 ? <Separator /> : null}
-                          <View className="flex-row items-center justify-between gap-2">
-                            <View className="flex-1">
-                              <Text variant="body" numberOfLines={1} className="font-medium uppercase">
-                                {m.merchantLabel}
-                              </Text>
-                              <Text variant="caption">
-                                {`${m.transactionCount} ${m.transactionCount === 1 ? 'transaction' : 'transactions'}`}
-                              </Text>
-                            </View>
-                            <AmountText paise={m.amountPaise} round sign="none" />
-                          </View>
-                        </React.Fragment>
-                      ))}
-                    </View>
-                  )}
-                </SectionCard>
-              </View>
+                    <SectionCard
+                      title="Top Merchants"
+                      icon={<Store size={16} color={palette.primary} />}
+                      count={summary.topMerchants.length}
+                      compact
+                    >
+                      {summary.topMerchants.length === 0 ? (
+                        <Text variant="caption">No merchants recorded this month.</Text>
+                      ) : (
+                        <View className="gap-2.5 pt-1">
+                          {summary.topMerchants.map((m, idx) => (
+                            <React.Fragment key={m.merchantLabel}>
+                              {idx > 0 ? <Separator /> : null}
+                              <View className="flex-row items-center justify-between gap-2">
+                                <View className="flex-1">
+                                  <Text
+                                    variant="body"
+                                    numberOfLines={1}
+                                    className="font-medium uppercase"
+                                  >
+                                    {m.merchantLabel}
+                                  </Text>
+                                  <Text variant="caption">
+                                    {`${m.transactionCount} ${m.transactionCount === 1 ? 'transaction' : 'transactions'}`}
+                                  </Text>
+                                </View>
+                                <AmountText paise={m.amountPaise} round sign="none" />
+                              </View>
+                            </React.Fragment>
+                          ))}
+                        </View>
+                      )}
+                    </SectionCard>
+                  </View>
+                )}
+              </TabContent>
             )}
           </TabContent>
         )}

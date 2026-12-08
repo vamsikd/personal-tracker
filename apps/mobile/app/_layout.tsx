@@ -12,8 +12,11 @@ import { CardSkeleton, ConfirmDialog, ErrorBanner } from '@/components/feedback'
 import { AppLockOverlay } from '@/components/shell';
 import { AccessProvider, MODULE_LABELS, useAccess } from '@/core/access';
 import { AuthProvider, useAuth } from '@/core/auth';
-import { configureLocalNotifications } from '@/core/notifications';
-import { createQueryClient } from '@/core/query/queryClient';
+import {
+  configureLocalNotifications,
+  ensureNotificationPermissionIfUndetermined,
+} from '@/core/notifications';
+import { createQueryClient, setupQueryFocusManager } from '@/core/query/queryClient';
 import { AppLockProvider } from '@/core/security';
 import { ThemeProvider, useTheme } from '@/core/theme';
 
@@ -60,6 +63,12 @@ function AccessGateNavigator() {
       router.replace('/(tabs)');
     }
   }, [authLeaf, inAuthGroup, isInitializing, router, status, user]);
+
+  useEffect(() => {
+    if (status === 'active' && user) {
+      void ensureNotificationPermissionIfUndetermined();
+    }
+  }, [status, user]);
 
   const shareChangeSummary = useMemo(() => {
     if (pendingShareChanges.length === 0) {
@@ -181,6 +190,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     void configureLocalNotifications();
+    return setupQueryFocusManager();
   }, []);
 
   return (

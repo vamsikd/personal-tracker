@@ -85,3 +85,44 @@ export function formatMonthHeader(input: string | Date, options: FormatDateOptio
   }
   return `${monthLabel} ${year}`;
 }
+
+/**
+ * Formats an ISO timestamp as compact `h:mm AM/PM` (e.g. `"7:45 PM"`), or `null` if invalid.
+ */
+export function formatDisplayTime(
+  timestampIso?: string | null,
+  options: FormatDateOptions = {},
+): string | null {
+  if (!timestampIso) {
+    return null;
+  }
+  const dt = new Date(timestampIso);
+  if (Number.isNaN(dt.getTime())) {
+    return null;
+  }
+  const rawHours = options.utc ? dt.getUTCHours() : dt.getHours();
+  const rawMinutes = options.utc ? dt.getUTCMinutes() : dt.getMinutes();
+  const period = rawHours >= 12 ? 'PM' : 'AM';
+  const hours12 = rawHours % 12 || 12;
+  const mins = String(rawMinutes).padStart(2, '0');
+  return `${hours12}:${mins} ${period}`;
+}
+
+/**
+ * Formats a calendar date (`YYYY-MM-DD`) paired with an optional ISO timestamp as
+ * compact `DD MMM, h:mm AM/PM` (e.g. `"07 Dec, 11:45 AM"`), falling back to `DD MMM YYYY`
+ * when no valid timestamp is provided.
+ */
+export function formatDisplayDateTime(
+  dateIso: string,
+  timestampIso?: string | null,
+  options: FormatDateOptions = {},
+): string {
+  const fullDate = formatDisplayDate(dateIso, options);
+  const timeLabel = formatDisplayTime(timestampIso, options);
+  if (!timeLabel) {
+    return fullDate;
+  }
+  const shortDate = fullDate.replace(/\s+\d{4}$/, '');
+  return `${shortDate}, ${timeLabel}`;
+}

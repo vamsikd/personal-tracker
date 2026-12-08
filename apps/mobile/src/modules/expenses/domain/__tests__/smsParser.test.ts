@@ -1,5 +1,10 @@
 import { buildBuiltInPaymentSources, buildDefaultCategories } from '../defaults';
-import { normalizeSmsForHash, parseFinancialSms, reconcileSmsDraft } from '../smsParser';
+import {
+  detectPairedTransfers,
+  normalizeSmsForHash,
+  parseFinancialSms,
+  reconcileSmsDraft,
+} from '../smsParser';
 import {
   EXPENSE_SCHEMA_VERSION,
   type MerchantAlias,
@@ -503,5 +508,240 @@ describe('reconcileSmsDraft', () => {
     expect(reconciled.paymentSourceId).toBe('src_other');
     expect(reconciled.paymentSourceName).toBe('Other');
     expect(reconciled.sourceType).toBe('other');
+  });
+
+  it('parses leading-digit masked BIN card (6xxx9012) and pairs ICICI savings debit + CC payment received as transfer', () => {
+    const iciciSources: PaymentSource[] = [
+      ...buildBuiltInPaymentSources(),
+      {
+        id: 'icici_sav_345',
+        friendlyName: 'ICICI Savings',
+        institutionName: 'ICICI Bank',
+        sourceType: 'bank_account',
+        lastFourDigits: '4345',
+        smsMatchPatterns: ['XX345'],
+        isActive: true,
+        createdByUid: 'u1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+      {
+        id: 'icici_rupay_9012',
+        friendlyName: 'ICICI RuPay',
+        institutionName: 'ICICI Bank',
+        sourceType: 'credit_card',
+        lastFourDigits: '9012',
+        isActive: true,
+        createdByUid: 'u1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+    ];
+
+    const ccPaymentBody =
+      'Dear Customer, Payment of INR 8,450.25 has been received on your ICICI Bank Credit Card Account 6xxx9012 on 04-DEC-26.Thank you.';
+    const savingsDebitBody =
+      'ICICI Bank Acc XX345 debited Rs. 8,450.25 on 04-Dec-26 InfoBIL*INFT*AB12.Avl Bal Rs. 1,25,000.00.To dispute call 18002662 or SMS BLOCK 345 to 9215676766';
+
+    const parsedCc = parseFinancialSms({
+      body: ccPaymentBody,
+      receivedAtIso: '2026-12-04T09:05:00.000Z',
+      paymentSources: iciciSources,
+      aliases: [],
+      categories,
+    });
+    const parsedSav = parseFinancialSms({
+      body: savingsDebitBody,
+      receivedAtIso: '2026-12-04T09:00:00.000Z',
+      paymentSources: iciciSources,
+      aliases: [],
+      categories,
+    });
+
+    expect(parsedCc).not.toBeNull();
+    expect(parsedCc?.accountSuffix).toBe('9012');
+    expect(parsedCc?.paymentSourceId).toBe('icici_rupay_9012');
+    expect(parsedCc?.paymentSourceName).toBe('ICICI RuPay');
+    expect(parsedCc?.type).toBe('transfer');
+    expect(parsedCc?.suggestedCategoryId).toBe('cat_transfer');
+
+    expect(parsedSav).not.toBeNull();
+    expect(parsedSav?.paymentSourceId).toBe('icici_sav_345');
+    expect(parsedSav?.amountPaise).toBe(845025);
+
+    const drafts: SmsDraft[] = [
+      {
+        id: 'draft_cc_9012',
+        createdByUid: 'u1',
+        createdAt: '2026-12-04T09:05:00.000Z',
+        updatedAt: '2026-12-04T09:05:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+        amountPaise: parsedCc!.amountPaise,
+        type: parsedCc!.type,
+        categoryId: parsedCc!.suggestedCategoryId,
+        categoryName: parsedCc!.suggestedCategoryName,
+        merchant: parsedCc!.merchant,
+        notes: parsedCc!.merchant,
+        transactionDate: parsedCc!.transactionDate,
+        paymentSourceId: parsedCc!.paymentSourceId,
+        paymentSourceName: parsedCc!.paymentSourceName,
+        sourceType: parsedCc!.sourceType,
+        cardLastFour: parsedCc!.cardLastFour,
+        entryMethod: 'sms_auto',
+        smsMessageHash: 'draft_cc_9012',
+        sourceSms: ccPaymentBody,
+        sender: 'VM-ICICIB',
+        receivedAt: '2026-12-04T09:05:00.000Z',
+        rawCounterparty: parsedCc!.rawCounterparty,
+        accountSuffix: parsedCc!.accountSuffix,
+        transferDirectionLabel: parsedCc!.transferDirectionLabel ?? null,
+      },
+      {
+        id: 'draft_sav_345',
+        createdByUid: 'u1',
+        createdAt: '2026-12-04T09:00:00.000Z',
+        updatedAt: '2026-12-04T09:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+        amountPaise: parsedSav!.amountPaise,
+        type: parsedSav!.type,
+        categoryId: parsedSav!.suggestedCategoryId,
+        categoryName: parsedSav!.suggestedCategoryName,
+        merchant: parsedSav!.merchant,
+        notes: parsedSav!.merchant,
+        transactionDate: parsedSav!.transactionDate,
+        paymentSourceId: parsedSav!.paymentSourceId,
+        paymentSourceName: parsedSav!.paymentSourceName,
+        sourceType: parsedSav!.sourceType,
+        cardLastFour: parsedSav!.cardLastFour,
+        entryMethod: 'sms_auto',
+        smsMessageHash: 'draft_sav_345',
+        sourceSms: savingsDebitBody,
+        sender: 'VM-ICICIB',
+        receivedAt: '2026-12-04T09:00:00.000Z',
+        rawCounterparty: parsedSav!.rawCounterparty,
+        accountSuffix: parsedSav!.accountSuffix,
+        transferDirectionLabel: parsedSav!.transferDirectionLabel ?? null,
+      },
+    ];
+
+    const paired = detectPairedTransfers(drafts);
+    expect(paired).toHaveLength(2);
+    expect(paired[0]?.type).toBe('transfer');
+    expect(paired[0]?.categoryId).toBe('cat_transfer');
+    expect(paired[0]?.transferDirectionLabel).toBe('ICICI Savings → ICICI RuPay');
+    expect(paired[1]?.type).toBe('transfer');
+    expect(paired[1]?.categoryId).toBe('cat_transfer');
+    expect(paired[1]?.transferDirectionLabel).toBe('ICICI Savings → ICICI RuPay');
+  });
+
+  it('preserves manuallyEdited inline category and payment source overrides during reconcileSmsDraft', () => {
+    const editedDraft: SmsDraft = {
+      id: 'draft_manual_override',
+      createdByUid: 'u1',
+      createdAt: '2026-12-06T10:00:00.000Z',
+      updatedAt: '2026-12-06T10:05:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      amountPaise: 42500,
+      type: 'expense',
+      categoryId: 'cat_family',
+      categoryName: 'Family',
+      merchant: 'UNKNOWN MERCHANT',
+      notes: 'UNKNOWN MERCHANT',
+      transactionDate: '2026-12-06',
+      paymentSourceId: 'card_4521',
+      paymentSourceName: 'HDFC Regalia',
+      sourceType: 'credit_card',
+      cardLastFour: '4521',
+      entryMethod: 'sms_auto',
+      smsMessageHash: 'draft_manual_override',
+      sourceSms: 'Rs. 425.00 debited from A/c XX9999 at UNKNOWN MERCHANT on 06-12-26',
+      sender: 'HDFCBK',
+      receivedAt: '2026-12-06T10:00:00.000Z',
+      rawCounterparty: 'UNKNOWN MERCHANT',
+      accountSuffix: '9999',
+      transferDirectionLabel: null,
+      manuallyEdited: true,
+    };
+
+    const reconciled = reconcileSmsDraft({
+      draft: editedDraft,
+      paymentSources: customSources,
+      aliases: [],
+      categories,
+    });
+
+    expect(reconciled.categoryId).toBe('cat_family');
+    expect(reconciled.categoryName).toBe('Family');
+    expect(reconciled.paymentSourceId).toBe('card_4521');
+    expect(reconciled.paymentSourceName).toBe('HDFC Regalia');
+  });
+
+  it('extracts merchant from ICICI RuPay Credit Card UPI narration and strips To dispute boilerplate', () => {
+    const rupaySources: PaymentSource[] = [
+      ...buildBuiltInPaymentSources(),
+      {
+        id: 'icici_rupay_9012',
+        friendlyName: 'ICICI RuPay',
+        institutionName: 'ICICI Bank',
+        sourceType: 'credit_card',
+        lastFourDigits: '9012',
+        isActive: true,
+        createdByUid: 'u1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      },
+    ];
+
+    const parsed = parseFinancialSms({
+      body: 'ICICI Bank Credit Card XX9012 debited for INR 315.00 on 05-Dec-26 for UPI-112233445566-ACMECAFE. To dispute call 18001080/SMS BLOCK 9012 to 9215676766',
+      receivedAtIso: '2026-12-05T04:00:00.000Z',
+      paymentSources: rupaySources,
+      aliases: [],
+      categories,
+    });
+
+    expect(parsed).not.toBeNull();
+    expect(parsed?.amountPaise).toBe(31500);
+    expect(parsed?.paymentSourceId).toBe('icici_rupay_9012');
+    expect(parsed?.rawCounterparty).toBe('ACMECAFE');
+    expect(parsed?.merchant).toBe('ACMECAFE');
+  });
+
+  it('parses multi-line HDFC RuPay Credit Card UPI Txn SMS with VPA merchant and DD-MM date', () => {
+    const hdfcRupayBody = [
+      'Txn Rs.349.00',
+      'On HDFC Bank Card 4521',
+      'At *.rzp@rx ',
+      'by UPI 112233445566',
+      'On 30-11',
+      'Not You?',
+      'Call 18002586161/SMS BLOCK CC 4521 to 7308080808',
+    ].join('\n');
+
+    const parsed = parseFinancialSms({
+      body: hdfcRupayBody,
+      receivedAtIso: '2026-12-01T06:30:00.000Z',
+      paymentSources: customSources,
+      aliases: [],
+      categories,
+    });
+
+    expect(parsed).not.toBeNull();
+    expect(parsed?.amountPaise).toBe(34900);
+    expect(parsed?.type).toBe('expense');
+    expect(parsed?.paymentSourceId).toBe('card_4521');
+    expect(parsed?.cardLastFour).toBe('4521');
+    expect(parsed?.transactionDate).toBe('2026-11-30');
+    expect(parsed?.rawCounterparty).toBe('rzp@rx');
+    expect(parsed?.merchant).toBe('rzp@rx');
   });
 });

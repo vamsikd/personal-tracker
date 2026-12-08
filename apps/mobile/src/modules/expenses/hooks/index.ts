@@ -16,4 +16,5 @@ export {
   useUpsertMerchantAlias,
   useUpsertPaymentSource,
 } from './useExpensesData';
+export { useExpenseNotifications } from './useExpenseNotifications';
 export { useSmsReviewQueue } from './useSmsReviewQueue';

@@ -16,8 +16,9 @@ interface BankVisual {
 export const SUPPORTED_BANKS = [
   { value: 'HDFC Bank', label: 'HDFC' },
   { value: 'ICICI Bank', label: 'ICICI' },
-  { value: 'SBI', label: 'SBI' },
   { value: 'IDBI Bank', label: 'IDBI' },
+  { value: 'IndusInd Bank', label: 'IndusInd' },
+  { value: 'SBI', label: 'SBI' },
 ] as const;
 
 const BANK_BRAND_RULES: readonly { pattern: RegExp; visual: BankVisual }[] = [
@@ -55,7 +56,7 @@ const BANK_BRAND_RULES: readonly { pattern: RegExp; visual: BankVisual }[] = [
   },
   {
     pattern: /\bindusind\b/i,
-    visual: { label: 'INDUS', bg: '#8B1C31', fg: '#FFFFFF' },
+    visual: { label: 'INDUS', bg: '#8B1C31', fg: '#FFFFFF', accent: '#E5A93C' },
   },
   {
     pattern: /\byes\s*bank\b/i,

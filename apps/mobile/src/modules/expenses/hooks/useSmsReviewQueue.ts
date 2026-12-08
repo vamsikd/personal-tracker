@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef } from 'react';
+import { AppState } from 'react-native';
 
 import { repositories } from '@/core/di';
 import {
@@ -11,6 +12,7 @@ import {
   canUseSmsIngestion,
   getSmsPermissionStatus,
   isSmsIngestionSupported,
+  subscribeToIncomingBankSms,
 } from '@/core/sms';
 
 import {
@@ -26,6 +28,7 @@ import { expenseQueryKeys } from './expenseQueryKeys';
 import {
   useExpenseCategories,
   useExpenseSpace,
+  useExpensesRange,
   useMerchantAliases,
   usePaymentSources,
 } from './useExpensesData';
@@ -36,7 +39,12 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const { data: aliases = [] } = useMerchantAliases();
-  const hasAutoScannedRef = useRef(false);
+  const { data: recentExpenses = [] } = useExpensesRange();
+  const autoScannedForUidRef = useRef<string | null>(null);
+  const appStateRef = useRef<string>(AppState.currentState ?? 'active');
+  const scanMutateRef = useRef<() => void>(() => undefined);
+  const isScanningRef = useRef(false);
+  const pendingDraftsRef = useRef<SmsDraft[]>([]);
 
   const isEligible = Boolean(userUid) && canRead && canUseSmsIngestion(permission);
 
@@ -51,6 +59,65 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
     queryFn: () => repositories.expenses.listSmsDrafts(spaceOwnerUid),
     enabled: Boolean(spaceOwnerUid) && canRead,
   });
+
+  // Real-time shared space sync while app is open (single listener owned by Home's auto-scan hook).
+  useEffect(() => {
+    if (!options.enableAutoScan || !spaceOwnerUid || !canRead) {
+      return;
+    }
+    const subscribe = repositories.expenses.subscribeSmsDrafts;
+    if (!subscribe) {
+      return;
+    }
+
+    let initialized = false;
+    let previousCount = 0;
+    const seenHashes = new Set<string>();
+
+    const unsubscribe = subscribe(spaceOwnerUid, (drafts) => {
+      queryClient.setQueryData<SmsDraft[]>(expenseQueryKeys.smsDrafts(spaceOwnerUid), drafts);
+
+      if (!initialized) {
+        initialized = true;
+        previousCount = drafts.length;
+        for (const d of drafts) {
+          seenHashes.add(d.smsMessageHash);
+        }
+        return;
+      }
+
+      const newlyAddedByOtherMember = drafts.filter(
+        (d) => !seenHashes.has(d.smsMessageHash) && d.createdByUid !== userUid,
+      );
+      for (const d of drafts) {
+        seenHashes.add(d.smsMessageHash);
+      }
+
+      if (drafts.length < previousCount) {
+        // Another member approved/dismissed drafts — refresh shared expense totals too.
+        void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.all(spaceOwnerUid) });
+      }
+      previousCount = drafts.length;
+
+      if (newlyAddedByOtherMember.length > 0) {
+        const count = newlyAddedByOtherMember.length;
+        void getNotificationsEnabled().then((allowed) => {
+          if (!allowed) {
+            return;
+          }
+          void sendLocalNotification({
+            title: `${count} new ${count === 1 ? 'transaction' : 'transactions'} to review`,
+            body: 'A member of your shared space synced new bank SMS drafts.',
+            channelId: REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
+          }).catch(() => undefined);
+        });
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [canRead, options.enableAutoScan, queryClient, spaceOwnerUid, userUid]);
 
   const scanMutation = useMutation({
     mutationFn: async () => {
@@ -123,24 +190,96 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
     },
   });
 
+  const updateDraftMutation = useMutation({
+    mutationFn: async (updated: SmsDraft) => {
+      await repositories.expenses.upsertSmsDrafts(spaceOwnerUid, [updated]);
+      return updated;
+    },
+    onMutate: async (updated) => {
+      const key = expenseQueryKeys.smsDrafts(spaceOwnerUid);
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<SmsDraft[]>(key);
+      queryClient.setQueryData<SmsDraft[]>(key, (prev) =>
+        prev
+          ? prev.map((d) => (d.smsMessageHash === updated.smsMessageHash ? updated : d))
+          : prev,
+      );
+      return { previous };
+    },
+    onError: (_err, _updated, ctx) => {
+      if (ctx?.previous) {
+        queryClient.setQueryData(expenseQueryKeys.smsDrafts(spaceOwnerUid), ctx.previous);
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.smsDrafts(spaceOwnerUid) });
+    },
+  });
+
   const dismissDraftMutation = useMutation({
-    mutationFn: (smsMessageHash: string) =>
-      repositories.expenses.dismissSmsDraft(
-        spaceOwnerUid,
-        smsMessageHash,
-        userUid,
-        new Date().toISOString(),
-      ),
-    onSuccess: (_void, smsMessageHash) => {
-      queryClient.setQueryData<SmsDraft[]>(
-        expenseQueryKeys.smsDrafts(spaceOwnerUid),
-        (prev) => (prev ? prev.filter((d) => d.smsMessageHash !== smsMessageHash) : prev),
+    mutationFn: async (smsMessageHash: string) => {
+      const nowIso = new Date().toISOString();
+      const liveDrafts = pendingDraftsRef.current;
+      const dismissing = liveDrafts.find((d) => d.smsMessageHash === smsMessageHash);
+
+      // If the user is deleting one duplicate leg of a paired transfer, persist the
+      // surviving leg's `transfer` type + `From → To` label first so it never reverts
+      // back to a normal `expense` once its partner disappears from In Review.
+      const preservedPartners: SmsDraft[] = [];
+      if (dismissing?.type === 'transfer' && dismissing.transferDirectionLabel && canWrite) {
+        const rawDrafts =
+          queryClient.getQueryData<SmsDraft[]>(expenseQueryKeys.smsDrafts(spaceOwnerUid)) ?? [];
+        const rawByHash = new Map(rawDrafts.map((d) => [d.smsMessageHash, d]));
+        for (const candidate of liveDrafts) {
+          if (
+            candidate.smsMessageHash !== smsMessageHash &&
+            candidate.type === 'transfer' &&
+            candidate.amountPaise === dismissing.amountPaise &&
+            candidate.transferDirectionLabel === dismissing.transferDirectionLabel
+          ) {
+            const rawDoc = rawByHash.get(candidate.smsMessageHash);
+            if (
+              rawDoc &&
+              (rawDoc.type !== 'transfer' ||
+                rawDoc.transferDirectionLabel !== candidate.transferDirectionLabel)
+            ) {
+              preservedPartners.push({
+                ...candidate,
+                updatedAt: nowIso,
+              });
+            }
+          }
+        }
+      }
+
+      if (preservedPartners.length > 0) {
+        await repositories.expenses.upsertSmsDrafts(spaceOwnerUid, preservedPartners);
+      }
+
+      await repositories.expenses.dismissSmsDraft(spaceOwnerUid, smsMessageHash, userUid, nowIso);
+      return preservedPartners;
+    },
+    onSuccess: (preservedPartners, smsMessageHash) => {
+      const preservedByHash = new Map(preservedPartners.map((d) => [d.smsMessageHash, d]));
+      queryClient.setQueryData<SmsDraft[]>(expenseQueryKeys.smsDrafts(spaceOwnerUid), (prev) =>
+        prev
+          ? prev
+              .filter((d) => d.smsMessageHash !== smsMessageHash)
+              .map((d) => preservedByHash.get(d.smsMessageHash) ?? d)
+          : prev,
       );
       void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.smsDrafts(spaceOwnerUid) });
     },
   });
 
   const scanMode = devicePrefsQuery.data?.scanMode ?? 'manual';
+
+  useEffect(() => {
+    scanMutateRef.current = () => {
+      scanMutation.mutate();
+    };
+    isScanningRef.current = scanMutation.isPending;
+  }, [scanMutation]);
 
   const pendingDrafts = useMemo(() => {
     const rawDrafts = draftsQuery.data ?? [];
@@ -155,25 +294,87 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
         categories,
       }),
     );
-    return detectPairedTransfers(reconciled);
-  }, [aliases, categories, draftsQuery.data, paymentSources]);
+    return detectPairedTransfers(reconciled, recentExpenses);
+  }, [aliases, categories, draftsQuery.data, paymentSources, recentExpenses]);
+
+  useEffect(() => {
+    pendingDraftsRef.current = pendingDrafts;
+  }, [pendingDrafts]);
+
+  const autoScanEnabled = scanMode === 'on_open' || scanMode === 'instant';
 
   useEffect(() => {
     if (
       !options.enableAutoScan ||
       !isEligible ||
       !isSmsIngestionSupported() ||
-      scanMode !== 'on_open' ||
-      hasAutoScannedRef.current
+      !autoScanEnabled ||
+      autoScannedForUidRef.current === userUid
     ) {
       return;
     }
-    hasAutoScannedRef.current = true;
+    autoScannedForUidRef.current = userUid;
     const status = getSmsPermissionStatus();
     if (status === 'granted') {
-      scanMutation.mutate();
+      scanMutateRef.current();
     }
-  }, [isEligible, options.enableAutoScan, scanMode, scanMutation]);
+  }, [autoScanEnabled, isEligible, options.enableAutoScan, userUid]);
+
+  useEffect(() => {
+    if (!options.enableAutoScan || !isEligible || !isSmsIngestionSupported() || !autoScanEnabled) {
+      return;
+    }
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+      if (
+        prevState === 'background' &&
+        nextState === 'active' &&
+        !isScanningRef.current &&
+        getSmsPermissionStatus() === 'granted'
+      ) {
+        scanMutateRef.current();
+      }
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, [autoScanEnabled, isEligible, options.enableAutoScan]);
+
+  useEffect(() => {
+    if (
+      !options.enableAutoScan ||
+      !isEligible ||
+      !isSmsIngestionSupported() ||
+      scanMode !== 'instant'
+    ) {
+      return;
+    }
+
+    let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const unsubscribe = subscribeToIncomingBankSms(() => {
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+      }
+      // Wait briefly so Android's SMS provider finishes committing the new message to Inbox.
+      pendingTimer = setTimeout(() => {
+        pendingTimer = null;
+        if (!isScanningRef.current && getSmsPermissionStatus() === 'granted') {
+          scanMutateRef.current();
+        }
+      }, 1200);
+    });
+
+    return () => {
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+      }
+      unsubscribe();
+    };
+  }, [isEligible, options.enableAutoScan, scanMode]);
 
   return {
     isEligible,
@@ -192,6 +393,7 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
     setScanMode: (mode: SmsScanMode) => setModeMutation.mutateAsync(mode),
     approveDraft: (args: { smsMessageHash: string; expense: Expense }) =>
       approveDraftMutation.mutateAsync(args),
+    updateDraft: (draft: SmsDraft) => updateDraftMutation.mutateAsync(draft),
     dismissDraft: (smsMessageHash: string) => dismissDraftMutation.mutateAsync(smsMessageHash),
     computeSmsHashAndCheckDuplicate: async (
       normalizedSms: string,

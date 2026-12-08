@@ -19,6 +19,7 @@ const MONTH_MAP: Record<string, number> = {
 const DATE_TEXT_MONTH_REGEX =
   /\b(\d{1,2})[-\s/](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[-\s/](\d{2,4})\b/i;
 const DATE_DMY_NUMERIC_REGEX = /\b(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})\b/;
+const DATE_DM_NO_YEAR_REGEX = /\bon\s+(\d{1,2})[-/](\d{1,2})(?![-/]\d)\b/i;
 const DATE_YMD_REGEX = /\b(\d{4})-(\d{2})-(\d{2})\b/;
 
 function normalizeYear(rawYear: number): number {
@@ -68,6 +69,26 @@ export function parseSmsDateIso(body: string, fallbackIso?: string): string {
     const day = Number(dmy[1]);
     const month = Number(dmy[2]);
     const year = normalizeYear(Number(dmy[3]));
+    if (isValidCalendarDate(year, month, day)) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  const dmNoYear = DATE_DM_NO_YEAR_REGEX.exec(body);
+  if (dmNoYear) {
+    const day = Number(dmNoYear[1]);
+    const month = Number(dmNoYear[2]);
+    const refDate =
+      fallbackIso && !Number.isNaN(new Date(fallbackIso).getTime())
+        ? new Date(fallbackIso)
+        : new Date();
+    let year = refDate.getFullYear();
+    const candidateMs = Date.UTC(year, month - 1, day);
+    const refMs = Date.UTC(refDate.getFullYear(), refDate.getMonth(), refDate.getDate());
+    // Handle year wraparound (e.g., "On 30-12" parsed in early January → previous year).
+    if (candidateMs - refMs > 30 * 24 * 60 * 60 * 1000) {
+      year -= 1;
+    }
     if (isValidCalendarDate(year, month, day)) {
       return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     }

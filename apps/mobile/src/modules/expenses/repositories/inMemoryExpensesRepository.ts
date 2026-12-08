@@ -3,6 +3,7 @@ import { RepositoryError } from '@/core/domain';
 import {
   type BudgetConfig,
   budgetConfigSchema,
+  compareExpensesByRecency,
   DISMISSED_SMS_MAX_HASHES,
   type Expense,
   type ExpenseCategory,
@@ -79,10 +80,7 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
           }
           return true;
         })
-        .sort((a, b) => {
-          const cmp = b.transactionDate.localeCompare(a.transactionDate);
-          return cmp !== 0 ? cmp : b.createdAt.localeCompare(a.createdAt);
-        })
+        .sort(compareExpensesByRecency)
         .map((item) => ({ ...item }));
     },
 

@@ -320,6 +320,15 @@ service cloud.firestore {
         && request.resource.data.transactionDate is string
         && request.resource.data.transactionDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && (
+          !('transactionAt' in request.resource.data)
+          || request.resource.data.transactionAt == null
+          || (
+            request.resource.data.transactionAt is string
+            && request.resource.data.transactionAt.size() >= 10
+            && request.resource.data.transactionAt.size() <= 40
+          )
+        )
+        && (
           request.resource.data.paymentSourceId == null
           || (
             request.resource.data.paymentSourceId is string
@@ -362,6 +371,11 @@ service cloud.firestore {
             request.resource.data.sourceSms is string
             && request.resource.data.sourceSms.size() <= 600
           )
+        )
+        && (
+          !('transferDirection' in request.resource.data)
+          || request.resource.data.transferDirection == null
+          || request.resource.data.transferDirection in ['in', 'out']
         );
     }
 
@@ -369,7 +383,7 @@ service cloud.firestore {
       return request.resource.data.name is string
         && request.resource.data.name.size() >= 1
         && request.resource.data.name.size() <= 40
-        && request.resource.data.kind in ['expense', 'income']
+        && request.resource.data.kind in ['expense', 'income', 'transfer']
         && request.resource.data.icon is string
         && request.resource.data.icon.size() >= 1
         && request.resource.data.icon.size() <= 40
@@ -488,6 +502,15 @@ service cloud.firestore {
         && request.resource.data.transactionDate is string
         && request.resource.data.transactionDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && (
+          !('transactionAt' in request.resource.data)
+          || request.resource.data.transactionAt == null
+          || (
+            request.resource.data.transactionAt is string
+            && request.resource.data.transactionAt.size() >= 10
+            && request.resource.data.transactionAt.size() <= 40
+          )
+        )
+        && (
           request.resource.data.paymentSourceId == null
           || (
             request.resource.data.paymentSourceId is string
@@ -552,6 +575,15 @@ service cloud.firestore {
             request.resource.data.transferDirectionLabel is string
             && request.resource.data.transferDirectionLabel.size() <= 120
           )
+        )
+        && (
+          !('transferDirection' in request.resource.data)
+          || request.resource.data.transferDirection == null
+          || request.resource.data.transferDirection in ['in', 'out']
+        )
+        && (
+          !('manuallyEdited' in request.resource.data)
+          || request.resource.data.manuallyEdited is bool
         );
     }
 
