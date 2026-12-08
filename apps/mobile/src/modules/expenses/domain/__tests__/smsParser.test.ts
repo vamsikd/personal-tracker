@@ -715,4 +715,33 @@ describe('reconcileSmsDraft', () => {
     expect(parsed?.rawCounterparty).toBe('ACMECAFE');
     expect(parsed?.merchant).toBe('ACMECAFE');
   });
+
+  it('parses multi-line HDFC RuPay Credit Card UPI Txn SMS with VPA merchant and DD-MM date', () => {
+    const hdfcRupayBody = [
+      'Txn Rs.349.00',
+      'On HDFC Bank Card 4521',
+      'At *.rzp@rx ',
+      'by UPI 112233445566',
+      'On 30-11',
+      'Not You?',
+      'Call 18002586161/SMS BLOCK CC 4521 to 7308080808',
+    ].join('\n');
+
+    const parsed = parseFinancialSms({
+      body: hdfcRupayBody,
+      receivedAtIso: '2026-12-01T06:30:00.000Z',
+      paymentSources: customSources,
+      aliases: [],
+      categories,
+    });
+
+    expect(parsed).not.toBeNull();
+    expect(parsed?.amountPaise).toBe(34900);
+    expect(parsed?.type).toBe('expense');
+    expect(parsed?.paymentSourceId).toBe('card_4521');
+    expect(parsed?.cardLastFour).toBe('4521');
+    expect(parsed?.transactionDate).toBe('2026-11-30');
+    expect(parsed?.rawCounterparty).toBe('rzp@rx');
+    expect(parsed?.merchant).toBe('rzp@rx');
+  });
 });

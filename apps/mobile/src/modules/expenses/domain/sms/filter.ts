@@ -21,7 +21,7 @@ export const SMS_IGNORE_PATTERNS: readonly RegExp[] = [
 ];
 
 export const SMS_TRANSACTION_VERB_REGEX =
-  /\b(debited|spent|paid|deducted|withdrawn|purchase|charged|sent|transferred|credited|received|deposited|refund(?:ed)?|reversed)\b/i;
+  /\b(debited|spent|paid|deducted|withdrawn|purchase|charged|sent|transferred|credited|received|deposited|refund(?:ed)?|reversed|txn)\b|\bused\s+(?:at|for|on)\b/i;
 
 export function normalizeSmsForHash(body: string): string {
   return body.trim().toLowerCase().replace(/\s+/g, ' ');

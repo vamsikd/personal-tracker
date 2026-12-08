@@ -8,7 +8,7 @@ import type { ExpenseType } from '../types';
 // Strip trailing Indian bank disclaimers/balance tails so phrases like
 // "Cheque deposits in A/C are subject to clearing" never hijack counterparty extraction.
 const SMS_BOILERPLATE_START_REGEX =
-  /(?:[.;\n]\s*|\s+)(?:avl\.?\s*(?:bal|lmt|limit)|avail(?:able)?\.?\s*(?:bal|lmt|limit)|bal(?:ance)?[:\s]+(?:rs\.?|inr|₹)|cheque\s+deposits|to\s+dispute|dispute\s+call|not\s+you\??|if\s+not\s+(?:done|initiated)|call\s+\d{4,}|sms\s+block)\b[\s\S]*$/i;
+  /(?:[.;\n]\s*|\s+)(?:avl\.?\s*(?:bal|lmt|limit)|avail(?:able)?\.?\s*(?:bal|lmt|limit)|bal(?:ance)?[:\s]+(?:rs\.?|inr|₹)|cheque\s+deposits|to\s+dispute|dispute\s+call|not\s+you\b\??|if\s+not\s+(?:done|initiated)|call\s+\d{4,}|sms\s+block)[\s\S]*$/i;
 
 export function stripSmsBoilerplate(body: string): string {
   return body.replace(SMS_BOILERPLATE_START_REGEX, '').trim();
@@ -25,7 +25,7 @@ export const TRANSFER_NARRATION_PATTERNS: readonly RegExp[] = [
 ];
 
 export const OUTGOING_COUNTERPARTY_PATTERNS: readonly RegExp[] = [
-  /\b(?:at|towards|to)\s+([A-Za-z0-9][A-Za-z0-9 &._'/-]{1,48}?)(?=\s+(?:on|via|ref|utr|upi|avl|avail|bal|not\s+you|if\s+not|using|from|for|dated)\b|[.,;\n]|$)/i,
+  /\b(?:at|towards|to)\s+([A-Za-z0-9*][A-Za-z0-9*@ &._'/-]{1,48}?)(?=\s+(?:on|by|via|ref|utr|upi|avl|avail|bal|not\s+you|if\s+not|using|from|for|dated)\b|[,;\n]|(?:\.(?:\s|$))|$)/i,
   /\binfo[:\s]+(?:upi\/(?:p2m|p2a|dr|cr)\/[^/\s]+\/)?([A-Za-z0-9][A-Za-z0-9 &._'-]{1,42}?)(?=\/|\s+(?:on|ref|avl|bal)\b|[.,;\n]|$)/i,
   /\bvpa\s+([a-z0-9._-]+)@[a-z0-9.-]+/i,
   /[.;\n]\s*([A-Za-z][A-Za-z0-9 &._'-]{1,48}?)\s+credited\b/i,
@@ -40,7 +40,7 @@ export function cleanCounterpartyCandidate(raw: string): string | null {
   const cleaned = raw
     .replace(/^(?:upi[-\s/]?|pos[-\s/]?|ecom[-\s/]?|neft[-\s/]?|imps[-\s/]?)/i, '')
     .replace(/\s+/g, ' ')
-    .replace(/^[-_./\s]+|[-_./\s]+$/g, '')
+    .replace(/^[*._/\-\s]+|[*._/\-\s]+$/g, '')
     .trim();
 
   if (cleaned.length < 2) {
