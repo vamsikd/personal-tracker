@@ -7,6 +7,7 @@ import {
   type ExpenseType,
   type PaymentSource,
   type PaymentSourceType,
+  type TransferDirection,
 } from './types';
 
 export interface DefaultCategorySeed {
@@ -261,6 +262,29 @@ export function resolveExpenseTypeForCategory(
     return categoryKind === 'income' ? 'income' : 'expense';
   }
   return currentType;
+}
+
+/**
+ * Resolves the `AmountText` sign (`'plus' | 'minus' | 'none'`) for any transaction,
+ * preserving `+` / `−` on muted `transfer` rows when `transferDirection` is known.
+ */
+export function resolveTransactionAmountSign(
+  type: ExpenseType,
+  transferDirection?: TransferDirection | null,
+): 'plus' | 'minus' | 'none' {
+  if (type === 'income' || type === 'refund') {
+    return 'plus';
+  }
+  if (type === 'transfer') {
+    if (transferDirection === 'in') {
+      return 'plus';
+    }
+    if (transferDirection === 'out') {
+      return 'minus';
+    }
+    return 'none';
+  }
+  return 'minus';
 }
 
 export function formatPaymentSourceTypeLabel(sourceType: PaymentSourceType): string {

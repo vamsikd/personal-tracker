@@ -67,6 +67,7 @@ import {
   parseFinancialSms,
   recognizeMerchantAndCategory,
   resolveExpenseTypeForCategory,
+  type TransferDirection,
 } from '../domain';
 import {
   useCreateExpense,
@@ -99,6 +100,7 @@ interface DraftPrefill {
   categoryId: string | null;
   date: string;
   receivedAt: string | null;
+  transferDirection: TransferDirection | null;
   paymentSourceId: string;
   cardLastFour: string | null;
   sourceSms: string;
@@ -152,6 +154,7 @@ export function ExpenseEntryScreen() {
     prefillCategoryId?: string;
     prefillDate?: string;
     prefillReceivedAt?: string;
+    prefillTransferDirection?: string;
     prefillSourceId?: string;
     prefillLastFour?: string;
     prefillSourceSms?: string;
@@ -171,6 +174,12 @@ export function ExpenseEntryScreen() {
         categoryId: firstParam(params.prefillCategoryId) ?? null,
         date: firstParam(params.prefillDate) ?? formatLocalDateIso(new Date()),
         receivedAt: firstParam(params.prefillReceivedAt) ?? null,
+        transferDirection:
+          firstParam(params.prefillTransferDirection) === 'in'
+            ? 'in'
+            : firstParam(params.prefillTransferDirection) === 'out'
+              ? 'out'
+              : null,
         paymentSourceId: firstParam(params.prefillSourceId) ?? 'src_other',
         cardLastFour: firstParam(params.prefillLastFour) ?? null,
         sourceSms: firstParam(params.prefillSourceSms) ?? '',
@@ -232,6 +241,9 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   );
   const [type, setType] = useState<ExpenseType>(
     existing?.type ?? prefill?.type ?? 'expense',
+  );
+  const [transferDirection, setTransferDirection] = useState<TransferDirection>(
+    existing?.transferDirection ?? prefill?.transferDirection ?? 'out',
   );
   const [notesInput, setNotesInput] = useState(
     existing?.merchant ?? existing?.notes ?? prefill?.merchant ?? '',
@@ -463,6 +475,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       notes: trimmedNote.length > 0 ? trimmedNote.slice(0, 240) : null,
       transactionDate,
       transactionAt,
+      transferDirection: type === 'transfer' ? transferDirection : null,
       paymentSourceId: selectedSource?.id ?? null,
       paymentSourceName: selectedSource?.friendlyName ?? 'Other',
       sourceType: selectedSource?.sourceType ?? 'other',
@@ -510,6 +523,10 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     setFormError(null);
     setAmountInput(String(parsed.amountPaise / 100));
     setType(parsed.type);
+    setTransferDirection(
+      parsed.transferDirection ??
+        (parsed.type === 'income' || parsed.type === 'refund' ? 'in' : 'out'),
+    );
     setNotesInput(parsed.merchant ?? '');
     setPasteRawCounterparty(parsed.rawCounterparty ?? parsed.merchant ?? null);
     if (parsed.suggestedCategoryId) {
@@ -572,6 +589,8 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         notes: parsedPaste.transferDirectionLabel ?? parsedPaste.merchant,
         transactionDate: parsedPaste.transactionDate,
         transactionAt: combineLocalDateAndTimeIso(parsedPaste.transactionDate, nowIso),
+        transferDirection:
+          parsedPaste.type === 'transfer' ? (parsedPaste.transferDirection ?? null) : null,
         paymentSourceId: parsedPaste.paymentSourceId,
         paymentSourceName: parsedPaste.paymentSourceName,
         sourceType: parsedPaste.sourceType,
@@ -750,12 +769,18 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                       value={type}
                       disabled={readOnly}
                       onChange={(nextType) => {
+                        const prevType = type;
                         setType(nextType);
                         const nextKind = categoryKindForExpenseType(nextType);
                         const currentCat = categories.find((c) => c.id === effectiveCategoryId);
                         if (nextType === 'transfer') {
                           setCategoryId('cat_transfer');
                           setCategoryTouched(true);
+                          if (prevType !== 'transfer') {
+                            setTransferDirection(
+                              prevType === 'income' || prevType === 'refund' ? 'in' : 'out',
+                            );
+                          }
                         } else if (nextType === 'refund') {
                           setCategoryId('cat_refund');
                           setCategoryTouched(true);
@@ -811,6 +836,42 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                       ]}
                     />
                   </View>
+
+                  {type === 'transfer' ? (
+                    <View className="gap-1">
+                      <Text variant="caption" className="font-medium">
+                        Transfer Direction
+                      </Text>
+                      <SegmentedControl<TransferDirection>
+                        accessibilityLabel="Transfer direction"
+                        value={transferDirection}
+                        disabled={readOnly}
+                        onChange={setTransferDirection}
+                        options={[
+                          {
+                            value: 'out',
+                            label: 'Outgoing (−)',
+                            renderIcon: (selected) => (
+                              <ArrowUpRight
+                                size={14}
+                                color={selected ? palette.primary : palette.mutedForeground}
+                              />
+                            ),
+                          },
+                          {
+                            value: 'in',
+                            label: 'Incoming (+)',
+                            renderIcon: (selected) => (
+                              <ArrowDownLeft
+                                size={14}
+                                color={selected ? palette.primary : palette.mutedForeground}
+                              />
+                            ),
+                          },
+                        ]}
+                      />
+                    </View>
+                  ) : null}
 
                   <View className="gap-1">
                     <Text variant="caption" className="font-medium">
@@ -1079,6 +1140,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         paymentSourceId: parsedPaste.paymentSourceId,
                         paymentSourceName: parsedPaste.paymentSourceName,
                         cardLastFour: parsedPaste.cardLastFour,
+                        transferDirection: parsedPaste.transferDirection ?? null,
                         transferDirectionLabel: parsedPaste.transferDirectionLabel ?? null,
                       }}
                       approving={createMutation.isPending}
@@ -1135,12 +1197,20 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           if (pickerTarget === 'paste') {
             setParsedPaste((prev) =>
               prev
-                ? {
-                    ...prev,
-                    type: resolveExpenseTypeForCategory(prev.type, cat.id, cat.kind),
-                    suggestedCategoryId: cat.id,
-                    suggestedCategoryName: cat.name,
-                  }
+                ? (() => {
+                    const nextType = resolveExpenseTypeForCategory(prev.type, cat.id, cat.kind);
+                    return {
+                      ...prev,
+                      type: nextType,
+                      transferDirection:
+                        nextType === 'transfer'
+                          ? (prev.transferDirection ??
+                            (prev.type === 'income' || prev.type === 'refund' ? 'in' : 'out'))
+                          : null,
+                      suggestedCategoryId: cat.id,
+                      suggestedCategoryName: cat.name,
+                    };
+                  })()
                 : prev,
             );
           } else {

@@ -4,7 +4,12 @@ import { Pressable, View } from 'react-native';
 import { AmountText, Text } from '@/components/ui';
 import { formatDisplayDateTime, formatDisplayTime } from '@/core/utils';
 
-import { type Expense, type ExpenseCategory, getExpenseTimestamp } from '../domain';
+import {
+  type Expense,
+  type ExpenseCategory,
+  getExpenseTimestamp,
+  resolveTransactionAmountSign,
+} from '../domain';
 
 import { CategoryBadge } from './categoryVisuals';
 
@@ -60,7 +65,7 @@ export function TransactionRow({
       <View className="items-end gap-0.5">
         <AmountText
           paise={expense.amountPaise}
-          sign={isIncoming ? 'plus' : isTransfer ? 'none' : 'minus'}
+          sign={resolveTransactionAmountSign(expense.type, expense.transferDirection)}
           tone={isIncoming ? 'income' : isTransfer ? 'muted' : 'expense'}
         />
         {secondaryRightLabel ? (

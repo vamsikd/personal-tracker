@@ -86,6 +86,7 @@ function hasDraftChanged(prev: SmsDraft, next: SmsDraft): boolean {
     prev.accountSuffix !== next.accountSuffix ||
     prev.categoryId !== next.categoryId ||
     prev.categoryName !== next.categoryName ||
+    (prev.transferDirection ?? null) !== (next.transferDirection ?? null) ||
     (prev.transferDirectionLabel ?? null) !== (next.transferDirectionLabel ?? null)
   );
 }
@@ -227,6 +228,9 @@ export const localSmsQueueRepository = {
         receivedAt: receivedAtIso,
         rawCounterparty: parsed.rawCounterparty,
         accountSuffix: parsed.accountSuffix,
+        transferDirection:
+          parsed.transferDirection ??
+          (keepPersistedTransfer ? (existing?.transferDirection ?? null) : null),
         transferDirectionLabel:
           parsed.transferDirectionLabel ??
           (keepPersistedTransfer ? (existing?.transferDirectionLabel ?? null) : null),

@@ -1,4 +1,4 @@
-import type { ExpenseType } from '../types';
+import type { ExpenseType, TransferDirection } from '../types';
 
 /**
  * Stage 3: Transaction direction / type classifier (`expense` | `income` | `transfer` | `refund`).
@@ -27,4 +27,19 @@ export function parseSmsDirection(body: string): ExpenseType {
     return 'income';
   }
   return 'expense';
+}
+
+/**
+ * Determines cash-flow direction (`'in'` = money entering account/card, `'out'` = money leaving)
+ * directly from SMS credit vs debit verbs. Used to preserve `+` / `−` signs on `transfer` entries.
+ */
+export function parseSmsCashFlowDirection(body: string): TransferDirection {
+  const hasCreditVerb = /\b(credited|received|deposited|salary|refund(?:ed)?|reversed|reversal|cashback)\b/i.test(
+    body,
+  );
+  const hasDebitVerb = /\b(debited|spent|paid|deducted|withdrawn|charged)\b/i.test(body);
+  if (hasCreditVerb && !hasDebitVerb) {
+    return 'in';
+  }
+  return 'out';
 }

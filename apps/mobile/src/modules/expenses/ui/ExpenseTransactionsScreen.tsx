@@ -254,6 +254,7 @@ export function ExpenseTransactionsScreen() {
           notes: draft.transferDirectionLabel ?? draft.merchant,
           transactionDate: draft.transactionDate,
           transactionAt: draft.receivedAt,
+          transferDirection: draft.type === 'transfer' ? (draft.transferDirection ?? null) : null,
           paymentSourceId: draft.paymentSourceId,
           paymentSourceName: draft.paymentSourceName,
           sourceType: draft.sourceType,
@@ -287,6 +288,7 @@ export function ExpenseTransactionsScreen() {
         ...(draft.categoryId ? { prefillCategoryId: draft.categoryId } : {}),
         prefillDate: draft.transactionDate,
         prefillReceivedAt: draft.receivedAt,
+        ...(draft.transferDirection ? { prefillTransferDirection: draft.transferDirection } : {}),
         prefillSourceId: draft.paymentSourceId ?? 'src_other',
         ...(draft.cardLastFour ? { prefillLastFour: draft.cardLastFour } : {}),
         ...(draft.sourceSms ? { prefillSourceSms: draft.sourceSms } : {}),
@@ -303,6 +305,11 @@ export function ExpenseTransactionsScreen() {
     setCategoryPickerDraft(null);
     setReviewError(null);
     const nextType = resolveExpenseTypeForCategory(draft.type, categoryId, categoryKind);
+    const nextDirection =
+      nextType === 'transfer'
+        ? (draft.transferDirection ??
+          (draft.type === 'income' || draft.type === 'refund' ? 'in' : 'out'))
+        : null;
     const nextDirectionLabel = nextType === 'transfer' ? draft.transferDirectionLabel : null;
     try {
       await smsQueue.updateDraft({
@@ -310,6 +317,7 @@ export function ExpenseTransactionsScreen() {
         type: nextType,
         categoryId,
         categoryName,
+        transferDirection: nextDirection,
         transferDirectionLabel: nextDirectionLabel,
         manuallyEdited: true,
         updatedAt: new Date().toISOString(),
@@ -684,6 +692,7 @@ export function ExpenseTransactionsScreen() {
                             paymentSourceId: draft.paymentSourceId,
                             paymentSourceName: draft.paymentSourceName,
                             cardLastFour: draft.cardLastFour,
+                            transferDirection: draft.transferDirection ?? null,
                             transferDirectionLabel: draft.transferDirectionLabel ?? null,
                           }}
                           approving={isApproving}

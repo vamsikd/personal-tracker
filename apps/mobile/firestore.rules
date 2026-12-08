@@ -371,6 +371,11 @@ service cloud.firestore {
             request.resource.data.sourceSms is string
             && request.resource.data.sourceSms.size() <= 600
           )
+        )
+        && (
+          !('transferDirection' in request.resource.data)
+          || request.resource.data.transferDirection == null
+          || request.resource.data.transferDirection in ['in', 'out']
         );
     }
 
@@ -570,6 +575,11 @@ service cloud.firestore {
             request.resource.data.transferDirectionLabel is string
             && request.resource.data.transferDirectionLabel.size() <= 120
           )
+        )
+        && (
+          !('transferDirection' in request.resource.data)
+          || request.resource.data.transferDirection == null
+          || request.resource.data.transferDirection in ['in', 'out']
         )
         && (
           !('manuallyEdited' in request.resource.data)

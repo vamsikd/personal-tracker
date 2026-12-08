@@ -15,7 +15,9 @@ import {
   categoryKindForExpenseType,
   formatPaymentSourceTypeLabel,
   resolveExpenseTypeForCategory,
+  resolveTransactionAmountSign,
 } from '../defaults';
+import { parseSmsCashFlowDirection } from '../sms/direction';
 import {
   type BudgetConfig,
   EXPENSE_SCHEMA_VERSION,
@@ -309,5 +311,19 @@ describe('expense analytics & schema', () => {
     expect(formatPaymentSourceTypeLabel('debit_card')).toBe('Bank Account');
     expect(formatPaymentSourceTypeLabel('planned')).toBe('Set aside for future expenses');
     expect(formatPaymentSourceTypeLabel('cash')).toBe('Built-in');
+
+    expect(resolveTransactionAmountSign('expense')).toBe('minus');
+    expect(resolveTransactionAmountSign('income')).toBe('plus');
+    expect(resolveTransactionAmountSign('refund')).toBe('plus');
+    expect(resolveTransactionAmountSign('transfer', 'out')).toBe('minus');
+    expect(resolveTransactionAmountSign('transfer', 'in')).toBe('plus');
+    expect(resolveTransactionAmountSign('transfer', null)).toBe('none');
+
+    expect(
+      parseSmsCashFlowDirection('Payment of Rs.10,000 has been received towards your Credit Card'),
+    ).toBe('in');
+    expect(
+      parseSmsCashFlowDirection('Bank ACCT XX101 debited for Rs.10,000 towards Credit Card'),
+    ).toBe('out');
   });
 });

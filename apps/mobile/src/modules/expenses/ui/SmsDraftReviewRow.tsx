@@ -15,7 +15,11 @@ import { AmountText, SwipeableRow, Text } from '@/components/ui';
 import { useTheme } from '@/core/theme';
 import { formatDisplayDateTime } from '@/core/utils';
 
-import type { ExpenseType } from '../domain';
+import {
+  type ExpenseType,
+  resolveTransactionAmountSign,
+  type TransferDirection,
+} from '../domain';
 
 export interface SmsReviewItem {
   amountPaise: number;
@@ -29,6 +33,8 @@ export interface SmsReviewItem {
   paymentSourceId: string | null;
   paymentSourceName: string;
   cardLastFour: string | null;
+  /** Optional cash-flow direction (`'in'` | `'out'`) for transfer items so `+` / `−` stays visible. */
+  transferDirection?: TransferDirection | null;
   /** Optional `From → To` direction label shown on Line 2 for detected transfers (replaces category). */
   transferDirectionLabel?: string | null;
 }
@@ -115,7 +121,7 @@ export function SmsDraftReviewRow({
           </Text>
           <AmountText
             paise={item.amountPaise}
-            sign={isIncoming ? 'plus' : isTransfer ? 'none' : 'minus'}
+            sign={resolveTransactionAmountSign(item.type, item.transferDirection)}
             tone={isIncoming ? 'income' : isTransfer ? 'muted' : 'expense'}
           />
         </View>

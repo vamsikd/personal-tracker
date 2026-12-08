@@ -10,6 +10,9 @@ export const LAST_FOUR_REGEX = /^\d{4}$/;
 export const EXPENSE_TYPES = ['expense', 'income', 'transfer', 'refund'] as const;
 export type ExpenseType = (typeof EXPENSE_TYPES)[number];
 
+export const TRANSFER_DIRECTIONS = ['in', 'out'] as const;
+export type TransferDirection = (typeof TRANSFER_DIRECTIONS)[number];
+
 export const PAYMENT_SOURCE_TYPES = [
   'credit_card',
   'debit_card',
@@ -84,6 +87,8 @@ export interface Expense extends BaseEntity {
   transactionDate: string; // YYYY-MM-DD local calendar date
   /** Optional ISO 8601 UTC timestamp of when the transaction actually occurred (e.g. SMS receivedAt). */
   transactionAt?: string | null;
+  /** Optional cash-flow direction for `transfer` entries (`'in'` = incoming credit, `'out'` = outgoing debit). */
+  transferDirection?: TransferDirection | null;
   paymentSourceId: string | null;
   paymentSourceName: string;
   sourceType: PaymentSourceType;
@@ -152,6 +157,7 @@ export interface SmsDraft extends BaseEntity {
   receivedAt: string; // ISO timestamp for display time & 24h transfer pairing
   rawCounterparty: string | null;
   accountSuffix: string | null;
+  transferDirection?: TransferDirection | null;
   transferDirectionLabel: string | null;
   /** True once a user manually edits category or payment source inline so rescans preserve their choice. */
   manuallyEdited?: boolean;
@@ -187,6 +193,8 @@ export interface ParsedSmsTransaction {
   suggestedCategoryId: string | null;
   suggestedCategoryName: string | null;
   suggestedMerchantName: string | null;
+  /** Cash-flow direction (`'in'` | `'out'`) for transfer SMS entries. */
+  transferDirection?: TransferDirection | null;
   /** Optional `From → To` direction label when a single SMS names both source and destination accounts. */
   transferDirectionLabel?: string | null;
   normalizedSms: string;
@@ -210,6 +218,7 @@ export const expenseSchema = baseEntitySchema.extend({
   notes: z.string().trim().max(240).nullable(),
   transactionDate: z.string().regex(DATE_ONLY_REGEX, 'Date must be YYYY-MM-DD'),
   transactionAt: z.string().trim().min(10).max(40).nullable().optional(),
+  transferDirection: z.enum(TRANSFER_DIRECTIONS).nullable().optional(),
   paymentSourceId: z.string().trim().min(1).max(64).nullable(),
   paymentSourceName: z.string().trim().min(1).max(60),
   sourceType: z.enum(PAYMENT_SOURCE_TYPES),
@@ -286,6 +295,7 @@ export const smsDraftSchema = baseEntitySchema.extend({
     .string()
     .regex(/^\d{3,4}$/, 'Account suffix must be 3 or 4 digits')
     .nullable(),
+  transferDirection: z.enum(TRANSFER_DIRECTIONS).nullable().optional(),
   transferDirectionLabel: z.string().trim().max(120).nullable(),
   manuallyEdited: z.boolean().optional(),
 });

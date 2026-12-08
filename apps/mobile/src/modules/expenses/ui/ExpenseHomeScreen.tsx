@@ -31,6 +31,7 @@ import {
   computeLatestByPaymentSource,
   computeMonthlySummary,
   computeSafeToSpendPerDayPaise,
+  resolveTransactionAmountSign,
 } from '../domain';
 import {
   useBudgetConfig,
@@ -512,7 +513,10 @@ export function ExpenseHomeScreen() {
                             <View className="items-end gap-0.5">
                               <AmountText
                                 paise={latestExpense.amountPaise}
-                                sign={isIncoming ? 'plus' : isTransfer ? 'none' : 'minus'}
+                                sign={resolveTransactionAmountSign(
+                                  latestExpense.type,
+                                  latestExpense.transferDirection,
+                                )}
                                 tone={isIncoming ? 'income' : isTransfer ? 'muted' : 'expense'}
                               />
                               <Text variant="caption" tabular>

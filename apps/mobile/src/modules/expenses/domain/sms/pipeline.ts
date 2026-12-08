@@ -11,7 +11,7 @@ import { parseSmsAmountPaise } from './amount';
 import { resolveSmsMerchantAndCategory } from './category';
 import { parseSmsCounterparty } from './counterparty';
 import { parseSmsDateIso } from './date';
-import { parseSmsDirection } from './direction';
+import { parseSmsCashFlowDirection, parseSmsDirection } from './direction';
 import { isTransactionalSms, normalizeSmsForHash } from './filter';
 import {
   matchPaymentSourceFromSms,
@@ -104,6 +104,7 @@ export function parseFinancialSms(params: {
     suggestedCategoryId,
     suggestedCategoryName,
     suggestedMerchantName: resolved.suggestedMerchantName,
+    transferDirection: type === 'transfer' ? parseSmsCashFlowDirection(body) : null,
     transferDirectionLabel: singleSmsTransfer.transferDirectionLabel,
     normalizedSms: normalizeSmsForHash(body),
   };
@@ -160,6 +161,12 @@ export function reconcileSmsDraft(params: {
         paymentSourceId: reparsed.paymentSourceId,
         paymentSourceName: reparsed.paymentSourceName,
         sourceType: reparsed.sourceType,
+        transferDirection:
+          (keepPersistedTransfer ? 'transfer' : reparsed.type) === 'transfer'
+            ? (reparsed.transferDirection ??
+              draft.transferDirection ??
+              parseSmsCashFlowDirection(draft.sourceSms))
+            : null,
         transferDirectionLabel:
           reparsed.transferDirectionLabel ??
           (keepPersistedTransfer ? (draft.transferDirectionLabel ?? null) : null),
