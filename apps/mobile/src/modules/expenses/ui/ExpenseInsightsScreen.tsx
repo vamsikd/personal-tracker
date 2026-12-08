@@ -187,7 +187,11 @@ export function ExpenseInsightsScreen() {
     () =>
       selectedCategoryId
         ? currentMonthExpenses
-            .filter((item) => item.type === 'expense' && item.categoryId === selectedCategoryId)
+            .filter(
+              (item) =>
+                (item.type === 'expense' || item.type === 'refund') &&
+                item.categoryId === selectedCategoryId,
+            )
             .sort(compareExpensesByRecency)
         : [],
     [currentMonthExpenses, selectedCategoryId],
@@ -382,7 +386,7 @@ export function ExpenseInsightsScreen() {
                     <View className="pt-1">
                       <CategoryDonutChart
                         items={summary.categoryBreakdown}
-                        totalPaise={summary.grossExpensePaise}
+                        totalPaise={summary.netExpensePaise}
                       />
                     </View>
                   )}
@@ -467,7 +471,7 @@ export function ExpenseInsightsScreen() {
                         budget={summary.categoryBudgets.find(
                           (b) => b.categoryId === selectedCategorySummary.categoryId,
                         )}
-                        totalSpendPaise={summary.grossExpensePaise}
+                        totalSpendPaise={summary.netExpensePaise}
                       />
                     }
                     transactions={selectedCategoryTransactions}
@@ -516,7 +520,7 @@ export function ExpenseInsightsScreen() {
                                 amountPaise={item.amountPaise}
                                 percentage={budget ? budget.utilizationPct : item.sharePct}
                                 denominatorPaise={
-                                  budget ? budget.limitPaise : summary.grossExpensePaise
+                                  budget ? budget.limitPaise : summary.netExpensePaise
                                 }
                                 highlightPercentage={Boolean(budget)}
                                 barColor={barColor}

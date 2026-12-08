@@ -426,7 +426,7 @@ export function ExpenseHomeScreen() {
                         <CategorySpendRow
                           item={item}
                           budget={budget}
-                          totalSpendPaise={summary.grossExpensePaise}
+                          totalSpendPaise={summary.netExpensePaise}
                         />
                       </Pressable>
                     );

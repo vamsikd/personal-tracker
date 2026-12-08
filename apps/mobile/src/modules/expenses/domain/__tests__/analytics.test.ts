@@ -296,7 +296,7 @@ describe('expense analytics & schema', () => {
   it('resolves transaction type transitions for Transfer vs regular categories and formats source labels', () => {
     expect(categoryKindForExpenseType('expense')).toBe('expense');
     expect(categoryKindForExpenseType('income')).toBe('income');
-    expect(categoryKindForExpenseType('refund')).toBe('income');
+    expect(categoryKindForExpenseType('refund')).toBe('expense');
     expect(categoryKindForExpenseType('transfer')).toBe('transfer');
 
     expect(resolveExpenseTypeForCategory('expense', 'cat_transfer', 'transfer')).toBe('transfer');
@@ -325,5 +325,69 @@ describe('expense analytics & schema', () => {
     expect(
       parseSmsCashFlowDirection('Bank ACCT XX101 debited for Rs.10,000 towards Credit Card'),
     ).toBe('out');
+  });
+
+  it('nets contra-expense refunds (e.g. friend split repayment) against the matching category spend and budget', () => {
+    const budget: BudgetConfig = {
+      id: 'budgets',
+      createdByUid: 'u1',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      monthlyLimitPaise: 100_000,
+      warningThresholdPct: 80,
+      categoryLimits: {
+        cat_food: 50_000, // ₹500
+      },
+    };
+
+    const items: Expense[] = [
+      makeExpense({
+        id: 'coffee_cc',
+        type: 'expense',
+        amountPaise: 20_000, // ₹200 on credit card
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        paymentSourceId: 'card_1',
+        paymentSourceName: 'HDFC Regalia',
+      }),
+      makeExpense({
+        id: 'friend_split_bank',
+        type: 'refund',
+        amountPaise: 10_000, // ₹100 repaid to bank savings
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        paymentSourceId: 'bank_1',
+        paymentSourceName: 'ICICI Savings',
+      }),
+      makeExpense({
+        id: 'groceries_1',
+        type: 'expense',
+        amountPaise: 30_000, // ₹300 groceries
+        categoryId: 'cat_groceries',
+        categoryName: 'Groceries',
+        paymentSourceId: 'card_1',
+        paymentSourceName: 'HDFC Regalia',
+      }),
+    ];
+
+    const summary = computeMonthlySummary(items, budget, categories);
+    expect(summary.grossExpensePaise).toBe(50_000);
+    expect(summary.totalRefundPaise).toBe(10_000);
+    expect(summary.netExpensePaise).toBe(40_000); // ₹400 net
+
+    const food = summary.categoryBreakdown.find((c) => c.categoryId === 'cat_food');
+    expect(food?.amountPaise).toBe(10_000); // ₹100 net Food & Dining
+    expect(food?.transactionCount).toBe(2); // coffee + refund
+    expect(food?.sharePct).toBe(25); // 100 / 400 = 25%
+
+    const foodBudget = summary.categoryBudgets.find((b) => b.categoryId === 'cat_food');
+    expect(foodBudget?.spentPaise).toBe(10_000);
+    expect(foodBudget?.utilizationPct).toBe(20); // 100 / 500 = 20%
+
+    // Card spend still reflects actual card outflow (₹200 + ₹300 = ₹500)
+    const cardSpend = summary.paymentSourceBreakdown.find((s) => s.paymentSourceId === 'card_1');
+    expect(cardSpend?.amountPaise).toBe(50_000);
   });
 });

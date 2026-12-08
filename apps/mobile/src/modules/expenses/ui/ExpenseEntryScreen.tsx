@@ -781,11 +781,11 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                               prevType === 'income' || prevType === 'refund' ? 'in' : 'out',
                             );
                           }
-                        } else if (nextType === 'refund') {
-                          setCategoryId('cat_refund');
-                          setCategoryTouched(true);
                         } else if (!currentCat || currentCat.kind !== nextKind) {
-                          const fallback = activeCategories.find((c) => c.kind === nextKind);
+                          const fallback =
+                            (nextType === 'refund'
+                              ? activeCategories.find((c) => c.id === 'cat_other_expense')
+                              : undefined) ?? activeCategories.find((c) => c.kind === nextKind);
                           if (fallback) {
                             setCategoryId(fallback.id);
                             setCategoryTouched(false);

@@ -234,9 +234,11 @@ export const KEYWORD_CATEGORY_RULES: readonly {
 
 /**
  * Resolves the `CategoryKind` bucket corresponding to a given `ExpenseType`.
+ * Note: `refund` maps to `'expense'` because refunds, returns, and friend-split
+ * repayments offset an Expense category (contra-expense) rather than income.
  */
 export function categoryKindForExpenseType(type: ExpenseType): CategoryKind {
-  if (type === 'income' || type === 'refund') {
+  if (type === 'income') {
     return 'income';
   }
   if (type === 'transfer') {

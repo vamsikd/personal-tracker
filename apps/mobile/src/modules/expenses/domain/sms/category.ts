@@ -95,7 +95,7 @@ export function resolveSmsMerchantAndCategory(params: {
     direction === 'income'
       ? 'cat_other_income'
       : direction === 'refund'
-        ? 'cat_refund'
+        ? 'cat_other_expense'
         : direction === 'transfer'
           ? 'cat_transfer'
           : null;

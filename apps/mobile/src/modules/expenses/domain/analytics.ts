@@ -175,6 +175,7 @@ export function computeMonthlySummary(
   let totalTransferPaise = 0;
 
   const catSpendMap = new Map<string, { name: string; amountPaise: number; count: number }>();
+  const catRefundMap = new Map<string, { amountPaise: number; count: number }>();
   const sourceSpendMap = new Map<string, { name: string; amountPaise: number; count: number }>();
   const merchantSpendMap = new Map<string, { amountPaise: number; count: number }>();
 
@@ -207,6 +208,11 @@ export function computeMonthlySummary(
       });
     } else if (item.type === 'refund') {
       totalRefundPaise += item.amountPaise;
+      const refundEntry = catRefundMap.get(item.categoryId);
+      catRefundMap.set(item.categoryId, {
+        amountPaise: (refundEntry?.amountPaise ?? 0) + item.amountPaise,
+        count: (refundEntry?.count ?? 0) + 1,
+      });
     } else if (item.type === 'income') {
       totalIncomePaise += item.amountPaise;
     } else if (item.type === 'transfer') {
@@ -226,6 +232,12 @@ export function computeMonthlySummary(
       : null;
   const budgetStatus = resolveBudgetStatus(netExpensePaise, monthlyLimitPaise, warningThresholdPct);
 
+  const getNetCategorySpendPaise = (categoryId: string): number => {
+    const gross = catSpendMap.get(categoryId)?.amountPaise ?? 0;
+    const refunded = catRefundMap.get(categoryId)?.amountPaise ?? 0;
+    return Math.max(0, gross - refunded);
+  };
+
   const categoryBudgets: CategoryBudgetProgress[] = [];
   if (budgetConfig) {
     for (const [categoryId, limitPaise] of Object.entries(budgetConfig.categoryLimits)) {
@@ -233,7 +245,7 @@ export function computeMonthlySummary(
         continue;
       }
       const catMeta = categoryById.get(categoryId);
-      const spentPaise = catSpendMap.get(categoryId)?.amountPaise ?? 0;
+      const spentPaise = getNetCategorySpendPaise(categoryId);
       const utilizationPct = Math.round((spentPaise / limitPaise) * 100);
       const status = resolveBudgetStatus(spentPaise, limitPaise, warningThresholdPct);
       categoryBudgets.push({
@@ -254,18 +266,38 @@ export function computeMonthlySummary(
     (item) => item.status !== 'exceeded',
   ).length;
 
-  const categoryBreakdown: CategoryBreakdownItem[] = Array.from(catSpendMap.entries())
+  const rawCategoryNetEntries = Array.from(catSpendMap.entries())
     .map(([categoryId, data]) => {
+      const refundEntry = catRefundMap.get(categoryId);
+      const netAmountPaise = Math.max(0, data.amountPaise - (refundEntry?.amountPaise ?? 0));
+      return {
+        categoryId,
+        data,
+        netAmountPaise,
+        transactionCount: data.count + (refundEntry?.count ?? 0),
+      };
+    })
+    .filter((entry) => entry.netAmountPaise > 0);
+
+  const categoryBreakdownTotalPaise = rawCategoryNetEntries.reduce(
+    (sum, entry) => sum + entry.netAmountPaise,
+    0,
+  );
+
+  const categoryBreakdown: CategoryBreakdownItem[] = rawCategoryNetEntries
+    .map(({ categoryId, data, netAmountPaise, transactionCount }) => {
       const catMeta = categoryById.get(categoryId);
       return {
         categoryId,
         categoryName: data.name,
         icon: catMeta?.icon ?? 'tag',
         colorToken: catMeta?.colorToken ?? 'blue',
-        amountPaise: data.amountPaise,
+        amountPaise: netAmountPaise,
         sharePct:
-          grossExpensePaise > 0 ? Math.round((data.amountPaise / grossExpensePaise) * 100) : 0,
-        transactionCount: data.count,
+          categoryBreakdownTotalPaise > 0
+            ? Math.round((netAmountPaise / categoryBreakdownTotalPaise) * 100)
+            : 0,
+        transactionCount,
       };
     })
     .sort((a, b) => b.amountPaise - a.amountPaise);
