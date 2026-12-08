@@ -29,8 +29,7 @@ export function TransactionRow({
   const isTransfer = expense.type === 'transfer';
   const expenseTimestamp = getExpenseTimestamp(expense);
   const timeLabel = formatDisplayTime(expenseTimestamp);
-  const typeTag =
-    expense.type === 'transfer' ? 'Transfer' : expense.type === 'refund' ? 'Refund' : null;
+  const typeTag = expense.type === 'refund' ? 'Refund' : null;
   const secondaryRightLabel = showDate
     ? formatDisplayDateTime(expense.transactionDate, expenseTimestamp)
     : typeTag && timeLabel

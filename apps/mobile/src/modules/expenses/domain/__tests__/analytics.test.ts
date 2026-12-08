@@ -12,6 +12,7 @@ import {
 import {
   buildBuiltInPaymentSources,
   buildDefaultCategories,
+  categoryKindForExpenseType,
   formatPaymentSourceTypeLabel,
   resolveExpenseTypeForCategory,
 } from '../defaults';
@@ -291,10 +292,17 @@ describe('expense analytics & schema', () => {
   });
 
   it('resolves transaction type transitions for Transfer vs regular categories and formats source labels', () => {
-    expect(resolveExpenseTypeForCategory('expense', 'cat_transfer')).toBe('transfer');
-    expect(resolveExpenseTypeForCategory('transfer', 'cat_groceries')).toBe('expense');
-    expect(resolveExpenseTypeForCategory('income', 'cat_salary')).toBe('income');
-    expect(resolveExpenseTypeForCategory('refund', 'cat_refund')).toBe('refund');
+    expect(categoryKindForExpenseType('expense')).toBe('expense');
+    expect(categoryKindForExpenseType('income')).toBe('income');
+    expect(categoryKindForExpenseType('refund')).toBe('income');
+    expect(categoryKindForExpenseType('transfer')).toBe('transfer');
+
+    expect(resolveExpenseTypeForCategory('expense', 'cat_transfer', 'transfer')).toBe('transfer');
+    expect(resolveExpenseTypeForCategory('expense', 'cat_investment', 'transfer')).toBe('transfer');
+    expect(resolveExpenseTypeForCategory('transfer', 'cat_groceries', 'expense')).toBe('expense');
+    expect(resolveExpenseTypeForCategory('transfer', 'cat_salary', 'income')).toBe('income');
+    expect(resolveExpenseTypeForCategory('income', 'cat_salary', 'income')).toBe('income');
+    expect(resolveExpenseTypeForCategory('refund', 'cat_refund', 'income')).toBe('refund');
 
     expect(formatPaymentSourceTypeLabel('credit_card')).toBe('Credit Card');
     expect(formatPaymentSourceTypeLabel('bank_account')).toBe('Bank Account');

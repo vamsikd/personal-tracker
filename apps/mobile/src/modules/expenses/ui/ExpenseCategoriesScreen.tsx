@@ -60,8 +60,14 @@ export function ExpenseCategoriesScreen() {
   const openCreateModal = () => {
     setEditing(null);
     setNameInput('');
-    setIconInput(activeKind === 'income' ? 'wallet' : 'tag');
-    setColorInput('blue');
+    setIconInput(
+      activeKind === 'income'
+        ? 'wallet'
+        : activeKind === 'transfer'
+          ? 'arrow-left-right'
+          : 'tag',
+    );
+    setColorInput(activeKind === 'transfer' ? 'slate' : 'blue');
     setFormError(null);
     setModalOpen(true);
   };
@@ -132,6 +138,7 @@ export function ExpenseCategoriesScreen() {
         options={[
           { value: 'expense', label: 'Expense' },
           { value: 'income', label: 'Income' },
+          { value: 'transfer', label: 'Transfer' },
         ]}
       />
 
@@ -146,7 +153,9 @@ export function ExpenseCategoriesScreen() {
           />
         ) : null}
 
-        <TabContent activeIndex={activeKind === 'expense' ? 0 : 1}>
+        <TabContent
+          activeIndex={activeKind === 'expense' ? 0 : activeKind === 'income' ? 1 : 2}
+        >
           <Card className="px-3 py-1">
             {visibleCategories.map((cat, idx) => (
               <React.Fragment key={cat.id}>
@@ -201,7 +210,7 @@ export function ExpenseCategoriesScreen() {
         title={
           editing
             ? 'Edit Category'
-            : `New ${activeKind === 'income' ? 'Income' : 'Expense'} Category`
+            : `New ${activeKind === 'income' ? 'Income' : activeKind === 'transfer' ? 'Transfer' : 'Expense'} Category`
         }
         footer={
           <Button

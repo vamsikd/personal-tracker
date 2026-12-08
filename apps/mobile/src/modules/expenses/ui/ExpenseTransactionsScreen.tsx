@@ -42,6 +42,7 @@ import { formatDisplayDate, generateId } from '@/core/utils';
 
 import {
   buildMonthWindow,
+  type CategoryKind,
   type EntryMethod,
   EXPENSE_SCHEMA_VERSION,
   type ExpenseType,
@@ -297,10 +298,11 @@ export function ExpenseTransactionsScreen() {
     draft: SmsDraft,
     categoryId: string,
     categoryName: string,
+    categoryKind: CategoryKind,
   ) => {
     setCategoryPickerDraft(null);
     setReviewError(null);
-    const nextType = resolveExpenseTypeForCategory(draft.type, categoryId);
+    const nextType = resolveExpenseTypeForCategory(draft.type, categoryId, categoryKind);
     const nextDirectionLabel = nextType === 'transfer' ? draft.transferDirectionLabel : null;
     try {
       await smsQueue.updateDraft({
@@ -836,11 +838,12 @@ export function ExpenseTransactionsScreen() {
         visible={categoryPickerDraft !== null}
         categories={categories}
         transactionType={categoryPickerDraft?.type}
+        includeTransfers
         selectedCategoryId={categoryPickerDraft?.categoryId}
         onClose={() => setCategoryPickerDraft(null)}
         onSelect={(cat) => {
           if (categoryPickerDraft) {
-            void handleInlineCategorySelect(categoryPickerDraft, cat.id, cat.name);
+            void handleInlineCategorySelect(categoryPickerDraft, cat.id, cat.name, cat.kind);
           }
         }}
       />

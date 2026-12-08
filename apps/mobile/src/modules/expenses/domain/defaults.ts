@@ -29,7 +29,6 @@ export const DEFAULT_EXPENSE_CATEGORIES: readonly DefaultCategorySeed[] = [
   { id: 'cat_entertainment', name: 'Entertainment', kind: 'expense', icon: 'film', colorToken: 'cyan' },
   { id: 'cat_travel', name: 'Travel', kind: 'expense', icon: 'plane', colorToken: 'teal' },
   { id: 'cat_education', name: 'Education', kind: 'expense', icon: 'graduation-cap', colorToken: 'blue' },
-  { id: 'cat_transfer', name: 'Transfer', kind: 'expense', icon: 'arrow-left-right', colorToken: 'slate' },
   { id: 'cat_other_expense', name: 'Other', kind: 'expense', icon: 'tag', colorToken: 'slate' },
 ] as const;
 
@@ -43,9 +42,17 @@ export const DEFAULT_INCOME_CATEGORIES: readonly DefaultCategorySeed[] = [
   { id: 'cat_other_income', name: 'Other Income', kind: 'income', icon: 'wallet', colorToken: 'slate' },
 ] as const;
 
+export const DEFAULT_TRANSFER_CATEGORIES: readonly DefaultCategorySeed[] = [
+  { id: 'cat_transfer', name: 'Transfer', kind: 'transfer', icon: 'arrow-left-right', colorToken: 'slate' },
+  { id: 'cat_cc_payment', name: 'Card Bill Payment', kind: 'transfer', icon: 'credit-card', colorToken: 'indigo' },
+  { id: 'cat_investment', name: 'Investments', kind: 'transfer', icon: 'trending-up', colorToken: 'emerald' },
+  { id: 'cat_ignored', name: 'Non-Expense', kind: 'transfer', icon: 'tag', colorToken: 'slate' },
+] as const;
+
 export const ALL_DEFAULT_CATEGORIES: readonly DefaultCategorySeed[] = [
   ...DEFAULT_EXPENSE_CATEGORIES,
   ...DEFAULT_INCOME_CATEGORIES,
+  ...DEFAULT_TRANSFER_CATEGORIES,
 ];
 
 const EPOCH_ISO = '2026-01-01T00:00:00.000Z';
@@ -77,7 +84,12 @@ export function mergeWithDefaultCategories(
   }
   for (const item of stored) {
     if (item.deletedAt === null) {
-      byId.set(item.id, item);
+      // Migrate legacy persisted `cat_transfer` overrides that previously used `kind: 'expense'`.
+      const normalized =
+        item.id === 'cat_transfer' && item.kind === 'expense'
+          ? { ...item, kind: 'transfer' as const }
+          : item;
+      byId.set(normalized.id, normalized);
     }
   }
   return Array.from(byId.values()).sort((a, b) =>
@@ -220,19 +232,33 @@ export const KEYWORD_CATEGORY_RULES: readonly {
 ];
 
 /**
- * Keeps transaction `type` aligned when the user switches to or away from the Transfer category
- * (e.g., tapping `Transfer` marks the entry as `transfer`; picking any other expense category
- * promotes a `transfer` back to `expense`).
+ * Resolves the `CategoryKind` bucket corresponding to a given `ExpenseType`.
+ */
+export function categoryKindForExpenseType(type: ExpenseType): CategoryKind {
+  if (type === 'income' || type === 'refund') {
+    return 'income';
+  }
+  if (type === 'transfer') {
+    return 'transfer';
+  }
+  return 'expense';
+}
+
+/**
+ * Keeps transaction `type` aligned when the user switches to or away from a Transfer category
+ * (e.g., picking any `kind: 'transfer'` category marks the entry as `transfer`; picking an
+ * `expense` or `income` category switches a `transfer` back to the matching cash-flow type).
  */
 export function resolveExpenseTypeForCategory(
   currentType: ExpenseType,
   categoryId: string,
+  categoryKind?: CategoryKind,
 ): ExpenseType {
-  if (categoryId === 'cat_transfer') {
+  if (categoryKind === 'transfer' || categoryId === 'cat_transfer') {
     return 'transfer';
   }
   if (currentType === 'transfer') {
-    return 'expense';
+    return categoryKind === 'income' ? 'income' : 'expense';
   }
   return currentType;
 }

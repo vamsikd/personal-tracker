@@ -84,7 +84,7 @@ function BudgetsConfigForm({
   const [error, setError] = useState<string | null>(null);
 
   const expenseCategories = useMemo(
-    () => categories.filter((c) => c.kind === 'expense' && c.isActive && c.id !== 'cat_transfer'),
+    () => categories.filter((c) => c.kind === 'expense' && c.isActive),
     [categories],
   );
 

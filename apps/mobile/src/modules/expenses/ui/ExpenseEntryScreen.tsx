@@ -55,6 +55,7 @@ import {
 } from '@/core/utils';
 
 import {
+  categoryKindForExpenseType,
   type EntryMethod,
   EXPENSE_SCHEMA_VERSION,
   EXPENSE_TYPES,
@@ -321,7 +322,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     [categories],
   );
   const categoriesForType = useMemo(() => {
-    const targetKind = type === 'income' || type === 'refund' ? 'income' : 'expense';
+    const targetKind = categoryKindForExpenseType(type);
     const filtered = activeCategories.filter((c) => c.kind === targetKind);
     return filtered.length > 0 ? filtered : activeCategories;
   }, [activeCategories, type]);
@@ -750,8 +751,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                       disabled={readOnly}
                       onChange={(nextType) => {
                         setType(nextType);
-                        const nextKind =
-                          nextType === 'income' || nextType === 'refund' ? 'income' : 'expense';
+                        const nextKind = categoryKindForExpenseType(nextType);
                         const currentCat = categories.find((c) => c.id === effectiveCategoryId);
                         if (nextType === 'transfer') {
                           setCategoryId('cat_transfer');
@@ -759,7 +759,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         } else if (nextType === 'refund') {
                           setCategoryId('cat_refund');
                           setCategoryTouched(true);
-                        } else if (currentCat && currentCat.kind !== nextKind) {
+                        } else if (!currentCat || currentCat.kind !== nextKind) {
                           const fallback = activeCategories.find((c) => c.kind === nextKind);
                           if (fallback) {
                             setCategoryId(fallback.id);
@@ -1124,6 +1124,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         visible={showCategoryPicker}
         categories={categories}
         transactionType={pickerTarget === 'paste' && parsedPaste ? parsedPaste.type : type}
+        includeTransfers={pickerTarget === 'paste'}
         selectedCategoryId={
           pickerTarget === 'paste' && parsedPaste
             ? parsedPaste.suggestedCategoryId
@@ -1136,7 +1137,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
               prev
                 ? {
                     ...prev,
-                    type: resolveExpenseTypeForCategory(prev.type, cat.id),
+                    type: resolveExpenseTypeForCategory(prev.type, cat.id, cat.kind),
                     suggestedCategoryId: cat.id,
                     suggestedCategoryName: cat.name,
                   }

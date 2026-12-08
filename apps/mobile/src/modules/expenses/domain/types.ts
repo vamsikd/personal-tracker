@@ -24,7 +24,7 @@ export type PaymentSourceType = (typeof PAYMENT_SOURCE_TYPES)[number];
 export const ENTRY_METHODS = ['manual', 'sms_auto', 'sms_paste'] as const;
 export type EntryMethod = (typeof ENTRY_METHODS)[number];
 
-export const CATEGORY_KINDS = ['expense', 'income'] as const;
+export const CATEGORY_KINDS = ['expense', 'income', 'transfer'] as const;
 export type CategoryKind = (typeof CATEGORY_KINDS)[number];
 
 export const CATEGORY_ICON_KEYS = [
