@@ -13,7 +13,7 @@ internal object SmsReaderPreferences {
   private const val KEY_BACKGROUND_ALERTS_ENABLED = "background_alerts_enabled"
   private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
 
-  const val REVIEW_CHANNEL_ID = "personal-tracker-review"
+  const val REVIEW_CHANNEL_ID = "personal-tracker-review-v2"
   const val REVIEW_CHANNEL_NAME = "Expense Review Queue"
   const val NOTIFICATION_ACCENT_COLOR = 0xFF3B82F6.toInt()
   const val REVIEW_DEEP_LINK = "personaltracker://transactions?tab=review"

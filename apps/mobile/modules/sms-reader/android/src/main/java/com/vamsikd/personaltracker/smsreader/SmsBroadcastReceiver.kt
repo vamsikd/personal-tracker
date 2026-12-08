@@ -110,7 +110,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
       val channel = NotificationChannel(
         SmsReaderPreferences.REVIEW_CHANNEL_ID,
         SmsReaderPreferences.REVIEW_CHANNEL_NAME,
-        NotificationManager.IMPORTANCE_DEFAULT,
+        NotificationManager.IMPORTANCE_HIGH,
       )
       manager.createNotificationChannel(channel)
     }
@@ -143,7 +143,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
       .setColor(SmsReaderPreferences.NOTIFICATION_ACCENT_COLOR)
       .setContentTitle("New bank transaction detected")
       .setContentText("Tap to review and approve in Expense Tracker.")
-      .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setAutoCancel(true)
       .setContentIntent(pendingIntent)

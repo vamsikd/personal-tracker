@@ -60,6 +60,65 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
     enabled: Boolean(spaceOwnerUid) && canRead,
   });
 
+  // Real-time shared space sync while app is open (single listener owned by Home's auto-scan hook).
+  useEffect(() => {
+    if (!options.enableAutoScan || !spaceOwnerUid || !canRead) {
+      return;
+    }
+    const subscribe = repositories.expenses.subscribeSmsDrafts;
+    if (!subscribe) {
+      return;
+    }
+
+    let initialized = false;
+    let previousCount = 0;
+    const seenHashes = new Set<string>();
+
+    const unsubscribe = subscribe(spaceOwnerUid, (drafts) => {
+      queryClient.setQueryData<SmsDraft[]>(expenseQueryKeys.smsDrafts(spaceOwnerUid), drafts);
+
+      if (!initialized) {
+        initialized = true;
+        previousCount = drafts.length;
+        for (const d of drafts) {
+          seenHashes.add(d.smsMessageHash);
+        }
+        return;
+      }
+
+      const newlyAddedByOtherMember = drafts.filter(
+        (d) => !seenHashes.has(d.smsMessageHash) && d.createdByUid !== userUid,
+      );
+      for (const d of drafts) {
+        seenHashes.add(d.smsMessageHash);
+      }
+
+      if (drafts.length < previousCount) {
+        // Another member approved/dismissed drafts — refresh shared expense totals too.
+        void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.all(spaceOwnerUid) });
+      }
+      previousCount = drafts.length;
+
+      if (newlyAddedByOtherMember.length > 0) {
+        const count = newlyAddedByOtherMember.length;
+        void getNotificationsEnabled().then((allowed) => {
+          if (!allowed) {
+            return;
+          }
+          void sendLocalNotification({
+            title: `${count} new ${count === 1 ? 'transaction' : 'transactions'} to review`,
+            body: 'A member of your shared space synced new bank SMS drafts.',
+            channelId: REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
+          }).catch(() => undefined);
+        });
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [canRead, options.enableAutoScan, queryClient, spaceOwnerUid, userUid]);
+
   const scanMutation = useMutation({
     mutationFn: async () => {
       if (!userUid || !spaceOwnerUid) {

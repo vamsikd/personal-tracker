@@ -3,6 +3,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   query,
   setDoc,
   updateDoc,
@@ -217,6 +218,31 @@ export const firestoreExpensesRepository: ExpensesRepository = {
     } catch (error) {
       throw mapFirestoreError(error, 'Unable to load SMS review queue.');
     }
+  },
+
+  subscribeSmsDrafts(
+    spaceOwnerUid: string,
+    onUpdate: (drafts: SmsDraft[]) => void,
+    onError?: (error: Error) => void,
+  ): () => void {
+    const db = getFirebaseFirestore();
+    const colRef = collection(db, 'users', spaceOwnerUid, 'smsDrafts');
+    return onSnapshot(
+      colRef,
+      (snap) => {
+        const items: SmsDraft[] = [];
+        for (const d of snap.docs) {
+          const parsed = parseDoc(smsDraftSchema, d.data() as Record<string, unknown>, d.id);
+          if (parsed && parsed.deletedAt === null) {
+            items.push(parsed);
+          }
+        }
+        onUpdate(items.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)));
+      },
+      (error) => {
+        onError?.(mapFirestoreError(error, 'Unable to sync SMS review queue.'));
+      },
+    );
   },
 
   async upsertSmsDrafts(spaceOwnerUid: string, drafts: readonly SmsDraft[]): Promise<void> {

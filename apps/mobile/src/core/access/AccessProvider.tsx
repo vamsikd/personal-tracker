@@ -13,6 +13,10 @@ import { AppState } from 'react-native';
 
 import { useAuth } from '@/core/auth';
 import { getEnvConfigResult } from '@/core/config';
+import {
+  DEFAULT_NOTIFICATION_CHANNEL_ID,
+  sendLocalNotification,
+} from '@/core/notifications';
 
 import { inviteRepository } from './inviteRepository';
 import { detectShareChanges, resolveModuleAccess } from './shareChangeDetector';
@@ -20,6 +24,7 @@ import { sharingRepository } from './sharingRepository';
 import {
   type AccessStatus,
   type MemberDoc,
+  MODULE_LABELS,
   type ModuleKey,
   type OutgoingSharesByModule,
   type ResolvedModuleAccess,
@@ -47,6 +52,10 @@ function getSnapshotStorageKey(uid: string): string {
   return `personal-tracker.access.sharedModules.${uid}`;
 }
 
+function getNotifiedShareEventsKey(uid: string): string {
+  return `personal-tracker.access.notifiedShares.v1.${uid}`;
+}
+
 interface AccessContextValue {
   status: AccessStatus;
   member: MemberDoc | null;
@@ -55,6 +64,7 @@ interface AccessContextValue {
   accessError: string | null;
   pendingShareChanges: ShareChangeItem[];
   pendingIncomingShares: ShareInviteDoc[];
+  acceptedOutgoingShares: ShareInviteDoc[];
   refreshAccess: () => Promise<void>;
   acknowledgeShareChanges: () => Promise<void>;
   acceptIncomingShare: (invite: ShareInviteDoc) => Promise<void>;
@@ -78,6 +88,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
   const [accessError, setAccessError] = useState<string | null>(null);
   const [pendingShareChanges, setPendingShareChanges] = useState<ShareChangeItem[]>([]);
   const [pendingIncomingShares, setPendingIncomingShares] = useState<ShareInviteDoc[]>([]);
+  const [acceptedOutgoingShares, setAcceptedOutgoingShares] = useState<ShareInviteDoc[]>([]);
   const [outgoingSharesByModule, setOutgoingSharesByModule] = useState<OutgoingSharesByModule>({});
   const latestSharedRef = useRef<SharedModulesMap>({});
   const appStateRef = useRef<string>(AppState.currentState ?? 'active');
@@ -109,6 +120,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       setAccessError(null);
       setPendingShareChanges([]);
       setPendingIncomingShares([]);
+      setAcceptedOutgoingShares([]);
       setOutgoingSharesByModule({});
       return;
     }
@@ -128,6 +140,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       if (result.status === 'not-onboarded') {
         setMember(null);
         setPendingIncomingShares([]);
+        setAcceptedOutgoingShares([]);
         setOutgoingSharesByModule({});
         setStatus('not-onboarded');
         return;
@@ -136,6 +149,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       if (result.status === 'revoked') {
         setMember(result.member);
         setPendingIncomingShares([]);
+        setAcceptedOutgoingShares([]);
         setOutgoingSharesByModule({});
         setStatus('revoked');
         queryClient.clear();
@@ -162,8 +176,57 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
           sharingRepository.listIncomingShareInvites(user.email),
           sharingRepository.listOutgoingShareInvites(user.uid),
         ]);
-        setPendingIncomingShares(incoming.filter((item) => item.status === 'pending'));
+        const nextPendingIncoming = incoming.filter((item) => item.status === 'pending');
+        const nextAcceptedOutgoing = outgoing.filter((item) => item.status === 'accepted');
+        setPendingIncomingShares(nextPendingIncoming);
+        setAcceptedOutgoingShares(nextAcceptedOutgoing);
         setOutgoingSharesByModule(summarizeOutgoingShares(outgoing));
+
+        // Notify locally once per newly received invite or newly accepted outgoing share.
+        try {
+          const rawNotified = await AsyncStorage.getItem(getNotifiedShareEventsKey(user.uid));
+          const notifiedSet = new Set<string>(
+            rawNotified ? (JSON.parse(rawNotified) as string[]) : [],
+          );
+          let mutated = false;
+
+          for (const invite of nextAcceptedOutgoing) {
+            const eventKey = `accepted:${invite.id}:${invite.updatedAt}`;
+            if (!notifiedSet.has(eventKey)) {
+              notifiedSet.add(eventKey);
+              mutated = true;
+              const recipient = invite.toDisplayName ?? invite.toEmailLower;
+              void sendLocalNotification({
+                title: `${MODULE_LABELS[invite.moduleKey]} share accepted`,
+                body: `${recipient} joined your shared space as ${invite.role === 'editor' ? 'Editor' : 'Read-only'}.`,
+                channelId: DEFAULT_NOTIFICATION_CHANNEL_ID,
+              }).catch(() => undefined);
+            }
+          }
+
+          for (const invite of nextPendingIncoming) {
+            const eventKey = `incoming:${invite.id}`;
+            if (!notifiedSet.has(eventKey)) {
+              notifiedSet.add(eventKey);
+              mutated = true;
+              const sender = invite.fromDisplayName ?? invite.fromEmail;
+              void sendLocalNotification({
+                title: `Share invite: ${MODULE_LABELS[invite.moduleKey]}`,
+                body: `${sender} invited you as ${invite.role === 'editor' ? 'Editor' : 'Read-only'}.`,
+                channelId: DEFAULT_NOTIFICATION_CHANNEL_ID,
+              }).catch(() => undefined);
+            }
+          }
+
+          if (mutated) {
+            await AsyncStorage.setItem(
+              getNotifiedShareEventsKey(user.uid),
+              JSON.stringify(Array.from(notifiedSet).slice(-100)),
+            );
+          }
+        } catch {
+          // Ignore notification tracking errors.
+        }
       } catch {
         // Non-blocking: module access stays active even if share checks fail offline.
       }
@@ -288,6 +351,10 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     () => (user ? pendingIncomingShares : []),
     [pendingIncomingShares, user],
   );
+  const effectiveAcceptedOutgoing: ShareInviteDoc[] = useMemo(
+    () => (user ? acceptedOutgoingShares : []),
+    [acceptedOutgoingShares, user],
+  );
 
   const effectiveOutgoingShares: OutgoingSharesByModule = useMemo(
     () => (user ? outgoingSharesByModule : {}),
@@ -316,6 +383,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       accessError: effectiveError,
       pendingShareChanges: effectivePendingChanges,
       pendingIncomingShares: effectivePendingIncoming,
+      acceptedOutgoingShares: effectiveAcceptedOutgoing,
       refreshAccess,
       acknowledgeShareChanges,
       acceptIncomingShare,
@@ -331,6 +399,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       effectiveError,
       effectivePendingChanges,
       effectivePendingIncoming,
+      effectiveAcceptedOutgoing,
       refreshAccess,
       acknowledgeShareChanges,
       acceptIncomingShare,

@@ -23,6 +23,7 @@ import {
   Text,
   Toggle,
 } from '@/components/ui';
+import { ensureNotificationPermissionIfUndetermined } from '@/core/notifications';
 import {
   getSmsPermissionStatus,
   getSmsReceivePermissionStatus,
@@ -96,6 +97,7 @@ export function SmsSettingsScreen() {
       if (nextStatus === 'granted') {
         setPermissionBlocked(false);
         await smsQueue.setScanMode('manual');
+        void ensureNotificationPermissionIfUndetermined();
         setStatusMessage('On-device SMS detection enabled.');
       } else {
         setPermissionBlocked(true);
@@ -136,6 +138,9 @@ export function SmsSettingsScreen() {
 
     try {
       await smsQueue.setScanMode(mode);
+      if (mode === 'instant') {
+        void ensureNotificationPermissionIfUndetermined();
+      }
     } catch (err) {
       setToggleError(err instanceof Error ? err.message : 'Unable to update SMS scan mode.');
     }

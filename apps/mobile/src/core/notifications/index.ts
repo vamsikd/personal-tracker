@@ -1,6 +1,7 @@
 export {
   configureLocalNotifications,
   DEFAULT_NOTIFICATION_CHANNEL_ID,
+  ensureNotificationPermissionIfUndetermined,
   getNotificationPermissionStatus,
   getNotificationsEnabled,
   type NotificationPermissionStatus,

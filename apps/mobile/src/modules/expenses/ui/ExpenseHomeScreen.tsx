@@ -22,6 +22,7 @@ import {
   Separator,
   Text,
 } from '@/components/ui';
+import { useAccess } from '@/core/access';
 import { useTheme } from '@/core/theme';
 import { formatDisplayDateTime, formatPaise } from '@/core/utils';
 
@@ -49,6 +50,7 @@ import { TransactionRow } from './TransactionRow';
 export function ExpenseHomeScreen() {
   const router = useRouter();
   const { palette } = useTheme();
+  const { refreshAccess } = useAccess();
   const { canRead, canWrite } = useExpenseSpace();
 
   const now = useMemo(() => new Date(), []);
@@ -121,11 +123,13 @@ export function ExpenseHomeScreen() {
         contentContainerClassName="gap-3 px-4 pb-24 pt-3"
         refreshControl={
           <RefreshControl
-            refreshing={expensesQuery.isRefetching}
+            refreshing={expensesQuery.isRefetching || smsQueue.isRefetching}
             onRefresh={() => {
               void expensesQuery.refetch();
               void allExpensesQuery.refetch();
               void budgetsQuery.refetch();
+              void smsQueue.refetch();
+              void refreshAccess();
             }}
             tintColor={palette.primary}
           />

@@ -23,7 +23,12 @@ export function useNotificationCenter(
 ) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { pendingIncomingShares, pendingShareChanges, acknowledgeShareChanges } = useAccess();
+  const {
+    pendingIncomingShares,
+    acceptedOutgoingShares,
+    pendingShareChanges,
+    acknowledgeShareChanges,
+  } = useAccess();
 
   const dismissedQuery = useQuery({
     queryKey: DISMISSED_NOTIFICATIONS_QUERY_KEY,
@@ -76,6 +81,22 @@ export function useNotificationCenter(
       });
     }
 
+    for (const invite of acceptedOutgoingShares) {
+      const moduleLabel = MODULE_LABELS[invite.moduleKey];
+      const recipient = invite.toDisplayName ?? invite.toEmailLower;
+      const roleLabel = invite.role === 'editor' ? 'Editor' : 'Read-only';
+      items.push({
+        id: `share-accepted-${invite.id}-${invite.updatedAt}`,
+        title: `${moduleLabel} share accepted`,
+        subtitle: `${recipient} joined as ${roleLabel}. Tap to manage.`,
+        tone: 'success',
+        icon: 'share',
+        onPress: () => {
+          router.push({ pathname: '/module-sharing', params: { tab: 'share' } });
+        },
+      });
+    }
+
     if (pendingShareChanges.length > 0) {
       const firstChange = pendingShareChanges[0];
       const changeKey = pendingShareChanges
@@ -97,7 +118,13 @@ export function useNotificationCenter(
     }
 
     return items;
-  }, [acknowledgeShareChanges, pendingIncomingShares, pendingShareChanges, router]);
+  }, [
+    acceptedOutgoingShares,
+    acknowledgeShareChanges,
+    pendingIncomingShares,
+    pendingShareChanges,
+    router,
+  ]);
 
   const activeNotifications = useMemo(() => {
     const dismissedSet = new Set(dismissedQuery.data ?? []);
