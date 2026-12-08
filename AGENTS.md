@@ -32,14 +32,18 @@ This is a **public GitHub polyglot monorepo** hosting a private, invite-only per
 - Prefer mechanical enforcement: when a rule here can be expressed as a lint rule, test, or CI check, add the check rather than more prose.
 - **Single source of truth:** state a rule or fact in one doc and link to it elsewhere (security → `docs/arch/01-security-model.md`, status → `docs/book-of-work.md`, mobile layering → `apps/mobile/docs/arch/`).
 
-## 6. Architecture Decision Records & Books of Work
+## 6. Architecture Decision Records, Books of Work & GitHub Issues
 
 - Any significant stack, dependency, budget, or structural change requires a new numbered ADR (`NNNN-kebab-case.md`) in `docs/adr/`.
+- **Single source of truth for backlog & work order:**
+  - `docs/book-of-work.md` owns the **order of work, `BOW-NN` IDs, Priority, and Status**.
+  - **GitHub Issues** (`.github/ISSUE_TEMPLATE/`, native Sub-issues) own **execution details**: **Module Epic (`type:epic`) → Feature (`type:feature`, 1:1 with `BOW-NN`) → Story / Bug (`type:story` / `type:bug`)**. For `BOW-10+`, do not duplicate per-BoW task checklists in Markdown files—keep details in the linked GitHub Feature Issue (durable PRDs stay in `apps/<app>/docs/specs/` and ADRs in `docs/adr/`).
+  - Never put personal emails, real amounts, card/account digits, or raw bank SMS in GitHub Issues (this is a public repo).
 - For ADR and Book of Work template requirements and index maintenance, follow `.agents/rules/docs-templates.md` and the `new-adr` / `new-bow` skills in `.agents/skills/`.
-- New feature modules follow the `new-module` skill (PRD from `docs/templates/spec-template.md` → BoW → code).
+- New feature modules follow the `new-module` skill (PRD from `docs/templates/spec-template.md` → Module Epic + `BOW-NN` Feature Issue → code).
 
 ## 7. Commands & Git Conventions
 
 - **Commands:** `pnpm install` (root), `pnpm verify` (full gate). App-specific commands live in each `apps/<app-name>/AGENTS.md`.
-- **Commits:** Conventional Commits (`feat(mobile): ...`, `docs(adr): ...`, `chore: ...`), at least one commit per completed BoW phase, referencing the BoW ID in the body (e.g., `Refs: BOW-01`).
-- **Branching:** Trunk-based on `main` with short-lived branches/PRs per BoW phase; CI must be green before merging.
+- **Commits:** Conventional Commits (`feat(mobile): ...`, `docs(adr): ...`, `chore: ...`), at least one commit per completed phase/story, referencing the BoW ID and GitHub Issue in the body (e.g., `Refs: BOW-09`, `Closes #10`).
+- **Branching:** Trunk-based on `main` with short-lived branches/PRs per BoW phase or story; CI must be green before merging.

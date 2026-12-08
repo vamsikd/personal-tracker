@@ -7,30 +7,40 @@ AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 3. Allowed Priority values ONLY: P0 | P1 | P2.
 4. ID format: BOW-NN (zero-padded sequential, e.g., BOW-00, BOW-01). Never reuse IDs.
 5. Keep table column order and Markdown formatting intact.
-6. Repo-wide BoWs live in `docs/bow/`; app-specific BoWs live in `apps/<app-name>/docs/bow/`.
-7. When an item reaches "Done", move its row from Active & Planned Workboard to Completed Work.
+6. Order of work & executive status live here; detailed Epics, Features, Stories, Bugs, and checklists live in GitHub Issues (linked via the GitHub column). Historical Markdown trackers (`BOW-00..09`) remain archived in `docs/bow/` and `apps/<app-name>/docs/bow/`.
+7. When an item reaches "Done", move its row from Active & Planned Workboard to Completed Work and close its GitHub Feature Issue.
 8. Always update "Last Updated" (YYYY-MM-DD) whenever a row changes.
 -->
 
+> **How We Track Work:** This file controls the **order of work and priority** (`BOW-NN`). All detailed Stories, Bugs, acceptance criteria, and checklists live in **GitHub Issues** using a 3-tier **Module Epic → Feature (`BOW-NN`) → Story / Bug** Sub-issue hierarchy.
+
+## Module Epics (GitHub)
+
+| Module / Domain | GitHub Epic | Scope |
+| :-------------- | :---------- | :---- |
+| Expense Tracker | [#9 — Epic: Expense Tracker Module](https://github.com/vamsikd/personal-tracker/issues/9) | `apps/mobile` |
+| Backend & Cloud Run (Phase 2) | [#13 — Epic: .NET API & Cloud Run Platform (Phase 2)](https://github.com/vamsikd/personal-tracker/issues/13) | `apps/api` |
+| Extended Modules (Backlog) | [#14 — Epic: Extended Modules (Backlog)](https://github.com/vamsikd/personal-tracker/issues/14) | `apps/mobile` |
+
 ## Active & Planned Workboard
 
-| ID       | Initiative / Feature                                            | Scope         | Priority | Status  | Spec | Task Tracker (BoW)                                                                                  | Last Updated |
-| :------- | :-------------------------------------------------------------- | :------------ | :------- | :------ | :--- | :-------------------------------------------------------------------------------------------------- | :----------- |
-| `BOW-03` | `.NET` Web API (Cloud Run) + Neon Postgres Foundation (Phase 2) | `apps/api`    | P1       | Backlog | —    | _Detail via `new-bow` when entering Phase 2_                                                        | 2026-12-04   |
-| `BOW-04` | Expense Tracker Adapter Swap & Firestore → Neon Migration       | Repo-wide     | P1       | Backlog | —    | _Go/no-go decision at Phase 2 entry (may stay on Firestore)_                                        | 2026-12-04   |
-| `BOW-05` | Extended Modules (Mutual Funds, Gmail, Calendar & Gemini)       | Repo-wide     | P2       | Backlog | —    | _Split into per-module BoWs after `BOW-04`_                                                         | 2026-12-04   |
-| `BOW-09` | Native Android Enhancements & Compact Release APK (Background SMS, Clipboard, Notification Icon & R8) | `apps/mobile` | P1 | In Progress | [02-expenses.md](../apps/mobile/docs/specs/02-expenses.md) | [09-background-sms-and-release-apk.md](../apps/mobile/docs/bow/09-background-sms-and-release-apk.md) | 2026-12-08 |
+| ID       | Initiative / Feature                                                                                | Scope         | Priority | Status      | Spec                                                      | GitHub Feature                                                                                      | Historical BoW                                                                                | Last Updated |
+| :------- | :-------------------------------------------------------------------------------------------------- | :------------ | :------- | :---------- | :-------------------------------------------------------- | :-------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------- | :----------- |
+| `BOW-09` | Native Android Enhancements & Compact Release APK (Background SMS, Clipboard, Notification Icon & R8) | `apps/mobile` | P1       | In Progress | [02-expenses.md](../apps/mobile/docs/specs/02-expenses.md) | [#15](https://github.com/vamsikd/personal-tracker/issues/15) (Epic [#9](https://github.com/vamsikd/personal-tracker/issues/9))   | [09-background-sms-and-release-apk.md](../apps/mobile/docs/bow/09-background-sms-and-release-apk.md) | 2026-12-08   |
+| `BOW-03` | `.NET` Web API (Cloud Run) + Neon Postgres Foundation (Phase 2)                                     | `apps/api`    | P1       | Backlog     | —                                                         | [#16](https://github.com/vamsikd/personal-tracker/issues/16) (Epic [#13](https://github.com/vamsikd/personal-tracker/issues/13)) | —                                                                                             | 2026-12-08   |
+| `BOW-04` | Expense Tracker Adapter Swap & Firestore → Neon Migration                                           | Repo-wide     | P1       | Backlog     | —                                                         | [#11](https://github.com/vamsikd/personal-tracker/issues/11) (Epic [#13](https://github.com/vamsikd/personal-tracker/issues/13)) | —                                                                                             | 2026-12-08   |
+| `BOW-05` | Extended Modules (Mutual Funds, Gmail, Calendar & Gemini)                                           | Repo-wide     | P2       | Backlog     | —                                                         | [#12](https://github.com/vamsikd/personal-tracker/issues/12) (Epic [#14](https://github.com/vamsikd/personal-tracker/issues/14)) | —                                                                                             | 2026-12-08   |
 
 ## Completed Work
 
-| ID       | Initiative / Feature              | Scope     | Spec | Task Tracker (BoW)                                           | Completed On |
-| :------- | :-------------------------------- | :-------- | :--- | :----------------------------------------------------------- | :----------- |
-| `BOW-00` | Workspace & AI-Driven Docs Setup                   | Repo-wide     | —    | [00-workspace-foundation.md](bow/00-workspace-foundation.md)                                                     | 2026-12-04   |
-| `BOW-01` | Mobile App Architecture, Scaffold & First Sideload | `apps/mobile` | —    | [01-mobile-app-architecture-and-scaffold.md](../apps/mobile/docs/bow/01-mobile-app-architecture-and-scaffold.md) | 2026-12-05   |
-| `BOW-07` | Decouple App Invites & Peer-to-Peer Module Sharing | `apps/mobile` | —    | [07-decouple-invites-and-module-sharing.md](../apps/mobile/docs/bow/07-decouple-invites-and-module-sharing.md)   | 2026-12-06   |
-| `BOW-08` | Native Android Capabilities Foundation (SMS Reader, Notifications & Biometrics) | `apps/mobile` | —    | [08-native-sms-notifications-foundation.md](../apps/mobile/docs/bow/08-native-sms-notifications-foundation.md)   | 2026-12-06   |
-| `BOW-02` | Expense Tracker + Shared SMS Review Queue (Phase 1 Module) | `apps/mobile` | [02-expenses.md](../apps/mobile/docs/specs/02-expenses.md) | [02-expenses.md](../apps/mobile/docs/bow/02-expenses.md) | 2026-12-07 |
-| `BOW-06` | Biometric & Device PIN App Lock (Local Unlock Gate) | `apps/mobile` | — | [06-biometric-and-pin-app-lock.md](../apps/mobile/docs/bow/06-biometric-and-pin-app-lock.md) | 2026-12-07 |
+| ID       | Initiative / Feature                                                            | Scope         | Spec                                                       | Task Tracker / GitHub                                                                                             | Completed On |
+| :------- | :------------------------------------------------------------------------------ | :------------ | :--------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- | :----------- |
+| `BOW-00` | Workspace & AI-Driven Docs Setup                                                | Repo-wide     | —                                                          | [00-workspace-foundation.md](bow/00-workspace-foundation.md)                                                      | 2026-12-04   |
+| `BOW-01` | Mobile App Architecture, Scaffold & First Sideload                              | `apps/mobile` | —                                                          | [01-mobile-app-architecture-and-scaffold.md](../apps/mobile/docs/bow/01-mobile-app-architecture-and-scaffold.md) | 2026-12-05   |
+| `BOW-07` | Decouple App Invites & Peer-to-Peer Module Sharing                              | `apps/mobile` | —                                                          | [07-decouple-invites-and-module-sharing.md](../apps/mobile/docs/bow/07-decouple-invites-and-module-sharing.md)   | 2026-12-06   |
+| `BOW-08` | Native Android Capabilities Foundation (SMS Reader, Notifications & Biometrics) | `apps/mobile` | —                                                          | [08-native-sms-notifications-foundation.md](../apps/mobile/docs/bow/08-native-sms-notifications-foundation.md)   | 2026-12-06   |
+| `BOW-02` | Expense Tracker + Shared SMS Review Queue (Phase 1 Module)                      | `apps/mobile` | [02-expenses.md](../apps/mobile/docs/specs/02-expenses.md) | [02-expenses.md](../apps/mobile/docs/bow/02-expenses.md)                                                          | 2026-12-07   |
+| `BOW-06` | Biometric & Device PIN App Lock (Local Unlock Gate)                             | `apps/mobile` | —                                                          | [06-biometric-and-pin-app-lock.md](../apps/mobile/docs/bow/06-biometric-and-pin-app-lock.md)                     | 2026-12-07   |
 
 ## Status & Priority Legend
 

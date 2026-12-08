@@ -1,0 +1,46 @@
+name: Story / Enhancement
+description: Log a PR-sized user story, UX improvement, or idea (under a Feature or Module Epic)
+title: "[Story] "
+labels: ["type:story"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use **Story** for a focused deliverable under an active `BOW-NN` Feature, or a future enhancement logged under a Module Epic.
+        ⚠️ **Public Repo Reminder:** Never include personal emails, card/account numbers, real amounts, or raw bank SMS.
+
+  - type: input
+    id: parent
+    attributes:
+      label: Parent Feature or Module Epic (Optional)
+      description: Issue number to link as parent (e.g., #15 for BOW-09 or #9 for Expense Tracker)
+      placeholder: "#9"
+    validations:
+      required: false
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: User Story / Motivation
+      description: What do you want to achieve and why?
+      placeholder: As a user, I want ... so that ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      placeholder: |
+        - [ ] Behavior 1
+        - [ ] Behavior 2
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public Repository Safety
+      options:
+        - label: Confirmed no personal emails, account/card digits, or real financial SMS are included.
+          required: true
