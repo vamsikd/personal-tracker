@@ -1,9 +1,9 @@
-ame: EAS Preview APK Build
+name: EAS Preview APK Build
 
 on:
   push:
     tags:
-      - 'v*.*.*'
+      - "v*.*.*"
 
 concurrency:
   group: eas-build-${{ github.ref }}
@@ -27,20 +27,25 @@ jobs:
           curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz -C /usr/local/bin gitleaks
           gitleaks version
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "26"
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+          cache: "pnpm"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run verification checks before triggering EAS
+      - name: Run pnpm verify
+        run: pnpm verify
+
+      - name: Run Firestore security rules tests (emulator)
+        shell: bash
         run: |
-          pnpm verify
+          npm install -g firebase-tools
           pnpm --filter mobile test:rules
 
       - name: Setup Expo / EAS CLI
@@ -53,4 +58,3 @@ jobs:
         run: |
           cd apps/mobile
           eas build --platform android --profile preview --non-interactive
-Comm
