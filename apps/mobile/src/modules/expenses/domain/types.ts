@@ -72,6 +72,11 @@ export const CATEGORY_ICON_KEYS = [
   'gift',
   'credit-card',
   'users',
+  'shirt',
+  'wrench',
+  'heart-handshake',
+  'shield-plus',
+  'repeat',
 ] as const;
 export type CategoryIconKey = (typeof CATEGORY_ICON_KEYS)[number];
 

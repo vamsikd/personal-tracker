@@ -45,6 +45,10 @@ export const DEFAULT_EXPENSE_CATEGORIES: readonly DefaultCategorySeed[] = [
   { id: 'cat_entertainment', name: 'Entertainment', kind: 'expense', icon: 'film', colorToken: 'cyan' },
   { id: 'cat_travel', name: 'Travel', kind: 'expense', icon: 'plane', colorToken: 'teal' },
   { id: 'cat_education', name: 'Education', kind: 'expense', icon: 'graduation-cap', colorToken: 'blue' },
+  { id: 'cat_clothing', name: 'Clothing', kind: 'expense', icon: 'shirt', colorToken: 'violet' },
+  { id: 'cat_service', name: 'Service', kind: 'expense', icon: 'wrench', colorToken: 'amber' },
+  { id: 'cat_donation', name: 'Donation', kind: 'expense', icon: 'heart-handshake', colorToken: 'teal' },
+  { id: 'cat_health_insurance', name: 'Health Insurance', kind: 'expense', icon: 'shield-plus', colorToken: 'emerald' },
   {
     id: ONE_TIME_CATEGORY_ID,
     name: 'One-Time',
@@ -70,14 +74,16 @@ export const DEFAULT_INVESTMENT_CATEGORIES: readonly DefaultCategorySeed[] = [
   { id: 'cat_inv_mutual_funds', name: 'Mutual Funds', kind: 'investment', icon: 'trending-up', colorToken: 'emerald' },
   { id: 'cat_inv_equity', name: 'Equity', kind: 'investment', icon: 'landmark', colorToken: 'blue' },
   { id: 'cat_inv_gold', name: 'Gold', kind: 'investment', icon: 'sparkles', colorToken: 'amber' },
-  { id: 'cat_inv_other', name: 'Other Investments', kind: 'investment', icon: 'wallet', colorToken: 'indigo' },
+  { id: 'cat_inv_debt', name: 'Debt', kind: 'investment', icon: 'briefcase', colorToken: 'teal' },
+  { id: 'cat_inv_property', name: 'Property', kind: 'investment', icon: 'home', colorToken: 'indigo' },
+  { id: 'cat_inv_other', name: 'Other', kind: 'investment', icon: 'tag', colorToken: 'slate' },
 ] as const;
 
 export const DEFAULT_TRANSFER_CATEGORIES: readonly DefaultCategorySeed[] = [
   { id: 'cat_transfer', name: 'Transfer', kind: 'transfer', icon: 'arrow-left-right', colorToken: 'slate' },
-  { id: 'cat_cc_payment', name: 'Card Bill Payment', kind: 'transfer', icon: 'credit-card', colorToken: 'indigo' },
-  // Legacy transfer-bucket investment category kept resolvable for historical transactions, hidden from new pickers.
-  { id: 'cat_investment', name: 'Investments', kind: 'transfer', icon: 'trending-up', colorToken: 'emerald', defaultActive: false },
+  { id: 'cat_self_transfer', name: 'Self Transfer', kind: 'transfer', icon: 'repeat', colorToken: 'blue' },
+  { id: 'cat_cc_payment', name: 'Credit Card Bill', kind: 'transfer', icon: 'credit-card', colorToken: 'indigo' },
+  { id: 'cat_transfer_other', name: 'Other', kind: 'transfer', icon: 'tag', colorToken: 'slate' },
   { id: 'cat_ignored', name: 'Non-Expense', kind: 'transfer', icon: 'tag', colorToken: 'slate' },
 ] as const;
 
@@ -130,7 +136,7 @@ export function mergeWithDefaultCategories(
     byId.set(def.id, def);
   }
   for (const item of stored) {
-    if (item.deletedAt === null) {
+    if (item.deletedAt === null && item.id !== 'cat_investment') {
       // Migrate legacy persisted `cat_transfer` overrides that previously used `kind: 'expense'`.
       const normalized =
         item.id === 'cat_transfer' && item.kind === 'expense'
@@ -274,7 +280,8 @@ export const KEYWORD_CATEGORY_RULES: readonly {
   { keywords: ['dividend'], categoryId: 'cat_dividends' },
   { keywords: ['interest credit', 'fd interest', 'savings interest'], categoryId: 'cat_interest' },
   { keywords: ['refund', 'cashback', 'reversal'], categoryId: 'cat_refund' },
-  { keywords: ['self transfer', 'transfer to', 'family transfer'], categoryId: 'cat_transfer' },
+  { keywords: ['self transfer'], categoryId: 'cat_self_transfer' },
+  { keywords: ['transfer to', 'family transfer'], categoryId: 'cat_transfer' },
 ];
 
 /**

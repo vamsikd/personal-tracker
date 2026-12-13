@@ -8,11 +8,15 @@ import {
   Fuel,
   Gift,
   GraduationCap,
+  HeartHandshake,
   HeartPulse,
   Home,
   Landmark,
   Plane,
+  Repeat,
   RotateCcw,
+  ShieldPlus,
+  Shirt,
   ShoppingBag,
   ShoppingCart,
   Smartphone,
@@ -22,6 +26,7 @@ import {
   Users,
   Utensils,
   Wallet,
+  Wrench,
   Zap,
 } from 'lucide-react-native';
 import React from 'react';
@@ -62,6 +67,11 @@ export const CATEGORY_ICON_MAP: Record<CategoryIconKey, CategoryLucideIcon> = {
   gift: Gift,
   'credit-card': CreditCard,
   users: Users,
+  shirt: Shirt,
+  wrench: Wrench,
+  'heart-handshake': HeartHandshake,
+  'shield-plus': ShieldPlus,
+  repeat: Repeat,
 };
 
 interface CategoryVisualSwatch {

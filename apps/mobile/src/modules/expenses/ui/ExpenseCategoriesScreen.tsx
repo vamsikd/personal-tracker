@@ -70,12 +70,18 @@ export function ExpenseCategoriesScreen() {
         ? 'wallet'
         : activeKind === 'investment'
           ? 'trending-up'
-          : activeKind === 'transfer'
+          : activeKind === 'transfer' || activeKind === 'advance'
             ? 'arrow-left-right'
             : 'tag',
     );
     setColorInput(
-      activeKind === 'transfer' ? 'slate' : activeKind === 'investment' ? 'emerald' : 'blue',
+      activeKind === 'transfer'
+        ? 'slate'
+        : activeKind === 'investment'
+          ? 'emerald'
+          : activeKind === 'advance'
+            ? 'amber'
+            : 'blue',
     );
     setFormError(null);
     setModalOpen(true);
@@ -132,7 +138,7 @@ export function ExpenseCategoriesScreen() {
       icon: iconInput,
       colorToken: colorInput,
       isActive: editing?.isActive ?? true,
-      isDefault: editing?.isDefault,
+      ...(editing?.isDefault !== undefined ? { isDefault: editing.isDefault } : {}),
       ...(targetKind === 'expense' ? { subcategories: mergedSubs } : {}),
       createdByUid: editing?.createdByUid === 'system' ? userUid : (editing?.createdByUid ?? userUid),
       createdAt: editing?.createdAt ?? nowIso,

@@ -84,7 +84,7 @@ export function SmsDraftReviewRow({
       (item.type === 'income'
         ? 'Other Income'
         : isInvestment
-          ? 'Other Investments'
+          ? 'Other'
           : 'Other');
   const metadataLine = `${resolvedCategoryLabel} · ${sourceLabel}`;
   const dateTimeLabel = formatDisplayDateTime(item.dateIso, item.receivedAtIso);

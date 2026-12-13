@@ -318,7 +318,9 @@ describe('expense analytics & schema', () => {
     expect(ADVANCE_OTHER_CATEGORY_ID).toBe('cat_adv_other');
 
     expect(resolveExpenseTypeForCategory('expense', 'cat_transfer', 'transfer')).toBe('transfer');
-    expect(resolveExpenseTypeForCategory('expense', 'cat_investment', 'transfer')).toBe('transfer');
+    expect(resolveExpenseTypeForCategory('expense', 'cat_self_transfer', 'transfer')).toBe(
+      'transfer',
+    );
     expect(resolveExpenseTypeForCategory('expense', 'cat_adv_loan', 'advance')).toBe('advance');
     expect(resolveExpenseTypeForCategory('advance', 'cat_groceries', 'expense')).toBe('expense');
     expect(resolveExpenseTypeForCategory('transfer', 'cat_groceries', 'expense')).toBe('expense');
@@ -410,24 +412,64 @@ describe('expense analytics & schema', () => {
     expect(cardSpend?.amountPaise).toBe(50_000);
   });
 
-  it('seeds 4 investment categories idempotently, retires legacy cat_investment, and excludes investments from expenses & budget warnings', () => {
-    const mergedOnce = mergeWithDefaultCategories([], 'u1');
+  it('seeds 4 investment categories idempotently, removes cat_investment, adds Self Transfer & new expense defaults, and excludes investments from expenses & budget warnings', () => {
+    const legacyTransferInvestment = {
+      id: 'cat_investment',
+      name: 'Self Transfer Legacy',
+      kind: 'transfer' as const,
+      icon: 'trending-up' as const,
+      colorToken: 'emerald' as const,
+      isActive: true,
+      createdByUid: 'u1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+    };
+    const mergedOnce = mergeWithDefaultCategories([legacyTransferInvestment], 'u1');
     const mergedTwice = mergeWithDefaultCategories(mergedOnce, 'u1');
 
     const invCats = mergedTwice.filter((c) => c.kind === 'investment' && c.isActive);
     expect(invCats.map((c) => c.name).sort()).toEqual([
+      'Debt',
       'Equity',
       'Gold',
       'Mutual Funds',
-      'Other Investments',
+      'Other',
+      'Property',
     ]);
     // No duplicates on repeated merges
-    expect(invCats).toHaveLength(4);
+    expect(invCats).toHaveLength(6);
 
-    // Legacy transfer cat_investment remains resolvable for historical data, inactive for new pickers
-    const legacyInv = mergedTwice.find((c) => c.id === 'cat_investment');
-    expect(legacyInv?.kind).toBe('transfer');
-    expect(legacyInv?.isActive).toBe(false);
+    // Legacy transfer cat_investment is removed even if present in stored overrides
+    expect(mergedTwice.find((c) => c.id === 'cat_investment')).toBeUndefined();
+
+    // Self Transfer replaces it under Transfer with repeat icon
+    const selfTransfer = mergedTwice.find((c) => c.id === 'cat_self_transfer');
+    expect(selfTransfer).toMatchObject({
+      name: 'Self Transfer',
+      kind: 'transfer',
+      icon: 'repeat',
+      isActive: true,
+    });
+    expect(mergedTwice.find((c) => c.id === 'cat_cc_payment')).toMatchObject({
+      name: 'Credit Card Bill',
+      kind: 'transfer',
+      isActive: true,
+    });
+    expect(mergedTwice.find((c) => c.id === 'cat_transfer_other')).toMatchObject({
+      name: 'Other',
+      kind: 'transfer',
+      isActive: true,
+    });
+
+    // Requested Expense categories are seeded as active defaults
+    const expenseNames = mergedTwice
+      .filter((c) => c.kind === 'expense' && c.isActive)
+      .map((c) => c.name);
+    expect(expenseNames).toEqual(
+      expect.arrayContaining(['Clothing', 'Service', 'Donation', 'Health Insurance']),
+    );
 
     expect(categoryKindForExpenseType('investment')).toBe('investment');
     expect(resolveExpenseTypeForCategory('expense', 'cat_inv_mutual_funds', 'investment')).toBe(
