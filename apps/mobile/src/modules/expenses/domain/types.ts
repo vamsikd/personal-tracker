@@ -45,7 +45,7 @@ export type PaymentSourceType = (typeof PAYMENT_SOURCE_TYPES)[number];
 export const ENTRY_METHODS = ['manual', 'sms_auto', 'sms_paste'] as const;
 export type EntryMethod = (typeof ENTRY_METHODS)[number];
 
-export const CATEGORY_KINDS = ['expense', 'income', 'transfer'] as const;
+export const CATEGORY_KINDS = ['expense', 'income', 'investment', 'transfer'] as const;
 export type CategoryKind = (typeof CATEGORY_KINDS)[number];
 
 export const CATEGORY_ICON_KEYS = [
@@ -277,6 +277,7 @@ export interface MerchantAlias extends BaseEntity {
 
 export interface BudgetConfig extends BaseEntity {
   monthlyLimitPaise: number | null;
+  monthlyInvestmentTargetPaise?: number | null;
   warningThresholdPct: number;
   categoryLimits: Record<string, number>;
 }
@@ -501,6 +502,7 @@ export const merchantAliasSchema = baseEntitySchema.extend({
 
 export const budgetConfigSchema = baseEntitySchema.extend({
   monthlyLimitPaise: z.number().int().positive().nullable(),
+  monthlyInvestmentTargetPaise: z.number().int().positive().nullable().optional(),
   warningThresholdPct: z.number().int().min(50).max(99),
   categoryLimits: z.record(z.string().min(1), z.number().int().positive()),
 });

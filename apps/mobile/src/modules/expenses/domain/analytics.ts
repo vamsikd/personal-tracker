@@ -74,10 +74,13 @@ export interface MonthlySummary {
   totalRefundPaise: number;
   netExpensePaise: number;
   totalIncomePaise: number;
+  totalInvestmentPaise: number;
+  writtenOffPaise: number;
   totalTransferPaise: number;
   savingsPaise: number;
   transactionCount: number;
   monthlyLimitPaise: number | null;
+  monthlyInvestmentTargetPaise: number | null;
   remainingBudgetPaise: number | null;
   budgetUtilizationPct: number | null;
   budgetStatus: BudgetStatus;
@@ -160,10 +163,16 @@ export function computeMonthDeltaPct(currentPaise: number, previousPaise: number
   return Math.round(((currentPaise - previousPaise) / previousPaise) * 100);
 }
 
+export interface MonthlySummaryOptions {
+  allTransactions?: readonly Expense[];
+  selectedMonthKey?: string;
+}
+
 export function computeMonthlySummary(
   expenses: readonly Expense[],
   budgetConfig: BudgetConfig | null,
   categories: readonly ExpenseCategory[],
+  options?: MonthlySummaryOptions,
 ): MonthlySummary {
   const active = expenses.filter((item) => item.deletedAt === null);
   const categoryById = new Map(categories.map((cat) => [cat.id, cat]));
@@ -172,6 +181,7 @@ export function computeMonthlySummary(
   let grossExpensePaise = 0;
   let totalRefundPaise = 0;
   let totalIncomePaise = 0;
+  let totalInvestmentPaise = 0;
   let totalTransferPaise = 0;
 
   const catSpendMap = new Map<string, { name: string; amountPaise: number; count: number }>();
@@ -215,15 +225,39 @@ export function computeMonthlySummary(
       });
     } else if (item.type === 'income') {
       totalIncomePaise += item.amountPaise;
+    } else if (item.type === 'investment') {
+      totalInvestmentPaise += item.amountPaise;
     } else if (item.type === 'transfer') {
       totalTransferPaise += item.amountPaise;
     }
   }
 
+  let writtenOffPaise = 0;
+  const writeOffSource = options?.allTransactions
+    ? options.allTransactions.filter((item) => item.deletedAt === null)
+    : active;
+  for (const item of writeOffSource) {
+    if (item.type !== 'expense' && item.type !== 'advance') {
+      continue;
+    }
+    const amt = item.receivable?.writtenOffAmountPaise ?? 0;
+    if (amt <= 0) {
+      continue;
+    }
+    if (options?.selectedMonthKey) {
+      if (item.receivable?.writtenOffAt?.startsWith(options.selectedMonthKey)) {
+        writtenOffPaise += amt;
+      }
+    } else {
+      writtenOffPaise += amt;
+    }
+  }
+
   const netExpensePaise = Math.max(0, grossExpensePaise - totalRefundPaise);
-  const savingsPaise = totalIncomePaise - netExpensePaise;
+  const savingsPaise = totalIncomePaise - netExpensePaise - totalInvestmentPaise - writtenOffPaise;
 
   const monthlyLimitPaise = budgetConfig?.monthlyLimitPaise ?? null;
+  const monthlyInvestmentTargetPaise = budgetConfig?.monthlyInvestmentTargetPaise ?? null;
   const remainingBudgetPaise =
     monthlyLimitPaise !== null ? monthlyLimitPaise - netExpensePaise : null;
   const budgetUtilizationPct =
@@ -327,10 +361,13 @@ export function computeMonthlySummary(
     totalRefundPaise,
     netExpensePaise,
     totalIncomePaise,
+    totalInvestmentPaise,
+    writtenOffPaise,
     totalTransferPaise,
     savingsPaise,
     transactionCount: active.length,
     monthlyLimitPaise,
+    monthlyInvestmentTargetPaise,
     remainingBudgetPaise,
     budgetUtilizationPct,
     budgetStatus,
@@ -415,7 +452,7 @@ export function groupExpensesByDate(expenses: readonly Expense[]): DateGroupedEx
       );
       let netFlowPaise = 0;
       for (const item of sortedItems) {
-        if (item.type === 'expense') {
+        if (item.type === 'expense' || item.type === 'investment') {
           netFlowPaise -= item.amountPaise;
         } else if (item.type === 'income' || item.type === 'refund') {
           netFlowPaise += item.amountPaise;

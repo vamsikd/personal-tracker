@@ -16,6 +16,7 @@ export interface DefaultCategorySeed {
   kind: CategoryKind;
   icon: CategoryIconKey;
   colorToken: CategoryColorToken;
+  defaultActive?: boolean;
 }
 
 export const DEFAULT_EXPENSE_CATEGORIES: readonly DefaultCategorySeed[] = [
@@ -43,25 +44,34 @@ export const DEFAULT_INCOME_CATEGORIES: readonly DefaultCategorySeed[] = [
   { id: 'cat_other_income', name: 'Other Income', kind: 'income', icon: 'wallet', colorToken: 'slate' },
 ] as const;
 
+export const DEFAULT_INVESTMENT_CATEGORIES: readonly DefaultCategorySeed[] = [
+  { id: 'cat_inv_mutual_funds', name: 'Mutual Funds', kind: 'investment', icon: 'trending-up', colorToken: 'emerald' },
+  { id: 'cat_inv_equity', name: 'Equity', kind: 'investment', icon: 'landmark', colorToken: 'blue' },
+  { id: 'cat_inv_gold', name: 'Gold', kind: 'investment', icon: 'sparkles', colorToken: 'amber' },
+  { id: 'cat_inv_other', name: 'Other Investments', kind: 'investment', icon: 'wallet', colorToken: 'indigo' },
+] as const;
+
 export const DEFAULT_TRANSFER_CATEGORIES: readonly DefaultCategorySeed[] = [
   { id: 'cat_transfer', name: 'Transfer', kind: 'transfer', icon: 'arrow-left-right', colorToken: 'slate' },
   { id: 'cat_cc_payment', name: 'Card Bill Payment', kind: 'transfer', icon: 'credit-card', colorToken: 'indigo' },
-  { id: 'cat_investment', name: 'Investments', kind: 'transfer', icon: 'trending-up', colorToken: 'emerald' },
+  // Legacy transfer-bucket investment category kept resolvable for historical transactions, hidden from new pickers.
+  { id: 'cat_investment', name: 'Investments', kind: 'transfer', icon: 'trending-up', colorToken: 'emerald', defaultActive: false },
   { id: 'cat_ignored', name: 'Non-Expense', kind: 'transfer', icon: 'tag', colorToken: 'slate' },
 ] as const;
 
 export const ALL_DEFAULT_CATEGORIES: readonly DefaultCategorySeed[] = [
   ...DEFAULT_EXPENSE_CATEGORIES,
   ...DEFAULT_INCOME_CATEGORIES,
+  ...DEFAULT_INVESTMENT_CATEGORIES,
   ...DEFAULT_TRANSFER_CATEGORIES,
 ];
 
 const EPOCH_ISO = '2026-01-01T00:00:00.000Z';
 
 export function buildDefaultCategories(ownerUid = 'system'): ExpenseCategory[] {
-  return ALL_DEFAULT_CATEGORIES.map((seed) => ({
+  return ALL_DEFAULT_CATEGORIES.map(({ defaultActive, ...seed }) => ({
     ...seed,
-    isActive: true,
+    isActive: defaultActive ?? true,
     isDefault: true,
     createdByUid: ownerUid,
     createdAt: EPOCH_ISO,
@@ -241,6 +251,9 @@ export function categoryKindForExpenseType(type: ExpenseType): CategoryKind {
   if (type === 'income') {
     return 'income';
   }
+  if (type === 'investment') {
+    return 'investment';
+  }
   if (type === 'transfer') {
     return 'transfer';
   }
@@ -248,9 +261,10 @@ export function categoryKindForExpenseType(type: ExpenseType): CategoryKind {
 }
 
 /**
- * Keeps transaction `type` aligned when the user switches to or away from a Transfer category
- * (e.g., picking any `kind: 'transfer'` category marks the entry as `transfer`; picking an
- * `expense` or `income` category switches a `transfer` back to the matching cash-flow type).
+ * Keeps transaction `type` aligned when the user switches to or away from a Transfer or Investment
+ * category (e.g., picking a `transfer` category marks the entry as `transfer`; picking an
+ * `investment` category marks it as `investment`; picking an `expense` or `income` category
+ * switches back to the matching cash-flow type).
  */
 export function resolveExpenseTypeForCategory(
   currentType: ExpenseType,
@@ -260,7 +274,10 @@ export function resolveExpenseTypeForCategory(
   if (categoryKind === 'transfer' || categoryId === 'cat_transfer') {
     return 'transfer';
   }
-  if (currentType === 'transfer') {
+  if (categoryKind === 'investment') {
+    return 'investment';
+  }
+  if (currentType === 'transfer' || currentType === 'investment') {
     return categoryKind === 'income' ? 'income' : 'expense';
   }
   return currentType;
