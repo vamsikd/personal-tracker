@@ -8,6 +8,7 @@ import {
   type Expense,
   type ExpenseCategory,
   getExpenseTimestamp,
+  getTransactionAdvanceDirection,
   getTransactionTransferDirection,
   resolveTransactionAmountSign,
 } from '../domain';
@@ -18,6 +19,7 @@ export interface TransactionRowProps {
   expense: Expense;
   category?: ExpenseCategory;
   showDate?: boolean;
+  isMutedAdvance?: boolean;
   onPress?: () => void;
 }
 
@@ -25,15 +27,28 @@ export function TransactionRow({
   expense,
   category,
   showDate = false,
+  isMutedAdvance = false,
   onPress,
 }: TransactionRowProps) {
-  const title = expense.merchant?.trim() || expense.notes?.trim() || expense.categoryName;
+  const isAdvanceGiven = expense.type === 'advance' && expense.advanceDirection === 'given';
+  const isAdvanceReceived = expense.type === 'advance' && expense.advanceDirection === 'received';
+  const isAdvance = expense.type === 'advance';
+  const isSettledAdvance =
+    isAdvance && (isMutedAdvance || (isAdvanceGiven && expense.receivable?.status === 'settled'));
+
+  const title = isAdvance
+    ? expense.receivable?.counterpartyName ||
+      expense.merchant?.trim() ||
+      expense.notes?.trim() ||
+      'Advance'
+    : expense.merchant?.trim() || expense.notes?.trim() || expense.categoryName;
   const sourceLabel = expense.paymentSourceName || 'Other';
   const categoryLabel = category?.name ?? expense.categoryName;
   const subtitle = `${categoryLabel} · ${sourceLabel}`;
 
-  const isIncoming = expense.type === 'income' || expense.type === 'refund';
+  const isIncoming = expense.type === 'income' || expense.type === 'refund' || isAdvanceReceived;
   const isTransfer = expense.type === 'transfer';
+  const isMutedRow = isTransfer || isSettledAdvance;
   const isInvestment = expense.type === 'investment';
   const expenseTimestamp = getExpenseTimestamp(expense);
   const timeLabel = formatDisplayTime(expenseTimestamp);
@@ -47,8 +62,8 @@ export function TransactionRow({
   const content = (
     <View className="min-h-[54px] flex-row items-center gap-3 py-2">
       <CategoryBadge
-        icon={category?.icon ?? 'tag'}
-        colorToken={category?.colorToken ?? 'blue'}
+        icon={category?.icon ?? (isAdvance ? 'arrow-left-right' : 'tag')}
+        colorToken={category?.colorToken ?? (isAdvance ? 'amber' : 'blue')}
         size="md"
       />
       <View className="flex-1 gap-0.5">
@@ -56,7 +71,7 @@ export function TransactionRow({
           variant="body"
           numberOfLines={1}
           className={
-            isTransfer ? 'font-medium uppercase text-muted-foreground' : 'font-medium uppercase'
+            isMutedRow ? 'font-medium uppercase text-muted-foreground' : 'font-medium uppercase'
           }
         >
           {title}
@@ -68,8 +83,20 @@ export function TransactionRow({
       <View className="items-end gap-0.5">
         <AmountText
           paise={expense.amountPaise}
-          sign={resolveTransactionAmountSign(expense.type, getTransactionTransferDirection(expense))}
-          tone={isIncoming ? 'income' : isTransfer ? 'muted' : isInvestment ? 'default' : 'expense'}
+          sign={resolveTransactionAmountSign(
+            expense.type,
+            getTransactionTransferDirection(expense),
+            getTransactionAdvanceDirection(expense),
+          )}
+          tone={
+            isMutedRow
+              ? 'muted'
+              : isIncoming
+                ? 'income'
+                : isInvestment
+                  ? 'default'
+                  : 'expense'
+          }
         />
         {secondaryRightLabel ? (
           <Text variant="caption" tabular>

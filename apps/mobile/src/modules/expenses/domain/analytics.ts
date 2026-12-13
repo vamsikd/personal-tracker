@@ -255,14 +255,6 @@ export function computeMonthlySummary(
           count: (catEntry?.count ?? 0) + 1,
         });
 
-        const sourceKey = item.paymentSourceId ?? 'src_other';
-        const sourceEntry = sourceSpendMap.get(sourceKey);
-        sourceSpendMap.set(sourceKey, {
-          name: item.paymentSourceName,
-          amountPaise: (sourceEntry?.amountPaise ?? 0) + personalSharePaise,
-          count: (sourceEntry?.count ?? 0) + 1,
-        });
-
         const merchantLabel =
           item.merchant?.trim() || item.notes?.trim() || resolvedCatName;
         const merchantEntry = merchantSpendMap.get(merchantLabel);
@@ -271,6 +263,15 @@ export function computeMonthlySummary(
           count: (merchantEntry?.count ?? 0) + 1,
         });
       }
+
+      // Attribute full outflow to Payment Sources (including counterparty share) so card/bank totals match statements.
+      const sourceKey = item.paymentSourceId ?? 'src_other';
+      const sourceEntry = sourceSpendMap.get(sourceKey);
+      sourceSpendMap.set(sourceKey, {
+        name: item.paymentSourceName,
+        amountPaise: (sourceEntry?.amountPaise ?? 0) + item.amountPaise,
+        count: (sourceEntry?.count ?? 0) + 1,
+      });
     } else if (item.type === 'refund') {
       if (item.linkedTransactionId) {
         continue;
@@ -292,6 +293,14 @@ export function computeMonthlySummary(
       totalInvestmentPaise += item.amountPaise;
     } else if (item.type === 'transfer') {
       totalTransferPaise += item.amountPaise;
+    } else if (item.type === 'advance' && item.advanceDirection === 'given') {
+      const sourceKey = item.paymentSourceId ?? 'src_other';
+      const sourceEntry = sourceSpendMap.get(sourceKey);
+      sourceSpendMap.set(sourceKey, {
+        name: item.paymentSourceName,
+        amountPaise: (sourceEntry?.amountPaise ?? 0) + item.amountPaise,
+        count: (sourceEntry?.count ?? 0) + 1,
+      });
     }
   }
 
@@ -411,13 +420,19 @@ export function computeMonthlySummary(
     })
     .sort((a, b) => b.amountPaise - a.amountPaise);
 
+  const totalSourceOutflowPaise = Array.from(sourceSpendMap.values()).reduce(
+    (sum, item) => sum + item.amountPaise,
+    0,
+  );
   const paymentSourceBreakdown: PaymentSourceBreakdownItem[] = Array.from(sourceSpendMap.entries())
     .map(([paymentSourceId, data]) => ({
       paymentSourceId,
       paymentSourceName: data.name,
       amountPaise: data.amountPaise,
       sharePct:
-        grossExpensePaise > 0 ? Math.round((data.amountPaise / grossExpensePaise) * 100) : 0,
+        totalSourceOutflowPaise > 0
+          ? Math.round((data.amountPaise / totalSourceOutflowPaise) * 100)
+          : 0,
       transactionCount: data.count,
     }))
     .sort((a, b) => b.amountPaise - a.amountPaise);

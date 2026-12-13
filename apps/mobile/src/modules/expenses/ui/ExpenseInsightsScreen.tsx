@@ -280,13 +280,20 @@ export function ExpenseInsightsScreen() {
     [selectedSourceId, summary.paymentSourceBreakdown],
   );
 
+  const totalSourceOutflowPaise = useMemo(
+    () => summary.paymentSourceBreakdown.reduce((sum, src) => sum + src.amountPaise, 0),
+    [summary.paymentSourceBreakdown],
+  );
+
   const selectedSourceTransactions = useMemo(
     () =>
       selectedSourceId
         ? currentMonthExpenses
             .filter(
               (item) =>
-                item.type === 'expense' && (item.paymentSourceId ?? 'src_other') === selectedSourceId,
+                (item.type === 'expense' ||
+                  (item.type === 'advance' && item.advanceDirection === 'given')) &&
+                (item.paymentSourceId ?? 'src_other') === selectedSourceId,
             )
             .sort(compareExpensesByRecency)
         : [],
@@ -941,7 +948,7 @@ export function ExpenseInsightsScreen() {
                           title={selectedSourceSummary.paymentSourceName}
                           amountPaise={selectedSourceSummary.amountPaise}
                           percentage={selectedSourceSummary.sharePct}
-                          denominatorPaise={summary.grossExpensePaise}
+                          denominatorPaise={totalSourceOutflowPaise}
                           barColor={palette.primary}
                         />
                       );
@@ -984,7 +991,7 @@ export function ExpenseInsightsScreen() {
                                   transactionCount={src.transactionCount}
                                   amountPaise={src.amountPaise}
                                   percentage={src.sharePct}
-                                  denominatorPaise={summary.grossExpensePaise}
+                                  denominatorPaise={totalSourceOutflowPaise}
                                   barColor={palette.primary}
                                   onPress={() => setSelectedSourceId(src.paymentSourceId)}
                                 />

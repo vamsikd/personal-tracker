@@ -304,5 +304,161 @@ export function runExpensesRepositoryContractTests(
         expect(await repo.listDismissedSmsHashes(otherOwnerUid)).toEqual([]);
       }
     });
+
+    it('atomically syncs linked Advance settlements, enforces guards, recalculates on edit/delete, and supports write-offs', async () => {
+      const advA = buildExpense(ownerUid, {
+        id: 'adv-a',
+        type: 'advance',
+        advanceDirection: 'given',
+        amountPaise: 300_000, // ₹3,000
+        categoryId: 'cat_advance',
+        categoryName: 'Advance',
+        receivable: {
+          counterpartyName: 'Aarav',
+          expectedAmountPaise: 300_000,
+          receivedAmountPaise: 0,
+          writtenOffAmountPaise: 0,
+          status: 'pending',
+        },
+      });
+      const advB = buildExpense(ownerUid, {
+        id: 'adv-b',
+        type: 'advance',
+        advanceDirection: 'given',
+        amountPaise: 200_000, // ₹2,000
+        categoryId: 'cat_advance',
+        categoryName: 'Advance',
+        receivable: {
+          counterpartyName: 'Neha',
+          expectedAmountPaise: 200_000,
+          receivedAmountPaise: 0,
+          writtenOffAmountPaise: 0,
+          status: 'pending',
+        },
+      });
+      await repo.createExpense(ownerUid, advA);
+      await repo.createExpense(ownerUid, advB);
+
+      // Link partial repayment -> advA flips to partial
+      const ret1 = buildExpense(ownerUid, {
+        id: 'ret-1',
+        type: 'advance',
+        advanceDirection: 'received',
+        amountPaise: 100_000,
+        categoryId: 'cat_advance',
+        categoryName: 'Advance',
+        linkedTransactionId: 'adv-a',
+      });
+      await repo.createExpense(ownerUid, ret1);
+      expect((await repo.getExpenseById(ownerUid, 'adv-a'))?.type).toBe('advance');
+      const afterRet1 = await repo.getExpenseById(ownerUid, 'adv-a');
+      expect(afterRet1?.type === 'advance' && afterRet1.receivable).toMatchObject({
+        receivedAmountPaise: 100_000,
+        status: 'partial',
+      });
+
+      // Over-repayment guard blocks approving an SMS draft exceeding remaining ₹2,000
+      const hashOver = 'bbbbbbbbccccccccddddddddeeeeeeee';
+      await repo.upsertSmsDrafts(ownerUid, [
+        {
+          id: hashOver,
+          createdByUid: ownerUid,
+          createdAt: NOW,
+          updatedAt: NOW,
+          deletedAt: null,
+          schemaVersion: EXPENSE_SCHEMA_VERSION,
+          amountPaise: 250_000,
+          type: 'income',
+          categoryId: null,
+          categoryName: null,
+          merchant: 'Aarav',
+          notes: null,
+          transactionDate: '2026-12-06',
+          paymentSourceId: 'bank_1',
+          paymentSourceName: 'ICICI',
+          sourceType: 'bank_account',
+          cardLastFour: null,
+          entryMethod: 'sms_auto',
+          smsMessageHash: hashOver,
+          sourceSms: 'Credited Rs 2500',
+          sender: 'VM-ICICIB',
+          receivedAt: LATER,
+          rawCounterparty: 'Aarav',
+          accountSuffix: '1234',
+          transferDirectionLabel: null,
+        },
+      ]);
+      const overApproved = buildExpense(ownerUid, {
+        id: 'ret-over',
+        type: 'advance',
+        advanceDirection: 'received',
+        amountPaise: 250_000,
+        categoryId: 'cat_advance',
+        categoryName: 'Advance',
+        linkedTransactionId: 'adv-a',
+        entryMethod: 'sms_auto',
+        smsMessageHash: hashOver,
+      });
+      await expect(repo.approveSmsDraft(ownerUid, hashOver, overApproved)).rejects.toMatchObject({
+        kind: 'validation',
+      });
+
+      // Valid SMS draft approval atomically settles adv-a and clears the draft
+      const validApproved = buildExpense(ownerUid, {
+        ...overApproved,
+        id: 'ret-2',
+        amountPaise: 200_000,
+      });
+      await repo.approveSmsDraft(ownerUid, hashOver, validApproved);
+      const settledA = await repo.getExpenseById(ownerUid, 'adv-a');
+      expect(settledA?.type === 'advance' && settledA.receivable).toMatchObject({
+        receivedAmountPaise: 300_000,
+        status: 'settled',
+      });
+      expect(await repo.listSmsDrafts(ownerUid)).toEqual([]);
+
+      // Parent deletion blocked while linked children exist
+      await expect(repo.removeExpense(ownerUid, 'adv-a', LATER)).rejects.toMatchObject({
+        kind: 'validation',
+      });
+
+      // Re-linking ret-2 from adv-a -> adv-b updates both parents atomically
+      await repo.updateExpense(
+        ownerUid,
+        buildExpense(ownerUid, {
+          ...validApproved,
+          linkedTransactionId: 'adv-b',
+          updatedAt: LATER,
+        }),
+      );
+      const reopenedA = await repo.getExpenseById(ownerUid, 'adv-a');
+      expect(reopenedA?.type === 'advance' && reopenedA.receivable).toMatchObject({
+        receivedAmountPaise: 100_000,
+        status: 'partial',
+      });
+      const settledB = await repo.getExpenseById(ownerUid, 'adv-b');
+      expect(settledB?.type === 'advance' && settledB.receivable).toMatchObject({
+        receivedAmountPaise: 200_000,
+        status: 'settled',
+      });
+
+      // Deleting linked ret-2 reverts adv-b back to pending
+      await repo.removeExpense(ownerUid, 'ret-2', LATER);
+      const revertedB = await repo.getExpenseById(ownerUid, 'adv-b');
+      expect(revertedB?.type === 'advance' && revertedB.receivable).toMatchObject({
+        receivedAmountPaise: 0,
+        status: 'pending',
+      });
+
+      // Writing off remaining balance on adv-a records audit fields and settles it
+      const writtenOffA = await repo.writeOffReceivable(ownerUid, 'adv-a', ownerUid, LATER);
+      expect(writtenOffA.type === 'advance' && writtenOffA.receivable).toMatchObject({
+        receivedAmountPaise: 100_000,
+        writtenOffAmountPaise: 200_000,
+        writtenOffAt: LATER,
+        writtenOffByUid: ownerUid,
+        status: 'settled',
+      });
+    });
   });
 }

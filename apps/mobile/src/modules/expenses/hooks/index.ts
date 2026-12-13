@@ -15,6 +15,7 @@ export {
   useUpsertCategory,
   useUpsertMerchantAlias,
   useUpsertPaymentSource,
+  useWriteOffReceivable,
 } from './useExpensesData';
 export { useExpenseNotifications } from './useExpenseNotifications';
 export { useSmsReviewQueue } from './useSmsReviewQueue';

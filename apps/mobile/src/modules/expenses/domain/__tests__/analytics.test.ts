@@ -12,9 +12,11 @@ import {
   shiftMonthWindow,
 } from '../analytics';
 import {
+  ADVANCE_OTHER_CATEGORY_ID,
   buildBuiltInPaymentSources,
   buildDefaultCategories,
   categoryKindForExpenseType,
+  DEFAULT_ADVANCE_CATEGORIES,
   formatPaymentSourceTypeLabel,
   mergeWithBuiltInPaymentSources,
   mergeWithDefaultCategories,
@@ -306,9 +308,19 @@ describe('expense analytics & schema', () => {
     expect(categoryKindForExpenseType('income')).toBe('income');
     expect(categoryKindForExpenseType('refund')).toBe('expense');
     expect(categoryKindForExpenseType('transfer')).toBe('transfer');
+    expect(categoryKindForExpenseType('advance')).toBe('advance');
+    expect(DEFAULT_ADVANCE_CATEGORIES.map((c) => c.name)).toEqual([
+      'Loan',
+      'Adjustment',
+      'Other',
+      'Advance',
+    ]);
+    expect(ADVANCE_OTHER_CATEGORY_ID).toBe('cat_adv_other');
 
     expect(resolveExpenseTypeForCategory('expense', 'cat_transfer', 'transfer')).toBe('transfer');
     expect(resolveExpenseTypeForCategory('expense', 'cat_investment', 'transfer')).toBe('transfer');
+    expect(resolveExpenseTypeForCategory('expense', 'cat_adv_loan', 'advance')).toBe('advance');
+    expect(resolveExpenseTypeForCategory('advance', 'cat_groceries', 'expense')).toBe('expense');
     expect(resolveExpenseTypeForCategory('transfer', 'cat_groceries', 'expense')).toBe('expense');
     expect(resolveExpenseTypeForCategory('transfer', 'cat_salary', 'income')).toBe('income');
     expect(resolveExpenseTypeForCategory('income', 'cat_salary', 'income')).toBe('income');
@@ -1022,5 +1034,92 @@ describe('expense analytics & schema', () => {
       { subcategory: 'Trips', actualPaise: 300_000, sharePct: 67, transactionCount: 2 },
       { subcategory: 'Uncategorized', actualPaise: 150_000, sharePct: 33, transactionCount: 1 },
     ]);
+  });
+
+  it('keeps advances out of expenses/savings/budget while attributing full outflow to payment sources', () => {
+    const categories = mergeWithDefaultCategories([], 'u1');
+    const budget: BudgetConfig = {
+      id: 'budgets',
+      createdByUid: 'u1',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      monthlyLimitPaise: 500_000,
+      warningThresholdPct: 80,
+      categoryLimits: {
+        cat_food: 500_000,
+      },
+    };
+
+    const items: Expense[] = [
+      makeExpense({
+        id: 'sal_1',
+        type: 'income',
+        amountPaise: 1_000_000, // ₹10,000
+        categoryId: 'cat_salary',
+        categoryName: 'Salary',
+      }),
+      makeExpense({
+        id: 'shared_food',
+        type: 'expense',
+        amountPaise: 300_000, // ₹3,000 paid on card (₹1,000 personal + ₹2,000 friend share)
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        paymentSourceId: 'card_1',
+        paymentSourceName: 'HDFC Regalia',
+        receivable: {
+          counterpartyName: 'Friend',
+          expectedAmountPaise: 200_000,
+          receivedAmountPaise: 0,
+          writtenOffAmountPaise: 0,
+          status: 'pending',
+        },
+      }),
+      makeExpense({
+        id: 'adv_given',
+        type: 'advance',
+        advanceDirection: 'given',
+        amountPaise: 200_000, // ₹2,000 lent from bank account
+        categoryId: 'cat_advance',
+        categoryName: 'Advance',
+        paymentSourceId: 'bank_1',
+        paymentSourceName: 'ICICI Savings',
+        receivable: {
+          counterpartyName: 'Friend',
+          expectedAmountPaise: 200_000,
+          receivedAmountPaise: 0,
+          writtenOffAmountPaise: 0,
+          status: 'pending',
+        },
+      }),
+    ];
+
+    const summary = computeMonthlySummary(items, budget, categories);
+    // Personal expenses only = ₹1,000 (advances excluded)
+    expect(summary.netExpensePaise).toBe(100_000);
+    expect(summary.savingsPaise).toBe(900_000);
+    expect(summary.budgetUtilizationPct).toBe(20);
+
+    // Payment sources reflect full card charge (₹3,000) and full bank advance outflow (₹2,000)
+    expect(summary.paymentSourceBreakdown).toEqual([
+      {
+        paymentSourceId: 'card_1',
+        paymentSourceName: 'HDFC Regalia',
+        amountPaise: 300_000,
+        sharePct: 60,
+        transactionCount: 1,
+      },
+      {
+        paymentSourceId: 'bank_1',
+        paymentSourceName: 'ICICI Savings',
+        amountPaise: 200_000,
+        sharePct: 40,
+        transactionCount: 1,
+      },
+    ]);
+
+    expect(resolveTransactionAmountSign('advance', null, 'given')).toBe('minus');
+    expect(resolveTransactionAmountSign('advance', null, 'received')).toBe('plus');
   });
 });

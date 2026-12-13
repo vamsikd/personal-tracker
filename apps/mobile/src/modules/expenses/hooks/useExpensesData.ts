@@ -201,6 +201,7 @@ export function useCreateExpense() {
     mutationFn: (expense: Expense) => repositories.expenses.createExpense(spaceOwnerUid, expense),
     networkMode: 'offlineFirst',
     onSuccess: (created) => {
+      queryClient.setQueryData(expenseQueryKeys.detail(spaceOwnerUid, created.id), created);
       void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.all(spaceOwnerUid) });
       void notifyIfBudgetThresholdCrossed({
         spaceOwnerUid,
@@ -219,7 +220,8 @@ export function useUpdateExpense() {
   return useMutation({
     mutationFn: (expense: Expense) => repositories.expenses.updateExpense(spaceOwnerUid, expense),
     networkMode: 'offlineFirst',
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      queryClient.setQueryData(expenseQueryKeys.detail(spaceOwnerUid, updated.id), updated);
       void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.all(spaceOwnerUid) });
     },
   });
@@ -234,6 +236,26 @@ export function useRemoveExpense() {
       repositories.expenses.removeExpense(spaceOwnerUid, id, new Date().toISOString()),
     networkMode: 'offlineFirst',
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.all(spaceOwnerUid) });
+    },
+  });
+}
+
+export function useWriteOffReceivable() {
+  const queryClient = useQueryClient();
+  const { spaceOwnerUid, userUid } = useExpenseSpace();
+
+  return useMutation({
+    mutationFn: (parentId: string) =>
+      repositories.expenses.writeOffReceivable(
+        spaceOwnerUid,
+        parentId,
+        userUid,
+        new Date().toISOString(),
+      ),
+    networkMode: 'offlineFirst',
+    onSuccess: (updated) => {
+      queryClient.setQueryData(expenseQueryKeys.detail(spaceOwnerUid, updated.id), updated);
       void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.all(spaceOwnerUid) });
     },
   });

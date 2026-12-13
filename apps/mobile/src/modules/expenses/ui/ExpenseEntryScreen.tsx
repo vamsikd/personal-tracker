@@ -4,16 +4,21 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  Ban,
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   ClipboardPaste,
   Clock,
   Copy,
+  HandCoins,
+  Info,
   MessageSquareText,
   Pencil,
   RotateCcw,
+  Search,
   Sparkles,
   TrendingUp,
   X,
@@ -22,6 +27,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
+  LayoutAnimation,
   Platform,
   Pressable,
   ScrollView,
@@ -32,6 +38,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CardSkeleton, ConfirmDialog, ErrorBanner } from '@/components/feedback';
 import {
+  Badge,
   BottomSheet,
   Button,
   Card,
@@ -57,18 +64,29 @@ import {
 } from '@/core/utils';
 
 import {
+  ADVANCE_CATEGORY_ID,
+  ADVANCE_OTHER_CATEGORY_ID,
+  type AdvanceDirection,
   buildTransaction,
   categoryKindForExpenseType,
+  computeReceivableRemainingPaise,
+  deriveReceivableStatus,
   type EntryMethod,
   EXPENSE_SCHEMA_VERSION,
   EXPENSE_TYPES,
   type Expense,
   type ExpenseType,
+  extractRecentCounterparties,
+  filterReceivables,
   formatLocalDateIso,
+  getLinkedTransactionId,
+  getReceivableStatusPresentation,
   isOneTimeCategory,
+  isReceivableParentTransaction,
   normalizeAliasKey,
   type ParsedSmsTransaction,
   parseFinancialSms,
+  type ReceivableDetails,
   recognizeMerchantAndCategory,
   resolveExpenseTypeForCategory,
   type TransferDirection,
@@ -78,12 +96,14 @@ import {
   useExpenseById,
   useExpenseCategories,
   useExpenseSpace,
+  useExpensesRange,
   useMerchantAliases,
   usePaymentSources,
   useRemoveExpense,
   useSmsReviewQueue,
   useUpdateExpense,
   useUpsertMerchantAlias,
+  useWriteOffReceivable,
 } from '../hooks';
 
 import { BankBadge } from './BankBadge';
@@ -95,8 +115,8 @@ import { SmsDraftReviewRow } from './SmsDraftReviewRow';
 type EntryTabMode = 'manual' | 'paste';
 const ENTRY_TAB_ORDER: readonly EntryTabMode[] = ['manual', 'paste'];
 
-interface DraftPrefill {
-  draftHash: string;
+interface EntryPrefill {
+  draftHash: string | null;
   amount: string;
   type: ExpenseType;
   merchant: string;
@@ -105,6 +125,9 @@ interface DraftPrefill {
   date: string;
   receivedAt: string | null;
   transferDirection: TransferDirection | null;
+  advanceDirection: AdvanceDirection | null;
+  linkedTransactionId: string | null;
+  counterpartyName: string | null;
   paymentSourceId: string;
   cardLastFour: string | null;
   sourceSms: string;
@@ -159,6 +182,9 @@ export function ExpenseEntryScreen() {
     prefillDate?: string;
     prefillReceivedAt?: string;
     prefillTransferDirection?: string;
+    prefillAdvanceDirection?: string;
+    prefillLinkedTransactionId?: string;
+    prefillCounterparty?: string;
     prefillSourceId?: string;
     prefillLastFour?: string;
     prefillSourceSms?: string;
@@ -166,13 +192,20 @@ export function ExpenseEntryScreen() {
 
   const expenseId = firstParam(params.id);
   const initialMode: EntryTabMode = firstParam(params.mode) === 'paste' ? 'paste' : 'manual';
-  const draftHash = firstParam(params.draftHash);
+  const draftHash = firstParam(params.draftHash) ?? null;
+  const rawPrefillType = firstParam(params.prefillType);
+  const rawPrefillAdvanceDir = firstParam(params.prefillAdvanceDirection);
+  const rawPrefillLinkedId = firstParam(params.prefillLinkedTransactionId) ?? null;
+  const rawPrefillCounterparty = firstParam(params.prefillCounterparty) ?? null;
+  const hasPrefill = Boolean(
+    draftHash || rawPrefillType || rawPrefillAdvanceDir || rawPrefillLinkedId,
+  );
 
-  const prefill: DraftPrefill | null = draftHash
+  const prefill: EntryPrefill | null = hasPrefill
     ? {
         draftHash,
         amount: firstParam(params.prefillAmount) ?? '',
-        type: parseExpenseType(firstParam(params.prefillType)),
+        type: parseExpenseType(rawPrefillType),
         merchant: firstParam(params.prefillMerchant) ?? '',
         rawCounterparty: firstParam(params.prefillRawCounterparty) ?? null,
         categoryId: firstParam(params.prefillCategoryId) ?? null,
@@ -184,6 +217,14 @@ export function ExpenseEntryScreen() {
             : firstParam(params.prefillTransferDirection) === 'out'
               ? 'out'
               : null,
+        advanceDirection:
+          rawPrefillAdvanceDir === 'received'
+            ? 'received'
+            : rawPrefillAdvanceDir === 'given'
+              ? 'given'
+              : null,
+        linkedTransactionId: rawPrefillLinkedId,
+        counterpartyName: rawPrefillCounterparty,
         paymentSourceId: firstParam(params.prefillSourceId) ?? 'src_other',
         cardLastFour: firstParam(params.prefillLastFour) ?? null,
         sourceSms: firstParam(params.prefillSourceSms) ?? '',
@@ -204,7 +245,13 @@ export function ExpenseEntryScreen() {
 
   return (
     <ExpenseEntryForm
-      key={existingQuery.data?.id ?? prefill?.draftHash ?? `new-${initialMode}`}
+      key={
+        existingQuery.data
+          ? `${existingQuery.data.id}-${existingQuery.data.updatedAt}`
+          : (prefill?.draftHash ??
+              prefill?.linkedTransactionId ??
+              `new-${prefill?.type ?? ''}-${initialMode}`)
+      }
       existing={existingQuery.data ?? null}
       prefill={prefill}
       initialMode={initialMode}
@@ -214,7 +261,7 @@ export function ExpenseEntryScreen() {
 
 interface ExpenseEntryFormProps {
   existing: Expense | null;
-  prefill: DraftPrefill | null;
+  prefill: EntryPrefill | null;
   initialMode: EntryTabMode;
 }
 
@@ -225,12 +272,14 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const { data: aliases = [] } = useMerchantAliases();
+  const allExpensesQuery = useExpensesRange();
   const smsQueue = useSmsReviewQueue();
 
   const createMutation = useCreateExpense();
   const updateMutation = useUpdateExpense();
   const removeMutation = useRemoveExpense();
   const upsertAliasMutation = useUpsertMerchantAlias();
+  const writeOffMutation = useWriteOffReceivable();
 
   const isEditing = Boolean(existing);
   const readOnly = !canWrite;
@@ -251,16 +300,38 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       prefill?.transferDirection ??
       'out',
   );
+  const [advanceDirection, setAdvanceDirection] = useState<AdvanceDirection>(
+    existing?.type === 'advance'
+      ? existing.advanceDirection
+      : (prefill?.advanceDirection ?? 'given'),
+  );
+  const [counterpartyInput, setCounterpartyInput] = useState(
+    (existing?.type === 'advance' || existing?.type === 'expense') && existing.receivable
+      ? existing.receivable.counterpartyName
+      : existing?.type === 'advance'
+        ? (existing.merchant ?? '')
+        : (prefill?.counterpartyName ?? ''),
+  );
+  const [linkedAdvanceId, setLinkedAdvanceId] = useState<string | null>(
+    existing && (existing.type === 'advance' || existing.type === 'refund')
+      ? (existing.linkedTransactionId ?? null)
+      : (prefill?.linkedTransactionId ?? null),
+  );
   const [notesInput, setNotesInput] = useState(
     existing?.merchant ?? existing?.notes ?? prefill?.merchant ?? '',
   );
   const [descriptionInput, setDescriptionInput] = useState(existing?.description ?? '');
   const [categoryId, setCategoryId] = useState<string>(
-    existing?.categoryId ?? prefill?.categoryId ?? 'cat_groceries',
+    existing
+      ? existing.type === 'advance' && existing.categoryId === ADVANCE_CATEGORY_ID
+        ? ADVANCE_OTHER_CATEGORY_ID
+        : existing.categoryId
+      : (prefill?.categoryId ??
+          (prefill?.type === 'advance' ? ADVANCE_OTHER_CATEGORY_ID : 'cat_groceries')),
   );
   const [subcategoryInput, setSubcategoryInput] = useState<string>(existing?.subcategory ?? '');
   const [categoryTouched, setCategoryTouched] = useState(
-    Boolean(existing || prefill?.categoryId),
+    Boolean(existing || prefill?.categoryId || prefill?.type === 'advance'),
   );
   const [transactionDate, setTransactionDate] = useState<string>(
     existing?.transactionDate ?? prefill?.date ?? todayIso,
@@ -279,7 +350,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     existing?.cardLastFour ?? prefill?.cardLastFour ?? null,
   );
   const [entryMethod, setEntryMethod] = useState<EntryMethod>(
-    existing?.entryMethod ?? (prefill ? 'sms_auto' : 'manual'),
+    existing?.entryMethod ?? (prefill?.draftHash ? 'sms_auto' : 'manual'),
   );
   const [smsMessageHash, setSmsMessageHash] = useState<string | null>(
     existing?.smsMessageHash ?? prefill?.draftHash ?? null,
@@ -297,8 +368,12 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [showSubcategoryPicker, setShowSubcategoryPicker] = useState(false);
   const [showSourcePicker, setShowSourcePicker] = useState(false);
+  const [showLinkAdvancePicker, setShowLinkAdvancePicker] = useState(false);
+  const [linkAdvanceSearch, setLinkAdvanceSearch] = useState('');
   const [pickerTarget, setPickerTarget] = useState<'manual' | 'paste'>('manual');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmWriteOff, setConfirmWriteOff] = useState(false);
+  const [statusExpanded, setStatusExpanded] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [copiedSourceSms, setCopiedSourceSms] = useState(false);
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -378,6 +453,60 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     paymentSources.find((s) => s.id === paymentSourceId) ??
     paymentSources.find((s) => s.id === 'src_other') ??
     paymentSources[0];
+
+  const allTransactions = useMemo(() => allExpensesQuery.data ?? [], [allExpensesQuery.data]);
+  const recentCounterparties = useMemo(
+    () => extractRecentCounterparties(allTransactions, 8),
+    [allTransactions],
+  );
+  const linkedChildrenForExisting = useMemo(
+    () =>
+      existing && isReceivableParentTransaction(existing)
+        ? allTransactions.filter(
+            (t) => t.deletedAt === null && getLinkedTransactionId(t) === existing.id,
+          )
+        : [],
+    [allTransactions, existing],
+  );
+  const isParentLocked = Boolean(
+    existing &&
+      isReceivableParentTransaction(existing) &&
+      (existing.receivable.receivedAmountPaise > 0 ||
+        existing.receivable.writtenOffAmountPaise > 0 ||
+        linkedChildrenForExisting.length > 0),
+  );
+  const openAdvanceCandidates = useMemo(() => {
+    const openAdvances = filterReceivables(allTransactions, 'open').filter(
+      (item) => item.type === 'advance' && item.id !== existing?.id,
+    );
+    if (existing?.type === 'advance' && existing.linkedTransactionId) {
+      const currentParent = allTransactions.find(
+        (t) => t.id === existing.linkedTransactionId && isReceivableParentTransaction(t),
+      );
+      if (
+        currentParent &&
+        isReceivableParentTransaction(currentParent) &&
+        !openAdvances.some((a) => a.id === currentParent.id)
+      ) {
+        return [currentParent, ...openAdvances];
+      }
+    }
+    return openAdvances;
+  }, [allTransactions, existing]);
+  const selectedLinkedAdvance = useMemo(() => {
+    if (!linkedAdvanceId) {
+      return null;
+    }
+    const found = allTransactions.find(
+      (t) => t.id === linkedAdvanceId && isReceivableParentTransaction(t),
+    );
+    return found && isReceivableParentTransaction(found) ? found : null;
+  }, [allTransactions, linkedAdvanceId]);
+  const parsedAmountPreviewRupees = Number(amountInput.replace(/,/g, '').trim());
+  const parsedAmountPreviewPaise =
+    Number.isFinite(parsedAmountPreviewRupees) && parsedAmountPreviewRupees > 0
+      ? rupeesToPaise(parsedAmountPreviewRupees)
+      : 0;
 
   const trimmedNote = notesInput.trim();
   const rawSmsAliasSource = (prefill?.rawCounterparty ?? pasteRawCounterparty)?.trim() || null;
@@ -471,17 +600,73 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       setFormError('Enter a valid amount greater than ₹0.');
       return;
     }
-    if (!selectedCategory) {
+    const advanceDefaultCategory =
+      categories.find((c) => c.id === ADVANCE_OTHER_CATEGORY_ID) ??
+      activeCategories.find((c) => c.kind === 'advance') ??
+      categories.find((c) => c.id === ADVANCE_CATEGORY_ID);
+    const resolvedCategory =
+      type === 'advance'
+        ? selectedCategory &&
+          selectedCategory.kind === 'advance' &&
+          selectedCategory.id !== ADVANCE_CATEGORY_ID
+          ? selectedCategory
+          : (advanceDefaultCategory ?? selectedCategory)
+        : selectedCategory;
+    if (!resolvedCategory) {
       setFormError('Select a category.');
       return;
     }
 
     const amountPaise = rupeesToPaise(parsedRupees);
     const nowIso = new Date().toISOString();
+    const trimmedCounterparty = counterpartyInput.trim();
+    let advanceReceivable: ReceivableDetails | undefined;
+    if (type === 'advance' && advanceDirection === 'given') {
+      if (!trimmedCounterparty) {
+        setFormError('Enter a counterparty name (e.g., friend or family member).');
+        return;
+      }
+      const existingReceived =
+        existing?.type === 'advance' && existing.advanceDirection === 'given'
+          ? (existing.receivable?.receivedAmountPaise ?? 0)
+          : 0;
+      const existingWrittenOff =
+        existing?.type === 'advance' && existing.advanceDirection === 'given'
+          ? (existing.receivable?.writtenOffAmountPaise ?? 0)
+          : 0;
+      if (amountPaise < existingReceived + existingWrittenOff) {
+        setFormError(
+          `Amount cannot be less than already received and written off (${formatPaise(existingReceived + existingWrittenOff, { compact: true, spaced: true })}).`,
+        );
+        return;
+      }
+      advanceReceivable = {
+        counterpartyName: trimmedCounterparty.slice(0, 80),
+        expectedAmountPaise: amountPaise,
+        receivedAmountPaise: existingReceived,
+        writtenOffAmountPaise: existingWrittenOff,
+        status: deriveReceivableStatus(amountPaise, existingReceived, existingWrittenOff),
+        ...(existingWrittenOff > 0 &&
+        existing?.type === 'advance' &&
+        existing.receivable?.writtenOffAt
+          ? {
+              writtenOffAt: existing.receivable.writtenOffAt,
+              writtenOffByUid: existing.receivable.writtenOffByUid ?? userUid,
+            }
+          : {}),
+      };
+    }
+
     const resolvedMerchant =
-      suggestion?.merchantName ?? (trimmedNote.length > 0 ? trimmedNote.slice(0, 80) : null);
+      type === 'advance'
+        ? advanceDirection === 'given'
+          ? (trimmedCounterparty || null)?.slice(0, 80) ?? null
+          : (selectedLinkedAdvance?.receivable.counterpartyName ??
+              existing?.merchant ??
+              (trimmedNote.length > 0 ? trimmedNote : null))?.slice(0, 80) ?? null
+        : suggestion?.merchantName ?? (trimmedNote.length > 0 ? trimmedNote.slice(0, 80) : null);
     const trimmedDescription = descriptionInput.trim();
-    const trimmedSubcategory = subcategoryInput.trim();
+    const trimmedSubcategory = type === 'advance' ? '' : subcategoryInput.trim();
 
     const payload: Expense = buildTransaction({
       id: existing?.id ?? generateId(),
@@ -492,24 +677,30 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       schemaVersion: EXPENSE_SCHEMA_VERSION,
       amountPaise,
       type,
-      categoryId: selectedCategory.id,
-      categoryName: selectedCategory.name,
+      categoryId: resolvedCategory.id,
+      categoryName: resolvedCategory.name,
       subcategory: trimmedSubcategory.length > 0 ? trimmedSubcategory.slice(0, 40) : null,
       merchant: resolvedMerchant,
-      notes: trimmedNote.length > 0 ? trimmedNote.slice(0, 240) : null,
+      notes: type === 'advance' ? null : trimmedNote.length > 0 ? trimmedNote.slice(0, 240) : null,
       description: trimmedDescription.length > 0 ? trimmedDescription.slice(0, 240) : null,
       transactionDate,
       transactionAt,
       transferDirection: type === 'transfer' ? transferDirection : null,
-      advanceDirection: existing?.type === 'advance' ? existing.advanceDirection : undefined,
+      advanceDirection: type === 'advance' ? advanceDirection : undefined,
       receivable:
-        existing && (existing.type === 'expense' || existing.type === 'advance')
-          ? (existing.receivable ?? undefined)
-          : undefined,
+        type === 'advance'
+          ? advanceReceivable
+          : existing?.type === 'expense'
+            ? (existing.receivable ?? undefined)
+            : undefined,
       linkedTransactionId:
-        existing && (existing.type === 'refund' || existing.type === 'advance')
-          ? (existing.linkedTransactionId ?? undefined)
-          : undefined,
+        type === 'advance'
+          ? advanceDirection === 'received'
+            ? linkedAdvanceId
+            : null
+          : existing?.type === 'refund'
+            ? (existing.linkedTransactionId ?? undefined)
+            : undefined,
       paymentSourceId: selectedSource?.id ?? null,
       paymentSourceName: selectedSource?.friendlyName ?? 'Other',
       sourceType: selectedSource?.sourceType ?? 'other',
@@ -529,7 +720,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         await createMutation.mutateAsync(payload);
       }
 
-      if (rememberAlias && canOfferRememberAlias && selectedCategory) {
+      if (type !== 'advance' && rememberAlias && canOfferRememberAlias && selectedCategory) {
         await upsertAliasMutation
           .mutateAsync({
             id: existingMatchingAlias?.id ?? aliasCandidateKey,
@@ -622,8 +813,8 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           type: parsedPaste.type,
           categoryId: targetCategory.id,
           categoryName: targetCategory.name,
-          merchant: parsedPaste.merchant ?? parsedPaste.transferDirectionLabel ?? null,
-          notes: parsedPaste.transferDirectionLabel ?? parsedPaste.merchant,
+          merchant: parsedPaste.merchant ?? null,
+          notes: parsedPaste.merchant,
           transactionDate: parsedPaste.transactionDate,
           transactionAt: combineLocalDateAndTimeIso(parsedPaste.transactionDate, nowIso),
           transferDirection:
@@ -652,7 +843,10 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   };
 
   const isSaving =
-    createMutation.isPending || updateMutation.isPending || removeMutation.isPending;
+    createMutation.isPending ||
+    updateMutation.isPending ||
+    removeMutation.isPending ||
+    writeOffMutation.isPending;
 
   return (
     <SafeAreaView edges={['bottom', 'left', 'right']} className="flex-1 bg-background">
@@ -663,9 +857,13 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
               ? readOnly
                 ? 'Transaction Details'
                 : 'Edit Transaction'
-              : prefill
+              : prefill?.draftHash
                 ? 'Review & Save Expense'
-                : 'Add Expense'
+                : prefill?.type === 'advance'
+                  ? prefill.linkedTransactionId
+                    ? 'Record Return'
+                    : 'Add Advance'
+                  : 'Add Expense'
           }
           subtitle={isEditing ? formatDisplayDate(transactionDate) : undefined}
           onBack={() => router.back()}
@@ -729,6 +927,188 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           <TabContent activeIndex={ENTRY_TAB_ORDER.indexOf(mode)} className="gap-3">
             {mode === 'manual' ? (
               <>
+                {existing && isReceivableParentTransaction(existing) ? (
+                  (() => {
+                    const statusBadge = getReceivableStatusPresentation(existing.receivable);
+                    return (
+                  <Card className="-mb-1.5 overflow-hidden p-0">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: statusExpanded }}
+                      accessibilityLabel={
+                        statusExpanded ? 'Collapse status details' : 'Expand status details'
+                      }
+                      onPress={() => {
+                        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                        setStatusExpanded((prev) => !prev);
+                      }}
+                      className="flex-row items-center justify-between gap-2 px-3 py-2.5 active:opacity-80"
+                    >
+                      <View className="flex-row items-center gap-1.5">
+                        <HandCoins size={16} color={palette.primary} />
+                        <Text className="text-[15px] font-semibold leading-5 text-foreground">
+                          Status
+                        </Text>
+                      </View>
+                      <View className="flex-row items-center gap-1.5">
+                        <Badge
+                          label={statusBadge.label}
+                          variant={statusBadge.variant}
+                          className="px-2.5 py-0.5"
+                        />
+                        <View
+                          style={{
+                            transform: [{ rotate: statusExpanded ? '180deg' : '0deg' }],
+                          }}
+                        >
+                          <ChevronDown size={17} color={palette.mutedForeground} />
+                        </View>
+                      </View>
+                    </Pressable>
+
+                    {statusExpanded ? (
+                      <View className="gap-3 px-3 pb-3 pt-0.5">
+                        <View className="flex-row items-start justify-between">
+                          <View className="gap-0.5">
+                            <Text variant="caption" className="text-muted-foreground">
+                              Received
+                            </Text>
+                            <Text
+                              variant="body"
+                              tabular
+                              className={
+                                existing.receivable.receivedAmountPaise > 0
+                                  ? 'font-medium text-success'
+                                  : 'font-medium text-foreground'
+                              }
+                            >
+                              {formatPaise(existing.receivable.receivedAmountPaise, {
+                                round: true,
+                                spaced: true,
+                              })}
+                            </Text>
+                          </View>
+                          <View className="items-end gap-0.5">
+                            <Text variant="caption" className="text-muted-foreground">
+                              Written Off
+                            </Text>
+                            <Text
+                              variant="body"
+                              tabular
+                              className={
+                                existing.receivable.writtenOffAmountPaise > 0
+                                  ? 'font-medium text-destructive'
+                                  : 'font-medium text-foreground'
+                              }
+                            >
+                              {formatPaise(existing.receivable.writtenOffAmountPaise, {
+                                round: true,
+                                spaced: true,
+                              })}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {linkedChildrenForExisting.length > 0 ? (
+                          <View className="gap-1">
+                            <Text variant="caption" className="font-medium">
+                              Linked Repayments
+                            </Text>
+                            {linkedChildrenForExisting.map((child, idx) => {
+                              const rowName =
+                                child.merchant?.trim() ||
+                                child.notes?.trim() ||
+                                existing.receivable.counterpartyName;
+                              return (
+                                <React.Fragment key={child.id}>
+                                  {idx > 0 ? <Separator /> : null}
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Open ${rowName} repayment`}
+                                    onPress={() =>
+                                      router.push({
+                                        pathname: '/expenses/entry',
+                                        params: { id: child.id },
+                                      })
+                                    }
+                                    className="gap-0.5 py-2 active:opacity-75"
+                                  >
+                                    <View className="flex-row items-center justify-between gap-2">
+                                      <Text
+                                        variant="body"
+                                        numberOfLines={1}
+                                        className="flex-1 font-medium text-foreground"
+                                      >
+                                        {rowName}
+                                      </Text>
+                                      <Text variant="caption" tabular className="font-semibold text-success">
+                                        {`+${formatPaise(child.amountPaise, { round: true, spaced: true })}`}
+                                      </Text>
+                                    </View>
+                                    <View className="flex-row items-center justify-between gap-2">
+                                      <Text
+                                        variant="caption"
+                                        numberOfLines={1}
+                                        className="flex-1 text-muted-foreground"
+                                      >
+                                        {child.paymentSourceName || 'Other'}
+                                      </Text>
+                                      <Text variant="caption" tabular className="text-muted-foreground">
+                                        {formatDisplayDate(child.transactionDate)}
+                                      </Text>
+                                    </View>
+                                  </Pressable>
+                                </React.Fragment>
+                              );
+                            })}
+                          </View>
+                        ) : null}
+
+                        {canWrite && existing.receivable.status !== 'settled' ? (
+                          <View className="flex-row gap-2">
+                            <View className="flex-1">
+                              <Button
+                                label="Record Return"
+                                size="sm"
+                                leftIcon={
+                                  <ArrowDownLeft size={14} color={palette.primaryForeground} />
+                                }
+                                onPress={() => {
+                                  const rem = computeReceivableRemainingPaise(existing.receivable);
+                                  router.push({
+                                    pathname: '/expenses/entry',
+                                    params: {
+                                      prefillType:
+                                        existing.type === 'expense' ? 'refund' : 'advance',
+                                      ...(existing.type === 'advance'
+                                        ? { prefillAdvanceDirection: 'received' }
+                                        : {}),
+                                      prefillLinkedTransactionId: existing.id,
+                                      prefillCounterparty: existing.receivable.counterpartyName,
+                                      ...(rem > 0 ? { prefillAmount: String(rem / 100) } : {}),
+                                    },
+                                  });
+                                }}
+                              />
+                            </View>
+                            <View className="flex-1">
+                              <Button
+                                label="Write Off"
+                                size="sm"
+                                variant="secondary"
+                                leftIcon={<Ban size={14} color={palette.foreground} />}
+                                onPress={() => setConfirmWriteOff(true)}
+                              />
+                            </View>
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </Card>
+                    );
+                  })()
+                ) : null}
+
                 <Card className="gap-2.5">
                   <View className="gap-1">
                     <Text variant="caption" className="text-center font-medium">
@@ -758,44 +1138,46 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                     </Pressable>
                   </View>
 
-                  <View className="gap-1">
-                    <Text variant="caption" className="font-medium">
-                      Notes / Merchant (optional)
-                    </Text>
-                    <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
-                      <TextInput
-                        value={notesInput}
-                        onChangeText={setNotesInput}
-                        editable={!readOnly}
-                        placeholder="e.g., BB, Swiggy, Amazon, EMI..."
-                        placeholderTextColor={palette.mutedForeground}
-                        style={{ color: palette.foreground }}
-                        className="flex-1 py-2 text-[15px]"
-                      />
-                      {!readOnly && notesInput.length > 0 ? (
-                        <Pressable onPress={() => setNotesInput('')} className="p-1">
-                          <X size={16} color={palette.mutedForeground} />
+                  {type !== 'advance' ? (
+                    <View className="gap-1">
+                      <Text variant="caption" className="font-medium">
+                        Notes / Merchant (optional)
+                      </Text>
+                      <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
+                        <TextInput
+                          value={notesInput}
+                          onChangeText={setNotesInput}
+                          editable={!readOnly}
+                          placeholder="e.g., BB, Swiggy, Amazon, EMI..."
+                          placeholderTextColor={palette.mutedForeground}
+                          style={{ color: palette.foreground }}
+                          className="flex-1 py-2 text-[15px]"
+                        />
+                        {!readOnly && notesInput.length > 0 ? (
+                          <Pressable onPress={() => setNotesInput('')} className="p-1">
+                            <X size={16} color={palette.mutedForeground} />
+                          </Pressable>
+                        ) : null}
+                      </View>
+
+                      {suggestion && suggestionMatchesType && !readOnly ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            setCategoryId(suggestion.categoryId);
+                            setCategoryTouched(true);
+                          }}
+                          className="flex-row items-center gap-2 rounded-xl border border-primary-soft-border bg-primary-soft px-3 py-2 active:opacity-80"
+                        >
+                          <Sparkles size={14} color={palette.primary} />
+                          <Text variant="caption" className="flex-1 font-medium text-foreground">
+                            {`Suggested: ${suggestion.categoryName} (${suggestion.merchantName})`}
+                          </Text>
+                          <CheckCircle2 size={15} color={palette.success} />
                         </Pressable>
                       ) : null}
                     </View>
-
-                    {suggestion && suggestionMatchesType && !readOnly ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => {
-                          setCategoryId(suggestion.categoryId);
-                          setCategoryTouched(true);
-                        }}
-                        className="flex-row items-center gap-2 rounded-xl border border-primary-soft-border bg-primary-soft px-3 py-2 active:opacity-80"
-                      >
-                        <Sparkles size={14} color={palette.primary} />
-                        <Text variant="caption" className="flex-1 font-medium text-foreground">
-                          {`Suggested: ${suggestion.categoryName} (${suggestion.merchantName})`}
-                        </Text>
-                        <CheckCircle2 size={15} color={palette.success} />
-                      </Pressable>
-                    ) : null}
-                  </View>
+                  ) : null}
 
                   <View className="gap-1">
                     <Text variant="caption" className="font-medium">
@@ -806,10 +1188,46 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                       variant="tiles"
                       columns={3}
                       value={type}
-                      disabled={readOnly}
+                      disabled={readOnly || isParentLocked}
                       onChange={(nextType) => {
                         const prevType = type;
                         setType(nextType);
+                        if (nextType === 'advance') {
+                          const currentCat = categories.find((c) => c.id === effectiveCategoryId);
+                          if (
+                            !currentCat ||
+                            currentCat.kind !== 'advance' ||
+                            currentCat.id === ADVANCE_CATEGORY_ID
+                          ) {
+                            const fallbackAdvance =
+                              activeCategories.find((c) => c.id === ADVANCE_OTHER_CATEGORY_ID) ??
+                              activeCategories.find((c) => c.kind === 'advance');
+                            if (fallbackAdvance) {
+                              setCategoryId(fallbackAdvance.id);
+                            } else {
+                              setCategoryId(ADVANCE_OTHER_CATEGORY_ID);
+                            }
+                          }
+                          setSubcategoryInput('');
+                          setCategoryTouched(true);
+                          if (prevType !== 'advance') {
+                            const inferredDir: AdvanceDirection =
+                              prevType === 'income' ||
+                              prevType === 'refund' ||
+                              (prevType === 'transfer' && transferDirection === 'in')
+                                ? 'received'
+                                : 'given';
+                            setAdvanceDirection(inferredDir);
+                            if (
+                              inferredDir === 'given' &&
+                              !counterpartyInput.trim() &&
+                              notesInput.trim()
+                            ) {
+                              setCounterpartyInput(notesInput.trim().slice(0, 80));
+                            }
+                          }
+                          return;
+                        }
                         const nextKind = categoryKindForExpenseType(nextType);
                         const currentCat = categories.find((c) => c.id === effectiveCategoryId);
                         if (nextType === 'transfer') {
@@ -820,7 +1238,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                               prevType === 'income' || prevType === 'refund' ? 'in' : 'out',
                             );
                           }
-                        } else if (!currentCat || currentCat.kind !== nextKind) {
+                        } else if (!currentCat || currentCat.kind !== nextKind || currentCat.id === ADVANCE_CATEGORY_ID) {
                           const fallback =
                             (nextType === 'refund'
                               ? activeCategories.find((c) => c.id === 'cat_other_expense')
@@ -889,45 +1307,27 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                             />
                           ),
                         },
+                        {
+                          value: 'advance',
+                          label: 'Advance',
+                          renderIcon: (selected) => (
+                            <HandCoins
+                              size={16}
+                              color={selected ? palette.primary : palette.mutedForeground}
+                            />
+                          ),
+                        },
                       ]}
                     />
+                    {isParentLocked ? (
+                      <View className="mt-1 flex-row items-center gap-2 rounded-xl border border-border px-3 py-2">
+                        <Info size={14} color={palette.mutedForeground} />
+                        <Text variant="caption" className="flex-1 text-muted-foreground">
+                          Type locked while linked repayments or a write-off exist.
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
-
-                  {type === 'transfer' ? (
-                    <View className="gap-1">
-                      <Text variant="caption" className="font-medium">
-                        Transfer Direction
-                      </Text>
-                      <SegmentedControl<TransferDirection>
-                        accessibilityLabel="Transfer direction"
-                        value={transferDirection}
-                        disabled={readOnly}
-                        onChange={setTransferDirection}
-                        options={[
-                          {
-                            value: 'out',
-                            label: 'Outgoing (−)',
-                            renderIcon: (selected) => (
-                              <ArrowUpRight
-                                size={14}
-                                color={selected ? palette.primary : palette.mutedForeground}
-                              />
-                            ),
-                          },
-                          {
-                            value: 'in',
-                            label: 'Incoming (+)',
-                            renderIcon: (selected) => (
-                              <ArrowDownLeft
-                                size={14}
-                                color={selected ? palette.primary : palette.mutedForeground}
-                              />
-                            ),
-                          },
-                        ]}
-                      />
-                    </View>
-                  ) : null}
 
                   <View className="gap-1">
                     <Text variant="caption" className="font-medium">
@@ -959,7 +1359,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                     </Pressable>
                   </View>
 
-                  {subcategoryOptions.length > 0 ? (
+                  {type !== 'advance' && subcategoryOptions.length > 0 ? (
                     <View className="gap-1">
                       <Text variant="caption" className="font-medium">
                         Subcategory (optional)
@@ -997,6 +1397,178 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         ) : null}
                       </Pressable>
                     </View>
+                  ) : null}
+
+                  {type === 'transfer' ? (
+                    <View className="gap-1">
+                      <Text variant="caption" className="font-medium">
+                        Direction
+                      </Text>
+                      <SegmentedControl<TransferDirection>
+                        accessibilityLabel="Direction"
+                        value={transferDirection}
+                        disabled={readOnly}
+                        onChange={setTransferDirection}
+                        options={[
+                          {
+                            value: 'out',
+                            label: 'Sent',
+                            renderIcon: (selected) => (
+                              <ArrowUpRight
+                                size={14}
+                                color={selected ? palette.primary : palette.mutedForeground}
+                              />
+                            ),
+                          },
+                          {
+                            value: 'in',
+                            label: 'Received',
+                            renderIcon: (selected) => (
+                              <ArrowDownLeft
+                                size={14}
+                                color={selected ? palette.primary : palette.mutedForeground}
+                              />
+                            ),
+                          },
+                        ]}
+                      />
+                    </View>
+                  ) : null}
+
+                  {type === 'advance' ? (
+                    <>
+                      <View className="gap-1">
+                        <Text variant="caption" className="font-medium">
+                          Direction
+                        </Text>
+                        <SegmentedControl<AdvanceDirection>
+                          accessibilityLabel="Direction"
+                          value={advanceDirection}
+                          disabled={readOnly || isParentLocked}
+                          onChange={(dir) => {
+                            setAdvanceDirection(dir);
+                            if (dir === 'given' && !counterpartyInput.trim() && notesInput.trim()) {
+                              setCounterpartyInput(notesInput.trim().slice(0, 80));
+                            }
+                          }}
+                          options={[
+                            {
+                              value: 'given',
+                              label: 'Sent',
+                              renderIcon: (selected) => (
+                                <ArrowUpRight
+                                  size={14}
+                                  color={selected ? palette.primary : palette.mutedForeground}
+                                />
+                              ),
+                            },
+                            {
+                              value: 'received',
+                              label: 'Received',
+                              renderIcon: (selected) => (
+                                <ArrowDownLeft
+                                  size={14}
+                                  color={selected ? palette.primary : palette.mutedForeground}
+                                />
+                              ),
+                            },
+                          ]}
+                        />
+                      </View>
+
+                      {advanceDirection === 'given' ? (
+                        <View className="gap-1.5">
+                          <Text variant="caption" className="font-medium">
+                            Counterparty Name *
+                          </Text>
+                          <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
+                            <TextInput
+                              value={counterpartyInput}
+                              onChangeText={setCounterpartyInput}
+                              editable={!readOnly}
+                              maxLength={80}
+                              placeholder="Friend or person name..."
+                              placeholderTextColor={palette.mutedForeground}
+                              style={{ color: palette.foreground }}
+                              className="flex-1 py-2 text-[15px]"
+                            />
+                            {!readOnly && counterpartyInput.length > 0 ? (
+                              <Pressable onPress={() => setCounterpartyInput('')} className="p-1">
+                                <X size={16} color={palette.mutedForeground} />
+                              </Pressable>
+                            ) : null}
+                          </View>
+
+                          {!readOnly &&
+                          counterpartyInput.trim().length === 0 &&
+                          recentCounterparties.length > 0 ? (
+                            <View className="flex-row flex-wrap items-center gap-1.5 pt-0.5">
+                              <Text variant="caption" className="text-muted-foreground">
+                                Recent:
+                              </Text>
+                              {recentCounterparties.map((name) => (
+                                <Pressable
+                                  key={name}
+                                  accessibilityRole="button"
+                                  onPress={() => setCounterpartyInput(name)}
+                                  className="active:opacity-75"
+                                >
+                                  <Badge label={name} variant="default" className="px-2.5 py-0.5" />
+                                </Pressable>
+                              ))}
+                            </View>
+                          ) : null}
+                        </View>
+                      ) : (
+                        <View className="gap-1">
+                          <Text variant="caption" className="font-medium">
+                            Link to Advance (optional)
+                          </Text>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Select open advance to settle"
+                            disabled={readOnly}
+                            onPress={() => setShowLinkAdvancePicker(true)}
+                            className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                          >
+                            <HandCoins size={16} color={palette.primary} />
+                            <View className="flex-1">
+                              <Text
+                                variant="body"
+                                numberOfLines={1}
+                                className={
+                                  selectedLinkedAdvance
+                                    ? 'font-medium text-foreground'
+                                    : 'text-muted-foreground'
+                                }
+                              >
+                                {selectedLinkedAdvance
+                                  ? `${selectedLinkedAdvance.receivable.counterpartyName} · ${formatDisplayDate(selectedLinkedAdvance.transactionDate)}`
+                                  : 'Unlinked (standalone advance return)'}
+                              </Text>
+                              {selectedLinkedAdvance ? (
+                                <Text variant="caption" tabular>
+                                  {`Remaining: ${formatPaise(computeReceivableRemainingPaise(selectedLinkedAdvance.receivable), { round: true, spaced: true })}`}
+                                </Text>
+                              ) : null}
+                            </View>
+                            {!readOnly && linkedAdvanceId ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Clear linked advance"
+                                hitSlop={8}
+                                onPress={() => setLinkedAdvanceId(null)}
+                                className="p-0.5"
+                              >
+                                <X size={16} color={palette.mutedForeground} />
+                              </Pressable>
+                            ) : !readOnly ? (
+                              <ChevronRight size={17} color={palette.mutedForeground} />
+                            ) : null}
+                          </Pressable>
+                        </View>
+                      )}
+                    </>
                   ) : null}
 
                   <View className="flex-row gap-2">
@@ -1096,7 +1668,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                     </View>
                   </View>
 
-                  {!readOnly && selectedCategory ? (
+                  {!readOnly && type !== 'advance' && selectedCategory ? (
                     <>
                       <Separator />
                       <ListRow
@@ -1185,17 +1757,21 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         ? 'Saving...'
                         : isEditing
                           ? 'Update Transaction'
-                          : prefill
+                          : prefill?.draftHash
                             ? 'Save & Approve'
-                            : type === 'investment'
-                              ? 'Save Investment'
-                              : type === 'income'
-                                ? 'Save Income'
-                                : type === 'transfer'
-                                  ? 'Save Transfer'
-                                  : type === 'refund'
-                                    ? 'Save Refund'
-                                    : 'Save Expense'
+                            : type === 'advance'
+                              ? advanceDirection === 'received'
+                                ? 'Save Return'
+                                : 'Save Advance'
+                              : type === 'investment'
+                                ? 'Save Investment'
+                                : type === 'income'
+                                  ? 'Save Income'
+                                  : type === 'transfer'
+                                    ? 'Save Transfer'
+                                    : type === 'refund'
+                                      ? 'Save Refund'
+                                      : 'Save Expense'
                     }
                     loading={isSaving}
                     onPress={() => void handleSaveManual()}
@@ -1419,6 +1995,143 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         }}
       />
 
+      <BottomSheet
+        visible={showLinkAdvancePicker}
+        onClose={() => {
+          setShowLinkAdvancePicker(false);
+          setLinkAdvanceSearch('');
+        }}
+        title="Link to Advance"
+      >
+        {openAdvanceCandidates.length > 0 ? (
+          <View className="mb-2 min-h-[42px] flex-row items-center gap-2 rounded-xl border border-input bg-muted px-3">
+            <Search size={15} color={palette.mutedForeground} />
+            <TextInput
+              value={linkAdvanceSearch}
+              onChangeText={setLinkAdvanceSearch}
+              placeholder="Search by name, date, or amount..."
+              placeholderTextColor={palette.mutedForeground}
+              style={{ color: palette.foreground }}
+              className="flex-1 py-2 text-[14px]"
+            />
+            {linkAdvanceSearch.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear advance search"
+                onPress={() => setLinkAdvanceSearch('')}
+                className="p-1"
+              >
+                <X size={15} color={palette.mutedForeground} />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+        <ListRow
+          title="Unlinked (standalone)"
+          subtitle="Record return without linking to an open advance"
+          rightSlot={
+            linkedAdvanceId === null ? <Check size={17} color={palette.primary} /> : undefined
+          }
+          onPress={() => {
+            setLinkedAdvanceId(null);
+            setLinkAdvanceSearch('');
+            setShowLinkAdvancePicker(false);
+          }}
+        />
+        {(() => {
+          const queryLower = linkAdvanceSearch.trim().toLowerCase();
+          const filteredCandidates = queryLower
+            ? openAdvanceCandidates.filter((adv) => {
+                const rem = computeReceivableRemainingPaise(adv.receivable);
+                const haystack = [
+                  adv.receivable.counterpartyName,
+                  adv.transactionDate,
+                  formatDisplayDate(adv.transactionDate),
+                  String(Math.round(adv.receivable.expectedAmountPaise / 100)),
+                  String(Math.round(rem / 100)),
+                ]
+                  .join(' ')
+                  .toLowerCase();
+                return haystack.includes(queryLower);
+              })
+            : openAdvanceCandidates;
+
+          if (openAdvanceCandidates.length === 0) {
+            return (
+              <>
+                <Separator />
+                <Text variant="caption" className="py-2">
+                  No open advances found.
+                </Text>
+              </>
+            );
+          }
+
+          if (filteredCandidates.length === 0) {
+            return (
+              <>
+                <Separator />
+                <Text variant="caption" className="py-2">
+                  No matching open advances.
+                </Text>
+              </>
+            );
+          }
+
+          return filteredCandidates.map((adv) => {
+            const baseRemaining = computeReceivableRemainingPaise(adv.receivable);
+            const effectiveRemaining =
+              existing?.type === 'advance' && existing.linkedTransactionId === adv.id
+                ? baseRemaining + existing.amountPaise
+                : baseRemaining;
+            const exceeds =
+              parsedAmountPreviewPaise > 0 && parsedAmountPreviewPaise > effectiveRemaining;
+            return (
+              <React.Fragment key={adv.id}>
+                <Separator />
+                <ListRow
+                  title={adv.receivable.counterpartyName}
+                  subtitle={
+                    exceeds
+                      ? `Remaining ${formatPaise(effectiveRemaining, { round: true, spaced: true })} (amount exceeds balance)`
+                      : `${formatDisplayDate(adv.transactionDate)} · Remaining ${formatPaise(effectiveRemaining, { round: true, spaced: true })} of ${formatPaise(adv.receivable.expectedAmountPaise, { round: true, spaced: true })}`
+                  }
+                  className={exceeds ? 'opacity-50' : undefined}
+                  rightSlot={
+                    linkedAdvanceId === adv.id ? (
+                      <Check size={17} color={palette.primary} />
+                    ) : !exceeds ? (
+                      <ChevronRight size={16} color={palette.mutedForeground} />
+                    ) : undefined
+                  }
+                  onPress={
+                    exceeds
+                      ? undefined
+                      : () => {
+                          setLinkedAdvanceId(adv.id);
+                          setLinkAdvanceSearch('');
+                          if (
+                            categoryId === ADVANCE_OTHER_CATEGORY_ID &&
+                            adv.categoryId !== ADVANCE_CATEGORY_ID &&
+                            activeCategories.some(
+                              (c) => c.id === adv.categoryId && c.kind === 'advance',
+                            )
+                          ) {
+                            setCategoryId(adv.categoryId);
+                          }
+                          if (!notesInput.trim()) {
+                            setNotesInput(adv.receivable.counterpartyName);
+                          }
+                          setShowLinkAdvancePicker(false);
+                        }
+                  }
+                />
+              </React.Fragment>
+            );
+          });
+        })()}
+      </BottomSheet>
+
       <ConfirmDialog
         visible={confirmDelete}
         title="Delete transaction?"
@@ -1428,10 +2141,47 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => {
           if (existing) {
-            void removeMutation.mutateAsync(existing.id).then(() => {
-              setConfirmDelete(false);
-              router.back();
-            });
+            void removeMutation
+              .mutateAsync(existing.id)
+              .then(() => {
+                setConfirmDelete(false);
+                router.back();
+              })
+              .catch((err) => {
+                setConfirmDelete(false);
+                setFormError(
+                  err instanceof Error ? err.message : 'Unable to delete transaction.',
+                );
+              });
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        visible={confirmWriteOff}
+        title="Write off remaining balance?"
+        description={
+          existing && isReceivableParentTransaction(existing)
+            ? `Write off ${formatPaise(computeReceivableRemainingPaise(existing.receivable), { round: true, spaced: true })} owed by ${existing.receivable.counterpartyName}? This settles the receivable and records the loss in this month's Cash Flow without creating a bank/cash transaction.`
+            : ''
+        }
+        confirmLabel={writeOffMutation.isPending ? 'Writing Off...' : 'Write Off'}
+        destructive
+        onCancel={() => setConfirmWriteOff(false)}
+        onConfirm={() => {
+          if (existing) {
+            void writeOffMutation
+              .mutateAsync(existing.id)
+              .then(() => {
+                setConfirmWriteOff(false);
+                router.back();
+              })
+              .catch((err) => {
+                setConfirmWriteOff(false);
+                setFormError(
+                  err instanceof Error ? err.message : 'Unable to write off receivable.',
+                );
+              });
           }
         }}
       />

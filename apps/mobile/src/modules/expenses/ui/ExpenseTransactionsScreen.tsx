@@ -48,7 +48,10 @@ import {
   EXPENSE_SCHEMA_VERSION,
   type ExpenseType,
   formatLocalDateIso,
+  getTransactionAdvanceDirection,
   groupExpensesByDate,
+  isReceivableParentTransaction,
+  type ReceivableStatus,
   resolveExpenseTypeForCategory,
   type SmsDraft,
 } from '../domain';
@@ -120,6 +123,9 @@ export function ExpenseTransactionsScreen() {
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [receivableStatusFilter, setReceivableStatusFilter] = useState<
+    ReceivableStatus | 'open' | null
+  >(null);
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
   const [entryFilter, setEntryFilter] = useState<EntryMethod | null>(null);
@@ -132,9 +138,25 @@ export function ExpenseTransactionsScreen() {
   const [sourcePickerDraft, setSourcePickerDraft] = useState<SmsDraft | null>(null);
 
   const expensesQuery = useExpensesRange(selectedMonth.startDate, selectedMonth.endDate);
+  const allExpensesQuery = useExpensesRange();
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const smsQueue = useSmsReviewQueue();
+
+  const settledReceivableParentIds = useMemo(
+    () =>
+      new Set(
+        (allExpensesQuery.data ?? [])
+          .filter(
+            (tx) =>
+              tx.deletedAt === null &&
+              isReceivableParentTransaction(tx) &&
+              tx.receivable.status === 'settled',
+          )
+          .map((tx) => tx.id),
+      ),
+    [allExpensesQuery.data],
+  );
 
   const categoryById = useMemo(
     () => new Map(categories.map((cat) => [cat.id, cat])),
@@ -143,6 +165,7 @@ export function ExpenseTransactionsScreen() {
 
   const activeFilterCount =
     (typeFilter !== 'all' ? 1 : 0) +
+    (typeFilter === 'advance' && receivableStatusFilter ? 1 : 0) +
     (categoryFilter ? 1 : 0) +
     (sourceFilter ? 1 : 0) +
     (entryFilter ? 1 : 0);
@@ -152,6 +175,19 @@ export function ExpenseTransactionsScreen() {
     return (expensesQuery.data ?? []).filter((item) => {
       if (typeFilter !== 'all' && item.type !== typeFilter) {
         return false;
+      }
+      if (typeFilter === 'advance' && receivableStatusFilter) {
+        if (!isReceivableParentTransaction(item)) {
+          return false;
+        }
+        const status = item.receivable.status;
+        if (receivableStatusFilter === 'open') {
+          if (status !== 'pending' && status !== 'partial') {
+            return false;
+          }
+        } else if (status !== receivableStatusFilter) {
+          return false;
+        }
       }
       if (categoryFilter && item.categoryId !== categoryFilter) {
         return false;
@@ -163,10 +199,22 @@ export function ExpenseTransactionsScreen() {
         return false;
       }
       if (queryLower.length > 0) {
+        const counterparty =
+          item.type === 'expense' || item.type === 'advance'
+            ? (item.receivable?.counterpartyName ?? '')
+            : '';
+        const advanceDirLabel =
+          getTransactionAdvanceDirection(item) === 'given'
+            ? 'advance sent given'
+            : getTransactionAdvanceDirection(item) === 'received'
+              ? 'advance received'
+              : '';
         const haystack = [
           item.merchant ?? '',
           item.notes ?? '',
           item.description ?? '',
+          counterparty,
+          advanceDirLabel,
           item.categoryName,
           item.subcategory ?? '',
           item.paymentSourceName,
@@ -179,7 +227,15 @@ export function ExpenseTransactionsScreen() {
       }
       return true;
     });
-  }, [categoryFilter, entryFilter, expensesQuery.data, searchQuery, sourceFilter, typeFilter]);
+  }, [
+    categoryFilter,
+    entryFilter,
+    expensesQuery.data,
+    receivableStatusFilter,
+    searchQuery,
+    sourceFilter,
+    typeFilter,
+  ]);
 
   const groupedByDate = useMemo(() => groupExpensesByDate(filteredExpenses), [filteredExpenses]);
 
@@ -256,8 +312,8 @@ export function ExpenseTransactionsScreen() {
           categoryId: targetCategory.id,
           categoryName: targetCategory.name,
           subcategory: draft.subcategory ?? null,
-          merchant: draft.merchant ?? draft.transferDirectionLabel ?? null,
-          notes: draft.transferDirectionLabel ?? draft.merchant,
+          merchant: draft.merchant ?? null,
+          notes: draft.merchant,
           description: draft.description ?? null,
           transactionDate: draft.transactionDate,
           transactionAt: draft.receivedAt,
@@ -503,6 +559,7 @@ export function ExpenseTransactionsScreen() {
                 accessibilityLabel="Clear all filters"
                 onPress={() => {
                   setTypeFilter('all');
+                  setReceivableStatusFilter(null);
                   setCategoryFilter(null);
                   setSourceFilter(null);
                   setEntryFilter(null);
@@ -616,6 +673,14 @@ export function ExpenseTransactionsScreen() {
                           <TransactionRow
                             expense={item}
                             category={categoryById.get(item.categoryId)}
+                            isMutedAdvance={
+                              item.type === 'advance' &&
+                              item.advanceDirection === 'received' &&
+                              Boolean(
+                                item.linkedTransactionId &&
+                                  settledReceivableParentIds.has(item.linkedTransactionId),
+                              )
+                            }
                             onPress={() =>
                               router.push({
                                 pathname: '/expenses/entry',
@@ -742,6 +807,7 @@ export function ExpenseTransactionsScreen() {
                 variant="secondary"
                 onPress={() => {
                   setTypeFilter('all');
+                  setReceivableStatusFilter(null);
                   setCategoryFilter(null);
                   setSourceFilter(null);
                   setEntryFilter(null);
@@ -767,9 +833,18 @@ export function ExpenseTransactionsScreen() {
                 { value: 'investment', label: 'Investment' },
                 { value: 'transfer', label: 'Transfer' },
                 { value: 'refund', label: 'Refund' },
+                { value: 'advance', label: 'Advance' },
               ] as const
             ).map((opt) => (
-              <Pressable key={opt.value} onPress={() => setTypeFilter(opt.value)}>
+              <Pressable
+                key={opt.value}
+                onPress={() => {
+                  setTypeFilter(opt.value);
+                  if (opt.value !== 'advance') {
+                    setReceivableStatusFilter(null);
+                  }
+                }}
+              >
                 <Badge
                   label={opt.label}
                   variant={typeFilter === opt.value ? 'primary' : 'default'}
@@ -778,6 +853,35 @@ export function ExpenseTransactionsScreen() {
             ))}
           </View>
         </View>
+
+        {typeFilter === 'advance' ? (
+          <View className="gap-2">
+            <Text variant="caption" className="font-semibold">
+              Receivable Status
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              {(
+                [
+                  { value: null, label: 'All' },
+                  { value: 'open', label: 'Open' },
+                  { value: 'pending', label: 'Pending' },
+                  { value: 'partial', label: 'Partial' },
+                  { value: 'settled', label: 'Settled' },
+                ] as const
+              ).map((opt) => (
+                <Pressable
+                  key={opt.label}
+                  onPress={() => setReceivableStatusFilter(opt.value)}
+                >
+                  <Badge
+                    label={opt.label}
+                    variant={receivableStatusFilter === opt.value ? 'primary' : 'default'}
+                  />
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ) : null}
 
         <View className="gap-2">
           <Text variant="caption" className="font-semibold">

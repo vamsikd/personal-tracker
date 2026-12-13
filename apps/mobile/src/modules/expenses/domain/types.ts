@@ -44,7 +44,7 @@ export type PaymentSourceType = (typeof PAYMENT_SOURCE_TYPES)[number];
 export const ENTRY_METHODS = ['manual', 'sms_auto', 'sms_paste'] as const;
 export type EntryMethod = (typeof ENTRY_METHODS)[number];
 
-export const CATEGORY_KINDS = ['expense', 'income', 'investment', 'transfer'] as const;
+export const CATEGORY_KINDS = ['expense', 'income', 'investment', 'transfer', 'advance'] as const;
 export type CategoryKind = (typeof CATEGORY_KINDS)[number];
 
 export const CATEGORY_ICON_KEYS = [
@@ -173,6 +173,10 @@ export type Expense = Transaction;
 
 export function getTransactionTransferDirection(tx: Transaction): TransferDirection | null {
   return tx.type === 'transfer' ? (tx.transferDirection ?? null) : null;
+}
+
+export function getTransactionAdvanceDirection(tx: Transaction): AdvanceDirection | null {
+  return tx.type === 'advance' ? tx.advanceDirection : null;
 }
 
 export interface BuildTransactionInput extends BaseTransaction {

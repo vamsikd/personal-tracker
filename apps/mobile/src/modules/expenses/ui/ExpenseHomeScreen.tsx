@@ -28,7 +28,9 @@ import {
   computeMonthlySummary,
   computePendingReceivablesPaise,
   computeSafeToSpendPerDayPaise,
+  getTransactionAdvanceDirection,
   getTransactionTransferDirection,
+  isReceivableParentTransaction,
   resolveTransactionAmountSign,
 } from '../domain';
 import {
@@ -99,6 +101,21 @@ export function ExpenseHomeScreen() {
   const recentTransactions = useMemo(
     () => (expensesQuery.data ?? []).slice(0, 5),
     [expensesQuery.data],
+  );
+
+  const settledReceivableParentIds = useMemo(
+    () =>
+      new Set(
+        (allExpensesQuery.data ?? [])
+          .filter(
+            (tx) =>
+              tx.deletedAt === null &&
+              isReceivableParentTransaction(tx) &&
+              tx.receivable.status === 'settled',
+          )
+          .map((tx) => tx.id),
+      ),
+    [allExpensesQuery.data],
   );
 
   const latestBySource = useMemo(
@@ -227,6 +244,7 @@ export function ExpenseHomeScreen() {
               safeToSpendPerDayPaise={safeToSpendPerDayPaise}
               canWrite={canWrite}
               onPressBudget={() => router.push('/expenses/budgets')}
+              onPressReceivables={() => router.push('/expenses/receivables')}
             />
 
             <SectionCard
@@ -271,6 +289,14 @@ export function ExpenseHomeScreen() {
                         expense={expense}
                         category={categoryById.get(expense.categoryId)}
                         showDate
+                        isMutedAdvance={
+                          expense.type === 'advance' &&
+                          expense.advanceDirection === 'received' &&
+                          Boolean(
+                            expense.linkedTransactionId &&
+                              settledReceivableParentIds.has(expense.linkedTransactionId),
+                          )
+                        }
                         onPress={() =>
                           router.push({
                             pathname: '/expenses/entry',
@@ -367,8 +393,20 @@ export function ExpenseHomeScreen() {
                 <View>
                   {latestBySource.map(({ source, latestExpense }, index) => {
                     const isIncoming =
-                      latestExpense.type === 'income' || latestExpense.type === 'refund';
+                      latestExpense.type === 'income' ||
+                      latestExpense.type === 'refund' ||
+                      (latestExpense.type === 'advance' &&
+                        latestExpense.advanceDirection === 'received');
                     const isTransfer = latestExpense.type === 'transfer';
+                    const isSettledAdvance =
+                      latestExpense.type === 'advance' &&
+                      ((latestExpense.advanceDirection === 'given' &&
+                        latestExpense.receivable?.status === 'settled') ||
+                        (latestExpense.advanceDirection === 'received' &&
+                          Boolean(
+                            latestExpense.linkedTransactionId &&
+                              settledReceivableParentIds.has(latestExpense.linkedTransactionId),
+                          )));
                     const latestLabel =
                       latestExpense.merchant?.trim() ||
                       latestExpense.notes?.trim() ||
@@ -425,8 +463,17 @@ export function ExpenseHomeScreen() {
                                 sign={resolveTransactionAmountSign(
                                   latestExpense.type,
                                   getTransactionTransferDirection(latestExpense),
+                                  getTransactionAdvanceDirection(latestExpense),
                                 )}
-                                tone={isIncoming ? 'income' : isTransfer ? 'muted' : 'expense'}
+                                tone={
+                                  isTransfer || isSettledAdvance
+                                    ? 'muted'
+                                    : isIncoming
+                                      ? 'income'
+                                      : latestExpense.type === 'investment'
+                                        ? 'default'
+                                        : 'expense'
+                                }
                               />
                               <Text variant="caption" tabular>
                                 {formatDisplayDateTime(
