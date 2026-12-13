@@ -246,11 +246,7 @@ export function PaymentSourcesScreen() {
                   />
                 }
                 title={src.friendlyName}
-                subtitle={
-                  src.sourceType === 'planned'
-                    ? 'Set aside for future expenses · Stays in account'
-                    : 'Always available · No card number needed'
-                }
+                subtitle="Always available · No card number needed"
               />
             </React.Fragment>
           ))}

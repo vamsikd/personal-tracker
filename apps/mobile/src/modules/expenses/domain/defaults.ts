@@ -141,7 +141,6 @@ export interface BuiltInPaymentSourceSeed {
 
 export const BUILT_IN_PAYMENT_SOURCES: readonly BuiltInPaymentSourceSeed[] = [
   { id: 'src_cash', friendlyName: 'Cash', sourceType: 'cash' },
-  { id: 'src_planned', friendlyName: 'Planned', sourceType: 'planned' },
   { id: 'src_other', friendlyName: 'Other', sourceType: 'other' },
 ] as const;
 
@@ -338,8 +337,6 @@ export function formatPaymentSourceTypeLabel(sourceType: PaymentSourceType): str
     case 'bank_account':
     case 'debit_card':
       return 'Bank Account';
-    case 'planned':
-      return 'Set aside for future expenses';
     default:
       return 'Built-in';
   }

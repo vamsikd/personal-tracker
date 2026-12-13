@@ -1,4 +1,4 @@
-import { Banknote, CalendarClock, CreditCard, Landmark, Wallet } from 'lucide-react-native';
+import { Banknote, CreditCard, Landmark, Wallet } from 'lucide-react-native';
 import React from 'react';
 import { Text as RNText, View } from 'react-native';
 
@@ -86,7 +86,7 @@ export interface BankBadgeProps {
 
 /**
  * Brand-palette monogram badge for major Indian banks (HDFC, ICICI, SBI, Axis, Kotak, etc.)
- * with clean icon fallbacks for built-in methods (Cash, Planned, Other) and generic cards/accounts.
+ * with clean icon fallbacks for built-in methods (Cash, Other) and generic cards/accounts.
  */
 export function BankBadge({ name, institutionName, sourceType, size = 'md' }: BankBadgeProps) {
   const { palette } = useTheme();
@@ -136,8 +136,6 @@ export function BankBadge({ name, institutionName, sourceType, size = 'md' }: Ba
     >
       {sourceType === 'cash' ? (
         <Banknote size={iconSize} color={palette.primary} />
-      ) : sourceType === 'planned' ? (
-        <CalendarClock size={iconSize} color={palette.primary} />
       ) : sourceType === 'credit_card' ? (
         <CreditCard size={iconSize} color={palette.primary} />
       ) : sourceType === 'bank_account' || sourceType === 'debit_card' ? (

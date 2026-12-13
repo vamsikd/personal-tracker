@@ -12,7 +12,6 @@ const CREDIT_VERB_REGEX = /\b(credited|received|deposited)\b/i;
 const NON_PAIRABLE_SOURCE_IDS = new Set([
   'src_other',
   'src_cash',
-  'src_planned',
   'src_upi',
 ]);
 

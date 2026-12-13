@@ -15,6 +15,7 @@ import {
   buildDefaultCategories,
   categoryKindForExpenseType,
   formatPaymentSourceTypeLabel,
+  mergeWithBuiltInPaymentSources,
   mergeWithDefaultCategories,
   resolveExpenseTypeForCategory,
   resolveTransactionAmountSign,
@@ -315,7 +316,6 @@ describe('expense analytics & schema', () => {
     expect(formatPaymentSourceTypeLabel('credit_card')).toBe('Credit Card');
     expect(formatPaymentSourceTypeLabel('bank_account')).toBe('Bank Account');
     expect(formatPaymentSourceTypeLabel('debit_card')).toBe('Bank Account');
-    expect(formatPaymentSourceTypeLabel('planned')).toBe('Set aside for future expenses');
     expect(formatPaymentSourceTypeLabel('cash')).toBe('Built-in');
 
     expect(resolveTransactionAmountSign('expense')).toBe('minus');
@@ -796,5 +796,73 @@ describe('expense analytics & schema', () => {
     };
     const legacySummary = computeMonthlySummary(items, legacyConfig, merged);
     expect(legacySummary.monthlyLimitPaise).toBe(1_000_000);
+  });
+
+  it('retires src_planned from built-in sources and uniformly budgets custom and built-in Regular categories', () => {
+    const builtIn = buildBuiltInPaymentSources('u1');
+    expect(builtIn.map((s) => s.id)).toEqual(['src_cash', 'src_other']);
+    const mergedSources = mergeWithBuiltInPaymentSources([], 'u1');
+    expect(mergedSources.some((s) => s.id === 'src_planned')).toBe(false);
+
+    const customCat = {
+      id: 'cat_custom_pet',
+      name: 'Pet Care',
+      kind: 'expense' as const,
+      icon: 'sparkles' as const,
+      colorToken: 'teal' as const,
+      isActive: true,
+      createdByUid: 'u1',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+    };
+    const categories = mergeWithDefaultCategories([customCat], 'u1').map((cat) =>
+      cat.id === 'cat_utilities' ? { ...cat, isActive: false } : cat,
+    );
+
+    const budget: BudgetConfig = {
+      id: 'budgets',
+      createdByUid: 'u1',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      monthlyLimitPaise: null,
+      warningThresholdPct: 80,
+      categoryLimits: {
+        cat_groceries: 400_000, // Built-in Regular: ₹4,000
+        cat_custom_pet: 200_000, // Custom Regular: ₹2,000
+        cat_one_time: 500_000, // Excluded: One-Time
+        cat_utilities: 100_000, // Excluded: inactive
+        cat_inv_gold: 300_000, // Excluded: investment kind
+      },
+    };
+
+    const items: Expense[] = [
+      makeExpense({
+        id: 'pet_1',
+        type: 'expense',
+        amountPaise: 150_000, // ₹1,500
+        categoryId: 'cat_custom_pet',
+        categoryName: 'Pet Care',
+      }),
+      makeExpense({
+        id: 'groc_1',
+        type: 'expense',
+        amountPaise: 150_000, // ₹1,500
+        categoryId: 'cat_groceries',
+        categoryName: 'Groceries',
+      }),
+    ];
+
+    const summary = computeMonthlySummary(items, budget, categories);
+    expect(summary.monthlyLimitPaise).toBe(600_000); // ₹4,000 + ₹2,000
+    expect(summary.regularNetExpensePaise).toBe(300_000); // ₹3,000
+    expect(summary.budgetUtilizationPct).toBe(50);
+    expect(summary.categoryBudgets.map((b) => b.categoryId).sort()).toEqual([
+      'cat_custom_pet',
+      'cat_groceries',
+    ]);
   });
 });
