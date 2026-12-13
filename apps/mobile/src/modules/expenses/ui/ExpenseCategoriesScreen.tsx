@@ -26,6 +26,7 @@ import { generateId } from '@/core/utils';
 import {
   CATEGORY_COLOR_TOKENS,
   CATEGORY_ICON_KEYS,
+  CATEGORY_KINDS,
   type CategoryColorToken,
   type CategoryIconKey,
   type CategoryKind,
@@ -63,11 +64,15 @@ export function ExpenseCategoriesScreen() {
     setIconInput(
       activeKind === 'income'
         ? 'wallet'
-        : activeKind === 'transfer'
-          ? 'arrow-left-right'
-          : 'tag',
+        : activeKind === 'investment'
+          ? 'trending-up'
+          : activeKind === 'transfer'
+            ? 'arrow-left-right'
+            : 'tag',
     );
-    setColorInput(activeKind === 'transfer' ? 'slate' : 'blue');
+    setColorInput(
+      activeKind === 'transfer' ? 'slate' : activeKind === 'investment' ? 'emerald' : 'blue',
+    );
     setFormError(null);
     setModalOpen(true);
   };
@@ -138,6 +143,7 @@ export function ExpenseCategoriesScreen() {
         options={[
           { value: 'expense', label: 'Expense' },
           { value: 'income', label: 'Income' },
+          { value: 'investment', label: 'Invest' },
           { value: 'transfer', label: 'Transfer' },
         ]}
       />
@@ -153,9 +159,7 @@ export function ExpenseCategoriesScreen() {
           />
         ) : null}
 
-        <TabContent
-          activeIndex={activeKind === 'expense' ? 0 : activeKind === 'income' ? 1 : 2}
-        >
+        <TabContent activeIndex={CATEGORY_KINDS.indexOf(activeKind)}>
           <Card className="px-3 py-1">
             {visibleCategories.map((cat, idx) => (
               <React.Fragment key={cat.id}>
@@ -210,7 +214,15 @@ export function ExpenseCategoriesScreen() {
         title={
           editing
             ? 'Edit Category'
-            : `New ${activeKind === 'income' ? 'Income' : activeKind === 'transfer' ? 'Transfer' : 'Expense'} Category`
+            : `New ${
+                activeKind === 'income'
+                  ? 'Income'
+                  : activeKind === 'investment'
+                    ? 'Investment'
+                    : activeKind === 'transfer'
+                      ? 'Transfer'
+                      : 'Expense'
+              } Category`
         }
         footer={
           <Button

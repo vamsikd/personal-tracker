@@ -7,6 +7,7 @@ import {
   CreditCard,
   Tag,
   Trash2,
+  TrendingUp,
 } from 'lucide-react-native';
 import React from 'react';
 import { Pressable, View } from 'react-native';
@@ -71,6 +72,7 @@ export function SmsDraftReviewRow({
   const { palette } = useTheme();
   const isIncoming = item.type === 'income' || item.type === 'refund';
   const isTransfer = item.type === 'transfer';
+  const isInvestment = item.type === 'investment';
 
   const sourceLabel = item.paymentSourceName || 'Other';
 
@@ -78,7 +80,12 @@ export function SmsDraftReviewRow({
 
   const resolvedCategoryLabel = isTransfer
     ? item.categoryName?.trim() || 'Transfer'
-    : item.categoryName?.trim() || (item.type === 'income' ? 'Other Income' : 'Other');
+    : item.categoryName?.trim() ||
+      (item.type === 'income'
+        ? 'Other Income'
+        : isInvestment
+          ? 'Other Investments'
+          : 'Other');
   const metadataLine = isTransfer
     ? item.transferDirectionLabel?.trim() || sourceLabel
     : `${resolvedCategoryLabel} · ${sourceLabel}`;
@@ -91,7 +98,7 @@ export function SmsDraftReviewRow({
         style={{
           backgroundColor: isIncoming
             ? `${palette.success}22`
-            : isTransfer
+            : isTransfer || isInvestment
               ? palette.primarySoft
               : `${palette.destructive}22`,
         }}
@@ -101,6 +108,8 @@ export function SmsDraftReviewRow({
           <ArrowDownLeft size={17} color={palette.success} strokeWidth={2.25} />
         ) : isTransfer ? (
           <ArrowLeftRight size={16} color={palette.primary} strokeWidth={2.25} />
+        ) : isInvestment ? (
+          <TrendingUp size={16} color={palette.primary} strokeWidth={2.25} />
         ) : (
           <ArrowUpRight size={17} color={palette.destructive} strokeWidth={2.25} />
         )}
@@ -122,7 +131,7 @@ export function SmsDraftReviewRow({
           <AmountText
             paise={item.amountPaise}
             sign={resolveTransactionAmountSign(item.type, item.transferDirection)}
-            tone={isIncoming ? 'income' : isTransfer ? 'muted' : 'expense'}
+            tone={isIncoming ? 'income' : isTransfer ? 'muted' : isInvestment ? 'default' : 'expense'}
           />
         </View>
 

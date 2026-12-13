@@ -13,8 +13,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CardSkeleton, ErrorBanner } from '@/components/feedback';
 import {
+  AmountText,
   Badge,
   Button,
+  Card,
+  InfoTip,
   ScreenHeader,
   SectionCard,
   SegmentedControl,
@@ -55,6 +58,15 @@ export function BudgetsConfigScreen() {
   );
 }
 
+function parseOptionalRupeesToPaise(raw: string): number {
+  const cleaned = raw.replace(/,/g, '').trim();
+  if (cleaned.length === 0) {
+    return 0;
+  }
+  const val = Number(cleaned);
+  return Number.isFinite(val) && val > 0 ? rupeesToPaise(val) : 0;
+}
+
 function BudgetsConfigForm({
   initial,
   categories,
@@ -68,8 +80,8 @@ function BudgetsConfigForm({
   const readOnly = !canWrite;
   const saveMutation = useSaveBudgetConfig();
 
-  const [monthlyInput, setMonthlyInput] = useState(
-    initial?.monthlyLimitPaise ? String(initial.monthlyLimitPaise / 100) : '',
+  const [investmentInput, setInvestmentInput] = useState(
+    initial?.monthlyInvestmentTargetPaise ? String(initial.monthlyInvestmentTargetPaise / 100) : '',
   );
   const [thresholdPct, setThresholdPct] = useState<number>(initial?.warningThresholdPct ?? 80);
   const [categoryInputs, setCategoryInputs] = useState<Record<string, string>>(() => {
@@ -88,22 +100,40 @@ function BudgetsConfigForm({
     [categories],
   );
 
+  const derivedExpensesBudgetPaise = useMemo(
+    () =>
+      expenseCategories.reduce(
+        (sum, cat) => sum + parseOptionalRupeesToPaise(categoryInputs[cat.id] ?? ''),
+        0,
+      ),
+    [categoryInputs, expenseCategories],
+  );
+
+  const derivedInvestmentBudgetPaise = useMemo(
+    () => parseOptionalRupeesToPaise(investmentInput),
+    [investmentInput],
+  );
+
+  const overallBudgetPaise = derivedExpensesBudgetPaise + derivedInvestmentBudgetPaise;
+
   const handleSave = async () => {
     setError(null);
 
-    let monthlyLimitPaise: number | null = null;
-    const trimmedMonthly = monthlyInput.replace(/,/g, '').trim();
-    if (trimmedMonthly.length > 0) {
-      const val = Number(trimmedMonthly);
+    let monthlyInvestmentTargetPaise: number | null = null;
+    const trimmedInvestment = investmentInput.replace(/,/g, '').trim();
+    if (trimmedInvestment.length > 0) {
+      const val = Number(trimmedInvestment);
       if (!Number.isFinite(val) || val <= 0) {
-        setError('Overall monthly budget must be greater than ₹0 (or leave empty).');
+        setError('Investments budget must be greater than ₹0 (or leave empty).');
         return;
       }
-      monthlyLimitPaise = rupeesToPaise(val);
+      monthlyInvestmentTargetPaise = rupeesToPaise(val);
     }
 
     const categoryLimits: Record<string, number> = {};
-    for (const [catId, raw] of Object.entries(categoryInputs)) {
+    let derivedExpenseSumPaise = 0;
+    for (const cat of expenseCategories) {
+      const raw = categoryInputs[cat.id] ?? '';
       const cleaned = raw.replace(/,/g, '').trim();
       if (cleaned.length === 0) {
         continue;
@@ -113,8 +143,12 @@ function BudgetsConfigForm({
         setError('All category limits must be positive rupee amounts.');
         return;
       }
-      categoryLimits[catId] = rupeesToPaise(val);
+      const paise = rupeesToPaise(val);
+      categoryLimits[cat.id] = paise;
+      derivedExpenseSumPaise += paise;
     }
+
+    const monthlyLimitPaise = derivedExpenseSumPaise > 0 ? derivedExpenseSumPaise : null;
 
     Keyboard.dismiss();
     const nowIso = new Date().toISOString();
@@ -122,7 +156,7 @@ function BudgetsConfigForm({
       await saveMutation.mutateAsync({
         id: 'budgets',
         monthlyLimitPaise,
-        monthlyInvestmentTargetPaise: initial?.monthlyInvestmentTargetPaise ?? null,
+        monthlyInvestmentTargetPaise,
         warningThresholdPct: thresholdPct,
         categoryLimits,
         createdByUid: initial?.createdByUid ?? userUid,
@@ -171,31 +205,42 @@ function BudgetsConfigForm({
         >
         {error ? <ErrorBanner message={error} onRetry={() => setError(null)} retryLabel="Dismiss" /> : null}
 
-        <SectionCard
-          title="Overall Monthly Budget"
-          icon={<PieChart size={16} color={palette.primary} />}
-          compact
-        >
-          <View className="h-12 flex-row items-center rounded-xl border border-input bg-muted px-3">
-            <Text variant="heading" className="mr-2 text-muted-foreground">
-              ₹
-            </Text>
-            <TextInput
-              value={monthlyInput}
-              onChangeText={setMonthlyInput}
-              editable={!readOnly}
-              placeholder={readOnly ? 'Not set' : 'e.g., 100000 (optional)'}
-              placeholderTextColor={palette.mutedForeground}
-              keyboardType="decimal-pad"
-              style={{ color: palette.foreground }}
-              className="flex-1 text-[17px] font-semibold"
+        <Card className="items-center gap-2.5 px-3.5 py-3.5">
+          <View className="items-center gap-0.5">
+            <View className="flex-row items-center justify-center gap-1.5">
+              <PieChart size={15} color={palette.primary} />
+              <Text className="text-[13px] font-medium text-muted-foreground">
+                Overall Monthly Budget
+              </Text>
+              <InfoTip
+                title="Overall Monthly Budget"
+                message="Automatically derived as Expenses (sum of category budgets) + Investments."
+              />
+            </View>
+            <AmountText
+              paise={overallBudgetPaise}
+              round
+              size="hero"
+              sign="none"
+              className="text-[26px] leading-8"
             />
           </View>
-        </SectionCard>
+          <View className="w-full flex-row items-center rounded-xl border border-border bg-muted/60 px-3 py-2">
+            <View className="flex-1 items-center">
+              <Text variant="caption">Expenses</Text>
+              <AmountText paise={derivedExpensesBudgetPaise} round size="sm" sign="none" />
+            </View>
+            <View className="mx-3 h-7 w-px bg-border" />
+            <View className="flex-1 items-center">
+              <Text variant="caption">Investments</Text>
+              <AmountText paise={derivedInvestmentBudgetPaise} round size="sm" sign="none" />
+            </View>
+          </View>
+        </Card>
 
         <SectionCard
           title="Warning Threshold"
-          infoTip="Progress bars turn amber and a local notification fires when spending reaches this percentage of your budget."
+          infoTip="Progress bars turn amber and a local notification fires when spending reaches this percentage of your Expenses budget."
           icon={<Bell size={16} color={palette.primary} />}
           compact
         >
@@ -218,8 +263,37 @@ function BudgetsConfigForm({
         </SectionCard>
 
         <SectionCard
-          title="Category Budgets (Monthly)"
-          infoTip="Leave any category blank to track it without a cap."
+          title="Investments"
+          infoTip="Configured at the Investments type level rather than per category. Excluded from the Operating Budget Ring."
+          compact
+        >
+          <View className="flex-row items-center gap-3 py-1.5">
+            <CategoryBadge icon="trending-up" colorToken="emerald" size="sm" />
+            <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
+              Investments
+            </Text>
+            <View className="h-10 w-28 flex-row items-center rounded-xl border border-input bg-muted px-2.5">
+              <Text variant="caption" className="mr-1 text-muted-foreground">
+                ₹
+              </Text>
+              <TextInput
+                value={investmentInput}
+                editable={!readOnly}
+                onChangeText={setInvestmentInput}
+                placeholder="None"
+                placeholderTextColor={palette.mutedForeground}
+                keyboardType="decimal-pad"
+                style={{ color: palette.foreground }}
+                className="flex-1 text-right text-[14px] font-medium"
+              />
+            </View>
+          </View>
+        </SectionCard>
+
+        <SectionCard
+          title="Expenses"
+          infoTip="Derived from the sum of category budgets below; drives Home's Operating Budget Ring. Leave any category blank to track without a cap."
+          rightSlot={<AmountText paise={derivedExpensesBudgetPaise} round size="md" sign="none" />}
           compact
         >
           {expenseCategories.map((cat, idx) => (
