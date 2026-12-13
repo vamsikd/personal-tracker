@@ -226,9 +226,11 @@ export function ExpenseTransactionsScreen() {
       categories.find((c) =>
         draft.type === 'income'
           ? c.id === 'cat_other_income'
-          : draft.type === 'transfer'
-            ? c.id === 'cat_transfer'
-            : c.id === 'cat_other_expense',
+          : draft.type === 'investment'
+            ? c.id === 'cat_inv_other'
+            : draft.type === 'transfer'
+              ? c.id === 'cat_transfer'
+              : c.id === 'cat_other_expense',
       ) ??
       categories[0];
 
@@ -760,6 +762,7 @@ export function ExpenseTransactionsScreen() {
                 { value: 'all', label: 'All' },
                 { value: 'expense', label: 'Expense' },
                 { value: 'income', label: 'Income' },
+                { value: 'investment', label: 'Investment' },
                 { value: 'transfer', label: 'Transfer' },
                 { value: 'refund', label: 'Refund' },
               ] as const

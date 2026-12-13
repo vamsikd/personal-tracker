@@ -15,6 +15,7 @@ import {
   Pencil,
   RotateCcw,
   Sparkles,
+  TrendingUp,
   X,
 } from 'lucide-react-native';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -353,8 +354,10 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     [activeCategories, aliases, notesInput],
   );
 
+  const suggestionMatchesType =
+    Boolean(suggestion) && categoriesForType.some((c) => c.id === suggestion?.categoryId);
   const effectiveCategoryId =
-    !categoryTouched && suggestion ? suggestion.categoryId : categoryId;
+    !categoryTouched && suggestion && suggestionMatchesType ? suggestion.categoryId : categoryId;
   const selectedCategory =
     categories.find((c) => c.id === effectiveCategoryId) ?? categoriesForType[0] ?? categories[0];
   const selectedSource =
@@ -577,9 +580,11 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         categories.find((c) =>
           parsedPaste.type === 'income'
             ? c.id === 'cat_other_income'
-            : parsedPaste.type === 'transfer'
-              ? c.id === 'cat_transfer'
-              : c.id === 'cat_other_expense',
+            : parsedPaste.type === 'investment'
+              ? c.id === 'cat_inv_other'
+              : parsedPaste.type === 'transfer'
+                ? c.id === 'cat_transfer'
+                : c.id === 'cat_other_expense',
         ) ??
         categories[0];
 
@@ -758,7 +763,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                       ) : null}
                     </View>
 
-                    {suggestion && !readOnly ? (
+                    {suggestion && suggestionMatchesType && !readOnly ? (
                       <Pressable
                         accessibilityRole="button"
                         onPress={() => {
@@ -783,6 +788,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                     <SegmentedControl<ExpenseType>
                       accessibilityLabel="Transaction type"
                       variant="tiles"
+                      columns={3}
                       value={type}
                       disabled={readOnly}
                       onChange={(nextType) => {
@@ -802,7 +808,9 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                           const fallback =
                             (nextType === 'refund'
                               ? activeCategories.find((c) => c.id === 'cat_other_expense')
-                              : undefined) ?? activeCategories.find((c) => c.kind === nextKind);
+                              : nextType === 'investment'
+                                ? activeCategories.find((c) => c.id === 'cat_inv_mutual_funds')
+                                : undefined) ?? activeCategories.find((c) => c.kind === nextKind);
                           if (fallback) {
                             setCategoryId(fallback.id);
                             setCategoryTouched(false);
@@ -825,6 +833,16 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                           label: 'Income',
                           renderIcon: (selected) => (
                             <ArrowDownLeft
+                              size={16}
+                              color={selected ? palette.primary : palette.mutedForeground}
+                            />
+                          ),
+                        },
+                        {
+                          value: 'investment',
+                          label: 'Investment',
+                          renderIcon: (selected) => (
+                            <TrendingUp
                               size={16}
                               color={selected ? palette.primary : palette.mutedForeground}
                             />
@@ -1108,7 +1126,15 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                           ? 'Update Transaction'
                           : prefill
                             ? 'Save & Approve'
-                            : 'Save Expense'
+                            : type === 'investment'
+                              ? 'Save Investment'
+                              : type === 'income'
+                                ? 'Save Income'
+                                : type === 'transfer'
+                                  ? 'Save Transfer'
+                                  : type === 'refund'
+                                    ? 'Save Refund'
+                                    : 'Save Expense'
                     }
                     loading={isSaving}
                     onPress={() => void handleSaveManual()}

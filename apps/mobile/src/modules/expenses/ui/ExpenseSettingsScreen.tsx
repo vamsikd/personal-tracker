@@ -112,9 +112,19 @@ export function ExpenseSettingsScreen({ embedded = false }: ExpenseSettingsScree
           icon={<PieChart size={18} color={palette.primary} />}
           title="Budgets & Limits"
           subtitle={
-            budgets?.monthlyLimitPaise || budgetedCatCount > 0
-              ? `${budgetedCatCount} category ${budgetedCatCount === 1 ? 'limit' : 'limits'} · Alert at ${budgets?.warningThresholdPct ?? 80}%`
-              : 'Set monthly & category spending limits'
+            budgets?.monthlyLimitPaise ||
+            budgets?.monthlyInvestmentTargetPaise ||
+            budgetedCatCount > 0
+              ? [
+                  budgetedCatCount > 0
+                    ? `${budgetedCatCount} category ${budgetedCatCount === 1 ? 'limit' : 'limits'}`
+                    : null,
+                  budgets?.monthlyInvestmentTargetPaise ? 'Investments budgeted' : null,
+                  `Alert at ${budgets?.warningThresholdPct ?? 80}%`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : 'Set monthly, investment & category targets'
           }
           showChevron
           onPress={() => router.push('/expenses/budgets')}

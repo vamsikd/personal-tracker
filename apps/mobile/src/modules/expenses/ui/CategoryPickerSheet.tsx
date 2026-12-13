@@ -38,25 +38,52 @@ export function CategoryPickerSheet({
 }: CategoryPickerSheetProps) {
   const { palette } = useTheme();
 
-  const { primary, secondary, secondaryHeading } = useMemo(() => {
+  const { primary, secondarySections } = useMemo(() => {
     const active = categories.filter((c) => c.isActive && c.deletedAt === null);
     if (!transactionType) {
-      return { primary: active, secondary: [] as ExpenseCategory[], secondaryHeading: null };
+      return {
+        primary: active,
+        secondarySections: [] as { heading: string; items: ExpenseCategory[] }[],
+      };
     }
 
     const primaryKind = categoryKindForExpenseType(transactionType);
     const primaryList = active.filter((c) => c.kind === primaryKind);
 
     if (!includeTransfers) {
-      return { primary: primaryList, secondary: [] as ExpenseCategory[], secondaryHeading: null };
+      return {
+        primary: primaryList,
+        secondarySections: [] as { heading: string; items: ExpenseCategory[] }[],
+      };
     }
 
-    const secondaryKind = primaryKind === 'transfer' ? 'expense' : 'transfer';
-    const secondaryList = active.filter((c) => c.kind === secondaryKind);
+    const sections: { heading: string; items: ExpenseCategory[] }[] = [];
+    const pushKind = (kind: ExpenseCategory['kind'], heading: string) => {
+      if (kind === primaryKind) {
+        return;
+      }
+      const items = active.filter((c) => c.kind === kind);
+      if (items.length > 0) {
+        sections.push({ heading, items });
+      }
+    };
+
+    if (primaryKind === 'expense') {
+      pushKind('investment', 'Investments');
+      pushKind('transfer', 'Transfer / Non-Expense');
+    } else if (primaryKind === 'investment') {
+      pushKind('expense', 'Expense');
+      pushKind('transfer', 'Transfer / Non-Expense');
+    } else if (primaryKind === 'transfer') {
+      pushKind('expense', 'Expense');
+      pushKind('investment', 'Investments');
+    } else {
+      pushKind('transfer', 'Transfer / Non-Expense');
+    }
+
     return {
       primary: primaryList,
-      secondary: secondaryList,
-      secondaryHeading: secondaryKind === 'transfer' ? 'Transfer / Non-Expense' : 'Expense',
+      secondarySections: sections,
     };
   }, [categories, includeTransfers, transactionType]);
 
@@ -81,15 +108,15 @@ export function CategoryPickerSheet({
     <BottomSheet visible={visible} onClose={onClose} title="Select Category">
       {renderCategoryRows(primary)}
 
-      {secondary.length > 0 && secondaryHeading ? (
-        <View className="mt-2">
+      {secondarySections.map((section) => (
+        <View key={section.heading} className="mt-2">
           <Separator />
           <Text className="px-1 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            {secondaryHeading}
+            {section.heading}
           </Text>
-          {renderCategoryRows(secondary)}
+          {renderCategoryRows(section.items)}
         </View>
-      ) : null}
+      ))}
     </BottomSheet>
   );
 }

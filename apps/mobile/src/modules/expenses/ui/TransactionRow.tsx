@@ -33,9 +33,10 @@ export function TransactionRow({
 
   const isIncoming = expense.type === 'income' || expense.type === 'refund';
   const isTransfer = expense.type === 'transfer';
+  const isInvestment = expense.type === 'investment';
   const expenseTimestamp = getExpenseTimestamp(expense);
   const timeLabel = formatDisplayTime(expenseTimestamp);
-  const typeTag = expense.type === 'refund' ? 'Refund' : null;
+  const typeTag = expense.type === 'refund' ? 'Refund' : isInvestment ? 'Invest' : null;
   const secondaryRightLabel = showDate
     ? formatDisplayDateTime(expense.transactionDate, expenseTimestamp)
     : typeTag && timeLabel
@@ -67,7 +68,7 @@ export function TransactionRow({
         <AmountText
           paise={expense.amountPaise}
           sign={resolveTransactionAmountSign(expense.type, getTransactionTransferDirection(expense))}
-          tone={isIncoming ? 'income' : isTransfer ? 'muted' : 'expense'}
+          tone={isIncoming ? 'income' : isTransfer ? 'muted' : isInvestment ? 'default' : 'expense'}
         />
         {secondaryRightLabel ? (
           <Text variant="caption" tabular>
