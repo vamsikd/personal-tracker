@@ -15,6 +15,7 @@ import { EmptyState } from '@/components/feedback';
 import { Badge, GroupedSection, ListRow, ScreenHeader, Separator, Text } from '@/components/ui';
 import { useTheme } from '@/core/theme';
 
+import { isOneTimeCategory } from '../domain';
 import {
   useBudgetConfig,
   useExpenseCategories,
@@ -67,7 +68,16 @@ export function ExpenseSettingsScreen({ embedded = false }: ExpenseSettingsScree
 
   const customSourceCount = paymentSources.filter((s) => !s.isBuiltIn && s.isActive).length;
   const activeCatCount = categories.filter((c) => c.isActive).length;
-  const budgetedCatCount = budgets ? Object.keys(budgets.categoryLimits).length : 0;
+  const categoryById = new Map(categories.map((cat) => [cat.id, cat]));
+  const budgetedCatCount = budgets
+    ? Object.entries(budgets.categoryLimits).filter(([categoryId, limit]) => {
+        if (!Number.isInteger(limit) || limit <= 0 || isOneTimeCategory(categoryId)) {
+          return false;
+        }
+        const cat = categoryById.get(categoryId);
+        return !cat || (cat.isActive && cat.kind === 'expense');
+      }).length
+    : 0;
 
   const content = (
     <ScrollView contentContainerClassName="gap-3 px-4 pb-8 pt-3">
@@ -101,8 +111,8 @@ export function ExpenseSettingsScreen({ embedded = false }: ExpenseSettingsScree
           title="Payment Sources"
           subtitle={
             customSourceCount > 0
-              ? `${customSourceCount} custom ${customSourceCount === 1 ? 'card/account' : 'cards/accounts'} + Cash, Planned & Other`
-              : 'Credit cards & bank accounts + Cash, Planned & Other'
+              ? `${customSourceCount} custom ${customSourceCount === 1 ? 'card/account' : 'cards/accounts'} + Cash & Other`
+              : 'Credit cards & bank accounts + Cash & Other'
           }
           showChevron
           onPress={() => router.push('/expenses/payment-sources')}

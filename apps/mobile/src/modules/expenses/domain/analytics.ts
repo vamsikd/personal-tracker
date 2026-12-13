@@ -351,6 +351,9 @@ export function computeMonthlySummary(
         continue;
       }
       const catMeta = categoryById.get(categoryId);
+      if (catMeta && (!catMeta.isActive || catMeta.kind !== 'expense')) {
+        continue;
+      }
       const spentPaise = getNetCategorySpendPaise(categoryId);
       const utilizationPct = Math.round((spentPaise / limitPaise) * 100);
       const status = resolveBudgetStatus(spentPaise, limitPaise, warningThresholdPct);

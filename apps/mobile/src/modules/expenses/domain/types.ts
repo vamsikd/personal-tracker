@@ -37,7 +37,6 @@ export const PAYMENT_SOURCE_TYPES = [
   'bank_account',
   'upi',
   'cash',
-  'planned',
   'other',
 ] as const;
 export type PaymentSourceType = (typeof PAYMENT_SOURCE_TYPES)[number];
