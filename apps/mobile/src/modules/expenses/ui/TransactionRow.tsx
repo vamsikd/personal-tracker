@@ -8,6 +8,7 @@ import {
   type Expense,
   type ExpenseCategory,
   getExpenseTimestamp,
+  getTransactionTransferDirection,
   resolveTransactionAmountSign,
 } from '../domain';
 
@@ -65,7 +66,7 @@ export function TransactionRow({
       <View className="items-end gap-0.5">
         <AmountText
           paise={expense.amountPaise}
-          sign={resolveTransactionAmountSign(expense.type, expense.transferDirection)}
+          sign={resolveTransactionAmountSign(expense.type, getTransactionTransferDirection(expense))}
           tone={isIncoming ? 'income' : isTransfer ? 'muted' : 'expense'}
         />
         {secondaryRightLabel ? (

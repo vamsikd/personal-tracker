@@ -31,6 +31,7 @@ import {
   computeLatestByPaymentSource,
   computeMonthlySummary,
   computeSafeToSpendPerDayPaise,
+  getTransactionTransferDirection,
   resolveTransactionAmountSign,
 } from '../domain';
 import {
@@ -515,7 +516,7 @@ export function ExpenseHomeScreen() {
                                 paise={latestExpense.amountPaise}
                                 sign={resolveTransactionAmountSign(
                                   latestExpense.type,
-                                  latestExpense.transferDirection,
+                                  getTransactionTransferDirection(latestExpense),
                                 )}
                                 tone={isIncoming ? 'income' : isTransfer ? 'muted' : 'expense'}
                               />

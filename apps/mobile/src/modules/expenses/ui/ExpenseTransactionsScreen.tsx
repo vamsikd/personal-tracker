@@ -42,6 +42,7 @@ import { formatDisplayDate, generateId } from '@/core/utils';
 
 import {
   buildMonthWindow,
+  buildTransaction,
   type CategoryKind,
   type EntryMethod,
   EXPENSE_SCHEMA_VERSION,
@@ -165,6 +166,7 @@ export function ExpenseTransactionsScreen() {
         const haystack = [
           item.merchant ?? '',
           item.notes ?? '',
+          item.description ?? '',
           item.categoryName,
           item.paymentSourceName,
         ]
@@ -239,7 +241,7 @@ export function ExpenseTransactionsScreen() {
     try {
       await smsQueue.approveDraft({
         smsMessageHash: draft.smsMessageHash,
-        expense: {
+        expense: buildTransaction({
           id: generateId(),
           createdByUid: userUid,
           createdAt: nowIso,
@@ -252,6 +254,7 @@ export function ExpenseTransactionsScreen() {
           categoryName: targetCategory.name,
           merchant: draft.merchant ?? draft.transferDirectionLabel ?? null,
           notes: draft.transferDirectionLabel ?? draft.merchant,
+          description: draft.description ?? null,
           transactionDate: draft.transactionDate,
           transactionAt: draft.receivedAt,
           transferDirection: draft.type === 'transfer' ? (draft.transferDirection ?? null) : null,
@@ -262,7 +265,7 @@ export function ExpenseTransactionsScreen() {
           entryMethod: 'sms_auto',
           smsMessageHash: draft.smsMessageHash,
           sourceSms: draft.sourceSms ?? null,
-        },
+        }),
       });
     } catch (err) {
       setReviewError(err instanceof Error ? err.message : 'Unable to approve SMS draft.');

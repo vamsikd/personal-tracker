@@ -689,4 +689,179 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
     // Viewer (Alice) can read dismissedSms so her phone skips dismissed hashes on next scan
     await assertSucceeds(getDoc(doc(aliceDb, 'users', OWNER_UID, 'expenseConfig', 'dismissedSms')));
   });
+
+  it('validates BOW-10 Transaction union, description, and ReceivableDetails invariants', async () => {
+    const ownerDb = authedDb(OWNER_UID, OWNER_EMAIL);
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', BOB_UID), makeMember(BOB_UID, BOB_EMAIL)));
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'moduleGrants', BOB_UID), {
+        granteeUid: BOB_UID,
+        email: BOB_EMAIL,
+        modules: { expenses: 'editor' },
+        grantedByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+      }),
+    );
+    const bobDb = authedDb(BOB_UID, BOB_EMAIL);
+
+    // Valid description + investment type succeed
+    await assertSucceeds(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-desc-1'),
+        makeExpense('exp-desc-1', OWNER_UID, {
+          description: 'Monthly groceries delivery',
+        }),
+      ),
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'inv-1'),
+        makeExpense('inv-1', OWNER_UID, {
+          type: 'investment',
+          categoryId: 'cat_mutual_funds',
+          categoryName: 'Mutual Funds',
+        }),
+      ),
+    );
+
+    // Description > 240 chars fails
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-desc-long'),
+        makeExpense('exp-desc-long', OWNER_UID, {
+          description: 'x'.repeat(241),
+        }),
+      ),
+    );
+
+    // Valid Advance (Given) + linked Advance (Received) succeed
+    await assertSucceeds(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'adv-1'),
+        makeExpense('adv-1', OWNER_UID, {
+          type: 'advance',
+          advanceDirection: 'given',
+          amountPaise: 100000,
+          receivable: {
+            counterpartyName: 'Friend A',
+            expectedAmountPaise: 100000,
+            receivedAmountPaise: 0,
+            writtenOffAmountPaise: 0,
+            status: 'pending',
+          },
+        }),
+      ),
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'adv-recv-1'),
+        makeExpense('adv-recv-1', OWNER_UID, {
+          type: 'advance',
+          advanceDirection: 'received',
+          amountPaise: 50000,
+          linkedTransactionId: 'adv-1',
+        }),
+      ),
+    );
+
+    // Advance without advanceDirection or non-advance with advanceDirection fails
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'adv-bad-1'),
+        makeExpense('adv-bad-1', OWNER_UID, { type: 'advance' }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-bad-dir'),
+        makeExpense('exp-bad-dir', OWNER_UID, { advanceDirection: 'given' }),
+      ),
+    );
+
+    // Valid Shared Expense succeeds; expected >= amount fails
+    await assertSucceeds(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'shared-1'),
+        makeExpense('shared-1', OWNER_UID, {
+          type: 'expense',
+          amountPaise: 300000,
+          receivable: {
+            counterpartyName: 'Office Group',
+            expectedAmountPaise: 200000,
+            receivedAmountPaise: 0,
+            writtenOffAmountPaise: 0,
+            status: 'pending',
+          },
+        }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'shared-bad'),
+        makeExpense('shared-bad', OWNER_UID, {
+          type: 'expense',
+          amountPaise: 100000,
+          receivable: {
+            counterpartyName: 'Office Group',
+            expectedAmountPaise: 100000,
+            receivedAmountPaise: 0,
+            writtenOffAmountPaise: 0,
+            status: 'pending',
+          },
+        }),
+      ),
+    );
+
+    // Forged writtenOffByUid or missing writtenOffAt fails
+    await assertFails(
+      updateDoc(doc(ownerDb, 'users', OWNER_UID, 'expenses', 'adv-1'), {
+        updatedAt: NOW,
+        receivable: {
+          counterpartyName: 'Friend A',
+          expectedAmountPaise: 100000,
+          receivedAmountPaise: 0,
+          writtenOffAmountPaise: 100000,
+          status: 'settled',
+          writtenOffAt: NOW,
+          writtenOffByUid: BOB_UID,
+        },
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(ownerDb, 'users', OWNER_UID, 'expenses', 'adv-1'), {
+        updatedAt: NOW,
+        receivable: {
+          counterpartyName: 'Friend A',
+          expectedAmountPaise: 100000,
+          receivedAmountPaise: 0,
+          writtenOffAmountPaise: 100000,
+          status: 'settled',
+          writtenOffByUid: OWNER_UID,
+        },
+      }),
+    );
+
+    // Valid write-off by owner succeeds, and editor can later update description preserving write-off audit
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'users', OWNER_UID, 'expenses', 'adv-1'), {
+        updatedAt: NOW,
+        receivable: {
+          counterpartyName: 'Friend A',
+          expectedAmountPaise: 100000,
+          receivedAmountPaise: 0,
+          writtenOffAmountPaise: 100000,
+          status: 'settled',
+          writtenOffAt: NOW,
+          writtenOffByUid: OWNER_UID,
+        },
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(bobDb, 'users', OWNER_UID, 'expenses', 'adv-1'), {
+        description: 'Closed advance',
+        updatedAt: NOW,
+      }),
+    );
+  });
 });

@@ -2,6 +2,8 @@ import { RepositoryError } from '@/core/domain';
 
 import {
   type BudgetConfig,
+  buildTransaction,
+  type BuildTransactionInput,
   EXPENSE_SCHEMA_VERSION,
   type Expense,
   type ExpenseCategory,
@@ -15,8 +17,11 @@ import type { ExpensesRepository } from './expensesRepository';
 const NOW = '2026-12-06T10:00:00.000Z';
 const LATER = '2026-12-06T12:00:00.000Z';
 
-function buildExpense(uid: string, overrides: Partial<Expense> & { id: string }): Expense {
-  return {
+function buildExpense(
+  uid: string,
+  overrides: Partial<BuildTransactionInput> & { id: string },
+): Expense {
+  return buildTransaction({
     createdByUid: uid,
     createdAt: NOW,
     updatedAt: NOW,
@@ -36,7 +41,7 @@ function buildExpense(uid: string, overrides: Partial<Expense> & { id: string })
     entryMethod: 'manual',
     smsMessageHash: null,
     ...overrides,
-  };
+  });
 }
 
 /**
@@ -73,7 +78,12 @@ export function runExpensesRepositoryContractTests(
     });
 
     it('creates, fetches, filters by date range, updates, and soft-deletes expenses', async () => {
-      const dec1 = buildExpense(ownerUid, { id: 'exp-1', transactionDate: '2026-12-01', amountPaise: 10000 });
+      const dec1 = buildExpense(ownerUid, {
+        id: 'exp-1',
+        transactionDate: '2026-12-01',
+        amountPaise: 10000,
+        description: 'Weekly staples',
+      });
       const dec6 = buildExpense(ownerUid, { id: 'exp-2', transactionDate: '2026-12-06', amountPaise: 25000 });
       const nov28 = buildExpense(ownerUid, { id: 'exp-3', transactionDate: '2026-11-28', amountPaise: 50000 });
 
@@ -83,6 +93,7 @@ export function runExpensesRepositoryContractTests(
 
       const fetched = await repo.getExpenseById(ownerUid, 'exp-2');
       expect(fetched).toEqual(dec6);
+      expect((await repo.getExpenseById(ownerUid, 'exp-1'))?.description).toBe('Weekly staples');
 
       const december = await repo.listExpenses(ownerUid, {
         startDate: '2026-12-01',
@@ -90,9 +101,16 @@ export function runExpensesRepositoryContractTests(
       });
       expect(december.map((e) => e.id)).toEqual(['exp-2', 'exp-1']);
 
-      const updated: Expense = { ...dec6, amountPaise: 30000, updatedAt: LATER };
+      const updated = buildExpense(ownerUid, {
+        ...dec6,
+        amountPaise: 30000,
+        description: 'Updated memo',
+        updatedAt: LATER,
+      });
       await repo.updateExpense(ownerUid, updated);
-      expect((await repo.getExpenseById(ownerUid, 'exp-2'))?.amountPaise).toBe(30000);
+      const fetchedUpdated = await repo.getExpenseById(ownerUid, 'exp-2');
+      expect(fetchedUpdated?.amountPaise).toBe(30000);
+      expect(fetchedUpdated?.description).toBe('Updated memo');
 
       await repo.removeExpense(ownerUid, 'exp-1', LATER);
       expect(await repo.getExpenseById(ownerUid, 'exp-1')).toBeNull();

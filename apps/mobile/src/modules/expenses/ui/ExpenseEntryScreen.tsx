@@ -55,6 +55,7 @@ import {
 } from '@/core/utils';
 
 import {
+  buildTransaction,
   categoryKindForExpenseType,
   type EntryMethod,
   EXPENSE_SCHEMA_VERSION,
@@ -243,11 +244,14 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     existing?.type ?? prefill?.type ?? 'expense',
   );
   const [transferDirection, setTransferDirection] = useState<TransferDirection>(
-    existing?.transferDirection ?? prefill?.transferDirection ?? 'out',
+    (existing?.type === 'transfer' ? existing.transferDirection : null) ??
+      prefill?.transferDirection ??
+      'out',
   );
   const [notesInput, setNotesInput] = useState(
     existing?.merchant ?? existing?.notes ?? prefill?.merchant ?? '',
   );
+  const [descriptionInput, setDescriptionInput] = useState(existing?.description ?? '');
   const [categoryId, setCategoryId] = useState<string>(
     existing?.categoryId ?? prefill?.categoryId ?? 'cat_groceries',
   );
@@ -459,8 +463,9 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     const nowIso = new Date().toISOString();
     const resolvedMerchant =
       suggestion?.merchantName ?? (trimmedNote.length > 0 ? trimmedNote.slice(0, 80) : null);
+    const trimmedDescription = descriptionInput.trim();
 
-    const payload: Expense = {
+    const payload: Expense = buildTransaction({
       id: existing?.id ?? generateId(),
       createdByUid: existing?.createdByUid ?? userUid,
       createdAt: existing?.createdAt ?? nowIso,
@@ -473,9 +478,19 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       categoryName: selectedCategory.name,
       merchant: resolvedMerchant,
       notes: trimmedNote.length > 0 ? trimmedNote.slice(0, 240) : null,
+      description: trimmedDescription.length > 0 ? trimmedDescription.slice(0, 240) : null,
       transactionDate,
       transactionAt,
       transferDirection: type === 'transfer' ? transferDirection : null,
+      advanceDirection: existing?.type === 'advance' ? existing.advanceDirection : undefined,
+      receivable:
+        existing && (existing.type === 'expense' || existing.type === 'advance')
+          ? (existing.receivable ?? undefined)
+          : undefined,
+      linkedTransactionId:
+        existing && (existing.type === 'refund' || existing.type === 'advance')
+          ? (existing.linkedTransactionId ?? undefined)
+          : undefined,
       paymentSourceId: selectedSource?.id ?? null,
       paymentSourceName: selectedSource?.friendlyName ?? 'Other',
       sourceType: selectedSource?.sourceType ?? 'other',
@@ -483,7 +498,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       entryMethod,
       smsMessageHash,
       sourceSms: sourceSmsInput.trim().length > 0 ? sourceSmsInput.trim().slice(0, 600) : null,
-    };
+    });
 
     Keyboard.dismiss();
     try {
@@ -574,31 +589,33 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       }
 
       const nowIso = new Date().toISOString();
-      await createMutation.mutateAsync({
-        id: generateId(),
-        createdByUid: userUid,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        deletedAt: null,
-        schemaVersion: EXPENSE_SCHEMA_VERSION,
-        amountPaise: parsedPaste.amountPaise,
-        type: parsedPaste.type,
-        categoryId: targetCategory.id,
-        categoryName: targetCategory.name,
-        merchant: parsedPaste.merchant ?? parsedPaste.transferDirectionLabel ?? null,
-        notes: parsedPaste.transferDirectionLabel ?? parsedPaste.merchant,
-        transactionDate: parsedPaste.transactionDate,
-        transactionAt: combineLocalDateAndTimeIso(parsedPaste.transactionDate, nowIso),
-        transferDirection:
-          parsedPaste.type === 'transfer' ? (parsedPaste.transferDirection ?? null) : null,
-        paymentSourceId: parsedPaste.paymentSourceId,
-        paymentSourceName: parsedPaste.paymentSourceName,
-        sourceType: parsedPaste.sourceType,
-        cardLastFour: parsedPaste.cardLastFour,
-        entryMethod: 'sms_paste',
-        smsMessageHash: hash,
-        sourceSms: pastedSms.trim().length > 0 ? pastedSms.trim().slice(0, 600) : null,
-      });
+      await createMutation.mutateAsync(
+        buildTransaction({
+          id: generateId(),
+          createdByUid: userUid,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+          schemaVersion: EXPENSE_SCHEMA_VERSION,
+          amountPaise: parsedPaste.amountPaise,
+          type: parsedPaste.type,
+          categoryId: targetCategory.id,
+          categoryName: targetCategory.name,
+          merchant: parsedPaste.merchant ?? parsedPaste.transferDirectionLabel ?? null,
+          notes: parsedPaste.transferDirectionLabel ?? parsedPaste.merchant,
+          transactionDate: parsedPaste.transactionDate,
+          transactionAt: combineLocalDateAndTimeIso(parsedPaste.transactionDate, nowIso),
+          transferDirection:
+            parsedPaste.type === 'transfer' ? (parsedPaste.transferDirection ?? null) : null,
+          paymentSourceId: parsedPaste.paymentSourceId,
+          paymentSourceName: parsedPaste.paymentSourceName,
+          sourceType: parsedPaste.sourceType,
+          cardLastFour: parsedPaste.cardLastFour,
+          entryMethod: 'sms_paste',
+          smsMessageHash: hash,
+          sourceSms: pastedSms.trim().length > 0 ? pastedSms.trim().slice(0, 600) : null,
+        }),
+      );
       router.back();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not save pasted SMS.');
@@ -970,6 +987,34 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         <ChevronRight size={17} color={palette.mutedForeground} />
                       ) : null}
                     </Pressable>
+                  </View>
+
+                  <View className="gap-1">
+                    <Text variant="caption" className="font-medium">
+                      Description (optional)
+                    </Text>
+                    <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
+                      <TextInput
+                        value={descriptionInput}
+                        onChangeText={setDescriptionInput}
+                        editable={!readOnly}
+                        maxLength={240}
+                        placeholder="Add extra context or memo..."
+                        placeholderTextColor={palette.mutedForeground}
+                        style={{ color: palette.foreground }}
+                        className="flex-1 py-2 text-[15px]"
+                      />
+                      {!readOnly && descriptionInput.length > 0 ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Clear description"
+                          onPress={() => setDescriptionInput('')}
+                          className="p-1"
+                        >
+                          <X size={16} color={palette.mutedForeground} />
+                        </Pressable>
+                      ) : null}
+                    </View>
                   </View>
 
                   {!readOnly && selectedCategory ? (
