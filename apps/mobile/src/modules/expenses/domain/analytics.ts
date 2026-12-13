@@ -175,6 +175,39 @@ export interface MonthlySummaryOptions {
   selectedMonthKey?: string;
 }
 
+/**
+ * Derives the monthly Expenses budget limit from active non-`One-Time` expense
+ * category limits, falling back to `budgetConfig.monthlyLimitPaise` only when
+ * `categoryLimits` is empty.
+ */
+export function deriveExpensesMonthlyLimitPaise(
+  budgetConfig: BudgetConfig | null,
+  categories: readonly ExpenseCategory[],
+): number | null {
+  if (!budgetConfig) {
+    return null;
+  }
+  const categoryById = new Map(categories.map((cat) => [cat.id, cat]));
+  const entries = Object.entries(budgetConfig.categoryLimits);
+  if (entries.length === 0) {
+    return budgetConfig.monthlyLimitPaise ?? null;
+  }
+
+  let derivedSum = 0;
+  for (const [categoryId, limitPaise] of entries) {
+    if (!Number.isInteger(limitPaise) || limitPaise <= 0 || isOneTimeCategory(categoryId)) {
+      continue;
+    }
+    const cat = categoryById.get(categoryId);
+    if (cat && (!cat.isActive || cat.kind !== 'expense')) {
+      continue;
+    }
+    derivedSum += limitPaise;
+  }
+
+  return derivedSum > 0 ? derivedSum : null;
+}
+
 export function computeMonthlySummary(
   expenses: readonly Expense[],
   budgetConfig: BudgetConfig | null,
@@ -202,37 +235,46 @@ export function computeMonthlySummary(
 
   for (const item of active) {
     if (item.type === 'expense') {
-      grossExpensePaise += item.amountPaise;
+      const personalSharePaise = item.receivable
+        ? Math.max(0, item.amountPaise - item.receivable.expectedAmountPaise)
+        : item.amountPaise;
+
+      grossExpensePaise += personalSharePaise;
       if (isOneTimeCategory(item.categoryId)) {
-        oneTimeGrossExpensePaise += item.amountPaise;
+        oneTimeGrossExpensePaise += personalSharePaise;
       } else {
-        regularGrossExpensePaise += item.amountPaise;
+        regularGrossExpensePaise += personalSharePaise;
       }
 
-      const catEntry = catSpendMap.get(item.categoryId);
-      const resolvedCatName = categoryById.get(item.categoryId)?.name ?? item.categoryName;
-      catSpendMap.set(item.categoryId, {
-        name: resolvedCatName,
-        amountPaise: (catEntry?.amountPaise ?? 0) + item.amountPaise,
-        count: (catEntry?.count ?? 0) + 1,
-      });
+      if (personalSharePaise > 0) {
+        const catEntry = catSpendMap.get(item.categoryId);
+        const resolvedCatName = categoryById.get(item.categoryId)?.name ?? item.categoryName;
+        catSpendMap.set(item.categoryId, {
+          name: resolvedCatName,
+          amountPaise: (catEntry?.amountPaise ?? 0) + personalSharePaise,
+          count: (catEntry?.count ?? 0) + 1,
+        });
 
-      const sourceKey = item.paymentSourceId ?? 'src_other';
-      const sourceEntry = sourceSpendMap.get(sourceKey);
-      sourceSpendMap.set(sourceKey, {
-        name: item.paymentSourceName,
-        amountPaise: (sourceEntry?.amountPaise ?? 0) + item.amountPaise,
-        count: (sourceEntry?.count ?? 0) + 1,
-      });
+        const sourceKey = item.paymentSourceId ?? 'src_other';
+        const sourceEntry = sourceSpendMap.get(sourceKey);
+        sourceSpendMap.set(sourceKey, {
+          name: item.paymentSourceName,
+          amountPaise: (sourceEntry?.amountPaise ?? 0) + personalSharePaise,
+          count: (sourceEntry?.count ?? 0) + 1,
+        });
 
-      const merchantLabel =
-        item.merchant?.trim() || item.notes?.trim() || resolvedCatName;
-      const merchantEntry = merchantSpendMap.get(merchantLabel);
-      merchantSpendMap.set(merchantLabel, {
-        amountPaise: (merchantEntry?.amountPaise ?? 0) + item.amountPaise,
-        count: (merchantEntry?.count ?? 0) + 1,
-      });
+        const merchantLabel =
+          item.merchant?.trim() || item.notes?.trim() || resolvedCatName;
+        const merchantEntry = merchantSpendMap.get(merchantLabel);
+        merchantSpendMap.set(merchantLabel, {
+          amountPaise: (merchantEntry?.amountPaise ?? 0) + personalSharePaise,
+          count: (merchantEntry?.count ?? 0) + 1,
+        });
+      }
     } else if (item.type === 'refund') {
+      if (item.linkedTransactionId) {
+        continue;
+      }
       totalRefundPaise += item.amountPaise;
       if (isOneTimeCategory(item.categoryId)) {
         oneTimeRefundPaise += item.amountPaise;
@@ -279,7 +321,7 @@ export function computeMonthlySummary(
   const netExpensePaise = regularNetExpensePaise + oneTimeNetExpensePaise;
   const savingsPaise = totalIncomePaise - netExpensePaise - totalInvestmentPaise - writtenOffPaise;
 
-  const monthlyLimitPaise = budgetConfig?.monthlyLimitPaise ?? null;
+  const monthlyLimitPaise = deriveExpensesMonthlyLimitPaise(budgetConfig, categories);
   const monthlyInvestmentTargetPaise = budgetConfig?.monthlyInvestmentTargetPaise ?? null;
   const remainingBudgetPaise =
     monthlyLimitPaise !== null ? monthlyLimitPaise - regularNetExpensePaise : null;
@@ -573,4 +615,30 @@ export function computeSafeToSpendPerDayPaise(
     return 0;
   }
   return Math.round(remainingBudgetPaise / remainingDays);
+}
+
+/**
+ * Computes total all-time pending receivables (in integer paise) across active
+ * shared expenses (`type === 'expense'`) and outgoing advances (`type === 'advance' && advanceDirection === 'given'`).
+ */
+export function computePendingReceivablesPaise(allTransactions: readonly Expense[]): number {
+  let pendingPaise = 0;
+  for (const item of allTransactions) {
+    if (item.deletedAt !== null) {
+      continue;
+    }
+    const isReceivableSource =
+      item.type === 'expense' || (item.type === 'advance' && item.advanceDirection === 'given');
+    if (!isReceivableSource || !item.receivable || item.receivable.status === 'settled') {
+      continue;
+    }
+    const remainingPaise = Math.max(
+      0,
+      item.receivable.expectedAmountPaise -
+        item.receivable.receivedAmountPaise -
+        item.receivable.writtenOffAmountPaise,
+    );
+    pendingPaise += remainingPaise;
+  }
+  return pendingPaise;
 }

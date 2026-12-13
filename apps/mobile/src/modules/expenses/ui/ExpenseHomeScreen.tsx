@@ -1,11 +1,8 @@
 import { useRouter } from 'expo-router';
 import {
-  ArrowDownLeft,
   ChevronRight,
   CreditCard,
-  Gauge,
   PieChart,
-  PiggyBank,
   Receipt,
   Wallet,
 } from 'lucide-react-native';
@@ -16,7 +13,6 @@ import { CardSkeleton, EmptyState, ErrorBanner } from '@/components/feedback';
 import {
   AmountText,
   Badge,
-  Card,
   FloatingActionButton,
   SectionCard,
   Separator,
@@ -24,12 +20,13 @@ import {
 } from '@/components/ui';
 import { useAccess } from '@/core/access';
 import { useTheme } from '@/core/theme';
-import { formatDisplayDateTime, formatPaise } from '@/core/utils';
+import { formatDisplayDateTime } from '@/core/utils';
 
 import {
   buildMonthWindow,
   computeLatestByPaymentSource,
   computeMonthlySummary,
+  computePendingReceivablesPaise,
   computeSafeToSpendPerDayPaise,
   getTransactionTransferDirection,
   resolveTransactionAmountSign,
@@ -44,8 +41,8 @@ import {
 } from '../hooks';
 
 import { BankBadge } from './BankBadge';
-import { BudgetRing } from './BudgetRing';
 import { CategorySpendRow } from './CategorySpendRow';
+import { HomeKpiCarousel } from './HomeKpiCarousel';
 import { MonthSwitcher } from './MonthSwitcher';
 import { TransactionRow } from './TransactionRow';
 
@@ -80,8 +77,23 @@ export function ExpenseHomeScreen() {
         expensesQuery.data ?? [],
         budgetsQuery.data ?? null,
         categories,
+        {
+          allTransactions: allExpensesQuery.data ?? [],
+          selectedMonthKey: selectedMonth.monthKey,
+        },
       ),
-    [budgetsQuery.data, categories, expensesQuery.data],
+    [
+      allExpensesQuery.data,
+      budgetsQuery.data,
+      categories,
+      expensesQuery.data,
+      selectedMonth.monthKey,
+    ],
+  );
+
+  const pendingReceivablesPaise = useMemo(
+    () => computePendingReceivablesPaise(allExpensesQuery.data ?? []),
+    [allExpensesQuery.data],
   );
 
   const recentTransactions = useMemo(
@@ -208,128 +220,14 @@ export function ExpenseHomeScreen() {
           </>
         ) : (
           <>
-            <Card className="gap-2.5 p-3.5">
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Monthly budget overview"
-                disabled={!canWrite}
-                onPress={() => router.push('/expenses/budgets')}
-                className="flex-row items-center gap-4 active:opacity-85"
-              >
-                <BudgetRing
-                  percentage={summary.budgetUtilizationPct}
-                  status={summary.budgetStatus}
-                  size={78}
-                />
-
-                <View className="flex-1 gap-1">
-                  <View className="flex-row items-center justify-between">
-                    <Text variant="caption" className="font-medium">
-                      Monthly Budget
-                    </Text>
-                    {canWrite ? <ChevronRight size={15} color={palette.mutedForeground} /> : null}
-                  </View>
-
-                  {summary.monthlyLimitPaise !== null ? (
-                    <>
-                      <View className="flex-row flex-wrap items-baseline gap-1.5">
-                        <AmountText
-                          paise={summary.regularNetExpensePaise}
-                          round
-                          size="hero"
-                          sign="none"
-                        />
-                        <Text
-                          tabular
-                          className="text-[15px] font-medium leading-6 text-muted-foreground"
-                        >
-                          / {formatPaise(summary.monthlyLimitPaise, { round: true, spaced: true })}
-                        </Text>
-                      </View>
-                      <Text
-                        variant="caption"
-                        tabular
-                        className={
-                          (summary.remainingBudgetPaise ?? 0) < 0
-                            ? 'font-medium text-destructive'
-                            : 'font-medium text-success'
-                        }
-                      >
-                        {(summary.remainingBudgetPaise ?? 0) < 0
-                          ? `Over by ${formatPaise(Math.abs(summary.remainingBudgetPaise ?? 0), { round: true, spaced: true })}`
-                          : `Remaining: ${formatPaise(summary.remainingBudgetPaise ?? 0, { round: true, spaced: true })}`}
-                      </Text>
-                    </>
-                  ) : (
-                    <>
-                      <AmountText
-                        paise={summary.regularNetExpensePaise}
-                        round
-                        size="hero"
-                        sign="none"
-                      />
-                      <Text variant="caption">
-                        {canWrite ? 'Tap to set a monthly budget limit' : 'No monthly budget set'}
-                      </Text>
-                    </>
-                  )}
-                </View>
-              </Pressable>
-
-              <View className="flex-row gap-2">
-                <View className="flex-1 gap-0.5 rounded-xl bg-muted px-2.5 py-2">
-                  <View className="flex-row items-center gap-1">
-                    <ArrowDownLeft size={13} color={palette.success} />
-                    <Text variant="caption" numberOfLines={1}>
-                      Income
-                    </Text>
-                  </View>
-                  <AmountText paise={summary.totalIncomePaise} abbreviate size="md" sign="none" />
-                </View>
-
-                <View className="flex-1 gap-0.5 rounded-xl bg-muted px-2.5 py-2">
-                  <View className="flex-row items-center gap-1">
-                    <PiggyBank size={13} color={palette.primary} />
-                    <Text variant="caption" numberOfLines={1}>
-                      Savings
-                    </Text>
-                  </View>
-                  <AmountText
-                    paise={summary.savingsPaise}
-                    abbreviate
-                    size="md"
-                    tone={summary.savingsPaise < 0 ? 'destructive' : 'default'}
-                  />
-                </View>
-
-                <View className="flex-1 gap-0.5 rounded-xl bg-muted px-2.5 py-2">
-                  <View className="flex-row items-center gap-1">
-                    <Gauge size={13} color={palette.warning} />
-                    <Text variant="caption" numberOfLines={1}>
-                      Safe Spend
-                    </Text>
-                  </View>
-                  {safeToSpendPerDayPaise !== null ? (
-                    <View className="flex-row items-baseline gap-0.5">
-                      <AmountText
-                        paise={safeToSpendPerDayPaise}
-                        abbreviate
-                        size="md"
-                        sign="none"
-                        tone={(summary.remainingBudgetPaise ?? 0) < 0 ? 'destructive' : 'default'}
-                      />
-                      <Text className="text-[12px] font-medium leading-5 text-muted-foreground">
-                        /day
-                      </Text>
-                    </View>
-                  ) : (
-                    <Text variant="caption" className="text-[15px] leading-6">
-                      —
-                    </Text>
-                  )}
-                </View>
-              </View>
-            </Card>
+            <HomeKpiCarousel
+              summary={summary}
+              selectedMonthLabel={selectedMonth.fullLabel}
+              pendingReceivablesPaise={pendingReceivablesPaise}
+              safeToSpendPerDayPaise={safeToSpendPerDayPaise}
+              canWrite={canWrite}
+              onPressBudget={() => router.push('/expenses/budgets')}
+            />
 
             <SectionCard
               title="Recent Transactions"

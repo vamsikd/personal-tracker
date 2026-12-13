@@ -14,6 +14,7 @@ export interface BudgetRingProps {
   status: BudgetStatus;
   size?: number;
   strokeWidth?: number;
+  accessibilityLabel?: string;
 }
 
 export function BudgetRing({
@@ -21,6 +22,7 @@ export function BudgetRing({
   status,
   size = 76,
   strokeWidth = 7,
+  accessibilityLabel,
 }: BudgetRingProps) {
   const { palette } = useTheme();
   const radius = (size - strokeWidth) / 2;
@@ -34,7 +36,8 @@ export function BudgetRing({
       style={{ width: size, height: size }}
       className="items-center justify-center"
       accessibilityLabel={
-        percentage === null ? 'No monthly budget set' : `${percentage} percent of budget used`
+        accessibilityLabel ??
+        (percentage === null ? 'No monthly budget set' : `${percentage} percent of budget used`)
       }
     >
       <Svg width={size} height={size}>
