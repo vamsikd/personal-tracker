@@ -85,6 +85,30 @@ function sortExpensesDesc(items: Expense[]): Expense[] {
   return [...items].sort(compareExpensesByRecency);
 }
 
+function stripUndefinedFields<T extends object>(obj: T): T {
+  const entries: [string, unknown][] = [];
+  for (const [key, value] of Object.entries(obj)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      entries.push([
+        key,
+        value.map((item) =>
+          typeof item === 'object' && item !== null && !Array.isArray(item)
+            ? stripUndefinedFields(item as object)
+            : item,
+        ),
+      ]);
+    } else if (typeof value === 'object' && value !== null) {
+      entries.push([key, stripUndefinedFields(value as object)]);
+    } else {
+      entries.push([key, value]);
+    }
+  }
+  return Object.fromEntries(entries) as T;
+}
+
 function parseDoc<T>(
   schema: { safeParse: (v: unknown) => { success: true; data: T } | { success: false } },
   raw: Record<string, unknown>,
@@ -594,7 +618,7 @@ export const firestoreExpensesRepository: ExpensesRepository = {
   },
 
   async upsertCategory(spaceOwnerUid: string, category: ExpenseCategory): Promise<ExpenseCategory> {
-    const valid = validateOrThrow(expenseCategorySchema, category, 'category');
+    const valid = stripUndefinedFields(validateOrThrow(expenseCategorySchema, category, 'category'));
     const db = getFirebaseFirestore();
     try {
       await setDoc(doc(db, 'users', spaceOwnerUid, 'expenseCategories', valid.id), valid);
@@ -625,7 +649,9 @@ export const firestoreExpensesRepository: ExpensesRepository = {
     spaceOwnerUid: string,
     source: PaymentSource,
   ): Promise<PaymentSource> {
-    const valid = validateOrThrow(paymentSourceSchema, source, 'payment source');
+    const valid = stripUndefinedFields(
+      validateOrThrow(paymentSourceSchema, source, 'payment source'),
+    );
     const db = getFirebaseFirestore();
     try {
       await setDoc(doc(db, 'users', spaceOwnerUid, 'paymentSources', valid.id), valid);

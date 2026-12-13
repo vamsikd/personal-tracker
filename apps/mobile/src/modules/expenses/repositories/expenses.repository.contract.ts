@@ -171,7 +171,8 @@ export function runExpensesRepositoryContractTests(
         deletedAt: null,
         schemaVersion: EXPENSE_SCHEMA_VERSION,
       };
-      await repo.upsertCategory(ownerUid, cat);
+      const savedCat = await repo.upsertCategory(ownerUid, cat);
+      expect('isDefault' in savedCat).toBe(false);
       expect((await repo.listCategories(ownerUid)).map((c) => c.id)).toContain('cat_pets');
 
       const source: PaymentSource = {
