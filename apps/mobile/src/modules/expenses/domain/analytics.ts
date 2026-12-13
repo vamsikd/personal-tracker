@@ -645,3 +645,298 @@ export function computePendingReceivablesPaise(allTransactions: readonly Expense
   }
   return pendingPaise;
 }
+
+export interface RegularRolloverItem {
+  categoryId: string;
+  categoryName: string;
+  icon: CategoryIconKey;
+  colorToken: CategoryColorToken;
+  actualPaise: number;
+  budgetPaise: number | null;
+  netBalancePaise: number | null;
+  utilizationPct: number | null;
+  status: BudgetStatus;
+  sharePct: number;
+  transactionCount: number;
+}
+
+export interface RegularRolloverSummary {
+  totalBudgetPaise: number | null;
+  totalActualPaise: number;
+  netBalancePaise: number | null;
+  transactionCount: number;
+}
+
+export interface InvestmentRolloverCategoryItem {
+  categoryId: string;
+  categoryName: string;
+  icon: CategoryIconKey;
+  colorToken: CategoryColorToken;
+  actualPaise: number;
+  sharePct: number;
+  transactionCount: number;
+}
+
+export interface InvestmentRolloverGroup {
+  actualPaise: number;
+  budgetPaise: number | null;
+  netBalancePaise: number | null;
+  utilizationPct: number | null;
+  transactionCount: number;
+  categories: InvestmentRolloverCategoryItem[];
+}
+
+export interface OneTimeSubcategoryRolloverItem {
+  subcategory: string;
+  actualPaise: number;
+  sharePct: number;
+  transactionCount: number;
+}
+
+export interface OneTimeRolloverGroup {
+  actualPaise: number;
+  transactionCount: number;
+  subcategories: OneTimeSubcategoryRolloverItem[];
+}
+
+export interface CategoryRolloverReport {
+  regularSummary: RegularRolloverSummary;
+  regularItems: RegularRolloverItem[];
+  investments: InvestmentRolloverGroup;
+  oneTime: OneTimeRolloverGroup;
+}
+
+/**
+ * Computes the monthly Net Balance & Rollover report for Insights → Categories:
+ *   - Regular: all budgeted categories (including ₹0 spend) + any unbudgeted spent categories
+ *   - Investments: single group rollup against monthlyInvestmentTargetPaise + per-category drilldown
+ *   - One-Time: single group rollup (Budget NA) + per-subcategory drilldown
+ */
+export function computeCategoryRolloverReport(
+  expenses: readonly Expense[],
+  budgetConfig: BudgetConfig | null,
+  categories: readonly ExpenseCategory[],
+): CategoryRolloverReport {
+  const active = expenses.filter((item) => item.deletedAt === null);
+  const categoryById = new Map(categories.map((cat) => [cat.id, cat]));
+  const warningThresholdPct = budgetConfig?.warningThresholdPct ?? 80;
+
+  let regularGross = 0;
+  let regularRefund = 0;
+  let regularTxnCount = 0;
+  const regSpendMap = new Map<string, { name: string; amountPaise: number; count: number }>();
+  const regRefundMap = new Map<string, { amountPaise: number; count: number }>();
+
+  let investmentTotal = 0;
+  let investmentTxnCount = 0;
+  const invCatMap = new Map<string, { name: string; amountPaise: number; count: number }>();
+
+  let oneTimeGross = 0;
+  let oneTimeRefund = 0;
+  let oneTimeTxnCount = 0;
+  const oneTimeSubSpendMap = new Map<string, { amountPaise: number; count: number }>();
+  const oneTimeSubRefundMap = new Map<string, { amountPaise: number; count: number }>();
+
+  for (const item of active) {
+    if (item.type === 'expense') {
+      const personalSharePaise = item.receivable
+        ? Math.max(0, item.amountPaise - item.receivable.expectedAmountPaise)
+        : item.amountPaise;
+
+      if (isOneTimeCategory(item.categoryId)) {
+        oneTimeGross += personalSharePaise;
+        oneTimeTxnCount += 1;
+        if (personalSharePaise > 0) {
+          const subKey = item.subcategory?.trim() || 'Uncategorized';
+          const prev = oneTimeSubSpendMap.get(subKey);
+          oneTimeSubSpendMap.set(subKey, {
+            amountPaise: (prev?.amountPaise ?? 0) + personalSharePaise,
+            count: (prev?.count ?? 0) + 1,
+          });
+        }
+      } else {
+        regularGross += personalSharePaise;
+        regularTxnCount += 1;
+        if (personalSharePaise > 0) {
+          const resolvedName = categoryById.get(item.categoryId)?.name ?? item.categoryName;
+          const prev = regSpendMap.get(item.categoryId);
+          regSpendMap.set(item.categoryId, {
+            name: resolvedName,
+            amountPaise: (prev?.amountPaise ?? 0) + personalSharePaise,
+            count: (prev?.count ?? 0) + 1,
+          });
+        }
+      }
+    } else if (item.type === 'refund') {
+      if (item.linkedTransactionId) {
+        continue;
+      }
+      if (isOneTimeCategory(item.categoryId)) {
+        oneTimeRefund += item.amountPaise;
+        oneTimeTxnCount += 1;
+        const subKey = item.subcategory?.trim() || 'Uncategorized';
+        const prev = oneTimeSubRefundMap.get(subKey);
+        oneTimeSubRefundMap.set(subKey, {
+          amountPaise: (prev?.amountPaise ?? 0) + item.amountPaise,
+          count: (prev?.count ?? 0) + 1,
+        });
+      } else {
+        regularRefund += item.amountPaise;
+        regularTxnCount += 1;
+        const prev = regRefundMap.get(item.categoryId);
+        regRefundMap.set(item.categoryId, {
+          amountPaise: (prev?.amountPaise ?? 0) + item.amountPaise,
+          count: (prev?.count ?? 0) + 1,
+        });
+      }
+    } else if (item.type === 'investment') {
+      investmentTotal += item.amountPaise;
+      investmentTxnCount += 1;
+      const resolvedName = categoryById.get(item.categoryId)?.name ?? item.categoryName;
+      const prev = invCatMap.get(item.categoryId);
+      invCatMap.set(item.categoryId, {
+        name: resolvedName,
+        amountPaise: (prev?.amountPaise ?? 0) + item.amountPaise,
+        count: (prev?.count ?? 0) + 1,
+      });
+    }
+  }
+
+  const totalActualPaise = Math.max(0, regularGross - regularRefund);
+  const totalBudgetPaise = deriveExpensesMonthlyLimitPaise(budgetConfig, categories);
+  const regularSummary: RegularRolloverSummary = {
+    totalBudgetPaise,
+    totalActualPaise,
+    netBalancePaise: totalBudgetPaise !== null ? totalBudgetPaise - totalActualPaise : null,
+    transactionCount: regularTxnCount,
+  };
+
+  const regularLimitById = new Map<string, number>();
+  if (budgetConfig) {
+    for (const [categoryId, limitPaise] of Object.entries(budgetConfig.categoryLimits)) {
+      if (!Number.isInteger(limitPaise) || limitPaise <= 0 || isOneTimeCategory(categoryId)) {
+        continue;
+      }
+      const catMeta = categoryById.get(categoryId);
+      if (catMeta && (!catMeta.isActive || catMeta.kind !== 'expense')) {
+        continue;
+      }
+      regularLimitById.set(categoryId, limitPaise);
+    }
+  }
+
+  const regularCategoryIds = new Set<string>(regularLimitById.keys());
+  for (const [categoryId, spend] of regSpendMap.entries()) {
+    const refunded = regRefundMap.get(categoryId)?.amountPaise ?? 0;
+    if (Math.max(0, spend.amountPaise - refunded) > 0) {
+      regularCategoryIds.add(categoryId);
+    }
+  }
+
+  const regularItems: RegularRolloverItem[] = Array.from(regularCategoryIds)
+    .map((categoryId) => {
+      const catMeta = categoryById.get(categoryId);
+      const spend = regSpendMap.get(categoryId);
+      const refund = regRefundMap.get(categoryId);
+      const actualPaise = Math.max(0, (spend?.amountPaise ?? 0) - (refund?.amountPaise ?? 0));
+      const budgetPaise = regularLimitById.get(categoryId) ?? null;
+      const netBalancePaise = budgetPaise !== null ? budgetPaise - actualPaise : null;
+      const utilizationPct =
+        budgetPaise !== null && budgetPaise > 0
+          ? Math.round((actualPaise / budgetPaise) * 100)
+          : null;
+      const status = resolveBudgetStatus(actualPaise, budgetPaise, warningThresholdPct);
+      const sharePct =
+        totalActualPaise > 0 ? Math.round((actualPaise / totalActualPaise) * 100) : 0;
+
+      return {
+        categoryId,
+        categoryName: catMeta?.name ?? spend?.name ?? categoryId,
+        icon: catMeta?.icon ?? 'tag',
+        colorToken: catMeta?.colorToken ?? 'blue',
+        actualPaise,
+        budgetPaise,
+        netBalancePaise,
+        utilizationPct,
+        status,
+        sharePct,
+        transactionCount: (spend?.count ?? 0) + (refund?.count ?? 0),
+      };
+    })
+    .sort((a, b) => {
+      const aBudgeted = a.budgetPaise !== null;
+      const bBudgeted = b.budgetPaise !== null;
+      const aRank = aBudgeted ? (a.actualPaise > 0 ? 0 : 1) : 2;
+      const bRank = bBudgeted ? (b.actualPaise > 0 ? 0 : 1) : 2;
+      if (aRank !== bRank) {
+        return aRank - bRank;
+      }
+      if (a.actualPaise !== b.actualPaise) {
+        return b.actualPaise - a.actualPaise;
+      }
+      if ((a.budgetPaise ?? 0) !== (b.budgetPaise ?? 0)) {
+        return (b.budgetPaise ?? 0) - (a.budgetPaise ?? 0);
+      }
+      return a.categoryName.localeCompare(b.categoryName);
+    });
+
+  const invBudgetPaise = budgetConfig?.monthlyInvestmentTargetPaise ?? null;
+  const invCategories: InvestmentRolloverCategoryItem[] = Array.from(invCatMap.entries())
+    .map(([categoryId, data]) => {
+      const catMeta = categoryById.get(categoryId);
+      return {
+        categoryId,
+        categoryName: data.name,
+        icon: catMeta?.icon ?? 'trending-up',
+        colorToken: catMeta?.colorToken ?? 'emerald',
+        actualPaise: data.amountPaise,
+        sharePct:
+          investmentTotal > 0 ? Math.round((data.amountPaise / investmentTotal) * 100) : 0,
+        transactionCount: data.count,
+      };
+    })
+    .sort((a, b) => b.actualPaise - a.actualPaise || a.categoryName.localeCompare(b.categoryName));
+
+  const investments: InvestmentRolloverGroup = {
+    actualPaise: investmentTotal,
+    budgetPaise: invBudgetPaise,
+    netBalancePaise: invBudgetPaise !== null ? invBudgetPaise - investmentTotal : null,
+    utilizationPct:
+      invBudgetPaise !== null && invBudgetPaise > 0
+        ? Math.round((investmentTotal / invBudgetPaise) * 100)
+        : null,
+    transactionCount: investmentTxnCount,
+    categories: invCategories,
+  };
+
+  const oneTimeActualPaise = Math.max(0, oneTimeGross - oneTimeRefund);
+  const oneTimeSubcategories: OneTimeSubcategoryRolloverItem[] = Array.from(
+    oneTimeSubSpendMap.entries(),
+  )
+    .map(([subcategory, data]) => {
+      const refund = oneTimeSubRefundMap.get(subcategory);
+      const actualPaise = Math.max(0, data.amountPaise - (refund?.amountPaise ?? 0));
+      return {
+        subcategory,
+        actualPaise,
+        sharePct:
+          oneTimeActualPaise > 0 ? Math.round((actualPaise / oneTimeActualPaise) * 100) : 0,
+        transactionCount: data.count + (refund?.count ?? 0),
+      };
+    })
+    .filter((item) => item.actualPaise > 0)
+    .sort((a, b) => b.actualPaise - a.actualPaise || a.subcategory.localeCompare(b.subcategory));
+
+  const oneTime: OneTimeRolloverGroup = {
+    actualPaise: oneTimeActualPaise,
+    transactionCount: oneTimeTxnCount,
+    subcategories: oneTimeSubcategories,
+  };
+
+  return {
+    regularSummary,
+    regularItems,
+    investments,
+    oneTime,
+  };
+}

@@ -2,6 +2,7 @@ import {
   buildMonthWindow,
   buildTrailingMonthWindows,
   computeLatestByPaymentSource,
+  computeCategoryRolloverReport,
   computeMonthDeltaPct,
   computeMonthlySummary,
   computeMonthlyTrends,
@@ -863,6 +864,163 @@ describe('expense analytics & schema', () => {
     expect(summary.categoryBudgets.map((b) => b.categoryId).sort()).toEqual([
       'cat_custom_pet',
       'cat_groceries',
+    ]);
+  });
+
+  it('computes Monthly Net Balance & Rollover report across Regular (including zero-spend), Investments, and One-Time', () => {
+    const categories = mergeWithDefaultCategories([], 'u1');
+    const budget: BudgetConfig = {
+      id: 'budgets',
+      createdByUid: 'u1',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      monthlyLimitPaise: null,
+      monthlyInvestmentTargetPaise: 500_000, // ₹5,000 Investments budget
+      warningThresholdPct: 80,
+      categoryLimits: {
+        cat_groceries: 300_000, // ₹3,000 -> under spent (₹2,000 actual => +₹1,000)
+        cat_food: 100_000, // ₹1,000 -> overspent (₹1,500 personal share => -₹500)
+        cat_healthcare: 200_000, // ₹2,000 -> ₹0 spend => +₹2,000
+      },
+    };
+
+    const items: Expense[] = [
+      makeExpense({
+        id: 'groc_1',
+        type: 'expense',
+        amountPaise: 200_000, // ₹2,000
+        categoryId: 'cat_groceries',
+        categoryName: 'Groceries',
+      }),
+      makeExpense({
+        id: 'food_shared',
+        type: 'expense',
+        amountPaise: 250_000, // ₹2,500 paid, ₹1,000 friend share -> ₹1,500 personal share
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        receivable: {
+          counterpartyName: 'Friend',
+          expectedAmountPaise: 100_000,
+          receivedAmountPaise: 100_000,
+          writtenOffAmountPaise: 0,
+          status: 'settled',
+        },
+      }),
+      makeExpense({
+        id: 'food_linked_repay',
+        type: 'refund',
+        amountPaise: 100_000, // Linked repayment must not double-reduce Food spend
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        linkedTransactionId: 'food_shared',
+      }),
+      makeExpense({
+        id: 'ent_unbudgeted',
+        type: 'expense',
+        amountPaise: 50_000, // ₹500 unbudgeted Regular spend
+        categoryId: 'cat_entertainment',
+        categoryName: 'Entertainment',
+      }),
+      makeExpense({
+        id: 'inv_mf',
+        type: 'investment',
+        amountPaise: 300_000, // ₹3,000
+        categoryId: 'cat_inv_mutual_funds',
+        categoryName: 'Mutual Funds',
+      }),
+      makeExpense({
+        id: 'inv_gold',
+        type: 'investment',
+        amountPaise: 250_000, // ₹2,500 (Total ₹5,500 vs ₹5,000 budget => -₹500)
+        categoryId: 'cat_inv_gold',
+        categoryName: 'Gold',
+      }),
+      makeExpense({
+        id: 'ot_trip',
+        type: 'expense',
+        amountPaise: 400_000, // ₹4,000 One-Time Trips
+        categoryId: 'cat_one_time',
+        categoryName: 'One-Time',
+        subcategory: 'Trips',
+      }),
+      makeExpense({
+        id: 'ot_refund',
+        type: 'refund',
+        amountPaise: 100_000, // ₹1,000 unlinked One-Time Trips refund => ₹3,000 net
+        categoryId: 'cat_one_time',
+        categoryName: 'One-Time',
+        subcategory: 'Trips',
+      }),
+      makeExpense({
+        id: 'ot_misc',
+        type: 'expense',
+        amountPaise: 150_000, // ₹1,500 without subcategory => Uncategorized
+        categoryId: 'cat_one_time',
+        categoryName: 'One-Time',
+      }),
+    ];
+
+    const report = computeCategoryRolloverReport(items, budget, categories);
+
+    // Regular summary: Budget = ₹6,000 (600_000), Actual = ₹4,000 (400_000), Net = +₹2,000 (200_000)
+    expect(report.regularSummary.totalBudgetPaise).toBe(600_000);
+    expect(report.regularSummary.totalActualPaise).toBe(400_000);
+    expect(report.regularSummary.netBalancePaise).toBe(200_000);
+
+    // Healthcare (₹0 spend, ₹2,000 budget) included with +₹2,000 and 0% utilization
+    const healthcare = report.regularItems.find((i) => i.categoryId === 'cat_healthcare');
+    expect(healthcare).toMatchObject({
+      actualPaise: 0,
+      budgetPaise: 200_000,
+      netBalancePaise: 200_000,
+      utilizationPct: 0,
+      status: 'ok',
+      transactionCount: 0,
+    });
+
+    // Food overspent by ₹500 -> negative net balance
+    const food = report.regularItems.find((i) => i.categoryId === 'cat_food');
+    expect(food).toMatchObject({
+      actualPaise: 150_000,
+      budgetPaise: 100_000,
+      netBalancePaise: -50_000,
+      status: 'exceeded',
+    });
+
+    // Groceries unspent by ₹1,000 -> positive net balance
+    const groceries = report.regularItems.find((i) => i.categoryId === 'cat_groceries');
+    expect(groceries).toMatchObject({
+      actualPaise: 200_000,
+      budgetPaise: 300_000,
+      netBalancePaise: 100_000,
+      status: 'ok',
+    });
+
+    // Entertainment appears unbudgeted
+    const entertainment = report.regularItems.find((i) => i.categoryId === 'cat_entertainment');
+    expect(entertainment).toMatchObject({
+      actualPaise: 50_000,
+      budgetPaise: null,
+      netBalancePaise: null,
+    });
+
+    // Investments single group rollup + category breakdown
+    expect(report.investments.actualPaise).toBe(550_000);
+    expect(report.investments.budgetPaise).toBe(500_000);
+    expect(report.investments.netBalancePaise).toBe(-50_000);
+    expect(report.investments.utilizationPct).toBe(110);
+    expect(report.investments.categories.map((c) => c.categoryId)).toEqual([
+      'cat_inv_mutual_funds',
+      'cat_inv_gold',
+    ]);
+
+    // One-Time single group rollup + subcategory breakdown
+    expect(report.oneTime.actualPaise).toBe(450_000);
+    expect(report.oneTime.subcategories).toEqual([
+      { subcategory: 'Trips', actualPaise: 300_000, sharePct: 67, transactionCount: 2 },
+      { subcategory: 'Uncategorized', actualPaise: 150_000, sharePct: 33, transactionCount: 1 },
     ]);
   });
 });

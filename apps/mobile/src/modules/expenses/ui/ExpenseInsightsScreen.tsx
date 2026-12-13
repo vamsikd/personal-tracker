@@ -34,9 +34,12 @@ import {
   buildMonthWindow,
   buildTrailingMonthWindows,
   compareExpensesByRecency,
+  computeCategoryRolloverReport,
   computeMonthDeltaPct,
   computeMonthlySummary,
   computeMonthlyTrends,
+  isOneTimeCategory,
+  ONE_TIME_CATEGORY_ID,
   shiftMonthWindow,
 } from '../domain';
 import {
@@ -49,17 +52,48 @@ import {
 
 import { BankBadge } from './BankBadge';
 import { CategoryDonutChart } from './CategoryDonutChart';
-import { CategorySpendRow } from './CategorySpendRow';
 import { CategoryBadge, getBudgetStatusColor, getCategorySwatch } from './categoryVisuals';
 import { MonthSwitcher } from './MonthSwitcher';
 import {
   BreakdownDrilldownView,
   BreakdownListRow,
   BreakdownSummaryRow,
+  RolloverListRow,
 } from './SpendBreakdownRow';
 
 type InsightsTab = 'overview' | 'categories' | 'trends';
 const TAB_ORDER: readonly InsightsTab[] = ['overview', 'categories', 'trends'];
+
+type CategoryDrilldown =
+  | { kind: 'regular'; categoryId: string }
+  | { kind: 'investments'; categoryId?: string | null }
+  | { kind: 'one_time'; subcategory?: string | null }
+  | null;
+
+function resolveInitialCategoryDrilldown(categoryId: string | undefined): CategoryDrilldown {
+  if (!categoryId) {
+    return null;
+  }
+  return categoryId === ONE_TIME_CATEGORY_ID
+    ? { kind: 'one_time', subcategory: null }
+    : { kind: 'regular', categoryId };
+}
+
+function formatTxnCount(count: number): string {
+  return `${count} ${count === 1 ? 'txn' : 'txns'}`;
+}
+
+function formatSignedNetPaise(paise: number | null): { text: string; toneClass: string } {
+  if (paise === null) {
+    return { text: 'NA', toneClass: 'text-muted-foreground' };
+  }
+  const isNegative = paise < 0;
+  const signPrefix = isNegative ? '−' : '+';
+  return {
+    text: `${signPrefix}${formatPaise(Math.abs(paise), { round: true, spaced: true })}`,
+    toneClass: isNegative ? 'text-destructive' : 'text-success',
+  };
+}
 
 function parseInitialInsightsTab(raw: string | string[] | undefined): InsightsTab {
   const val = Array.isArray(raw) ? raw[0] : raw;
@@ -89,21 +123,21 @@ export function ExpenseInsightsScreen() {
   const paramTabKey = paramTab ? `${paramTab}:${paramCategoryId ?? ''}:${paramTs ?? ''}` : undefined;
   const [activeTab, setActiveTab] = useState<InsightsTab>(() => parseInitialInsightsTab(paramTab));
   const [lastParamTabKey, setLastParamTabKey] = useState<string | undefined>(paramTabKey);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(
-    paramCategoryId ?? null,
+  const [categoryDrilldown, setCategoryDrilldown] = useState<CategoryDrilldown>(() =>
+    resolveInitialCategoryDrilldown(paramCategoryId),
   );
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
 
   if (paramTab && paramTabKey !== lastParamTabKey) {
     setLastParamTabKey(paramTabKey);
     setActiveTab(parseInitialInsightsTab(paramTab));
-    setSelectedCategoryId(paramCategoryId ?? null);
+    setCategoryDrilldown(resolveInitialCategoryDrilldown(paramCategoryId));
     setSelectedSourceId(null);
   }
 
   useResetOnTabPress(() => {
     setActiveTab('overview');
-    setSelectedCategoryId(null);
+    setCategoryDrilldown(null);
     setSelectedSourceId(null);
   });
 
@@ -175,27 +209,67 @@ export function ExpenseInsightsScreen() {
     [trends],
   );
 
-  const selectedCategorySummary = useMemo(
+  const rollover = useMemo(
     () =>
-      selectedCategoryId
-        ? (summary.categoryBreakdown.find((c) => c.categoryId === selectedCategoryId) ?? null)
-        : null,
-    [selectedCategoryId, summary.categoryBreakdown],
+      computeCategoryRolloverReport(currentMonthExpenses, budgetsQuery.data ?? null, categories),
+    [budgetsQuery.data, categories, currentMonthExpenses],
   );
 
-  const selectedCategoryTransactions = useMemo(
+  const selectedRegularItem = useMemo(
     () =>
-      selectedCategoryId
-        ? currentMonthExpenses
-            .filter(
-              (item) =>
-                (item.type === 'expense' || item.type === 'refund') &&
-                item.categoryId === selectedCategoryId,
-            )
-            .sort(compareExpensesByRecency)
-        : [],
-    [currentMonthExpenses, selectedCategoryId],
+      categoryDrilldown?.kind === 'regular'
+        ? (rollover.regularItems.find((item) => item.categoryId === categoryDrilldown.categoryId) ??
+          null)
+        : null,
+    [categoryDrilldown, rollover.regularItems],
   );
+
+  const selectedRegularTransactions = useMemo(() => {
+    if (categoryDrilldown?.kind !== 'regular') {
+      return [];
+    }
+    return currentMonthExpenses
+      .filter(
+        (item) =>
+          (item.type === 'expense' || (item.type === 'refund' && !item.linkedTransactionId)) &&
+          item.categoryId === categoryDrilldown.categoryId,
+      )
+      .sort(compareExpensesByRecency);
+  }, [categoryDrilldown, currentMonthExpenses]);
+
+  const selectedInvestmentTransactions = useMemo(() => {
+    if (categoryDrilldown?.kind !== 'investments') {
+      return [];
+    }
+    const filterCatId = categoryDrilldown.categoryId ?? null;
+    return currentMonthExpenses
+      .filter(
+        (item) =>
+          item.type === 'investment' && (!filterCatId || item.categoryId === filterCatId),
+      )
+      .sort(compareExpensesByRecency);
+  }, [categoryDrilldown, currentMonthExpenses]);
+
+  const selectedOneTimeTransactions = useMemo(() => {
+    if (categoryDrilldown?.kind !== 'one_time') {
+      return [];
+    }
+    const filterSub = categoryDrilldown.subcategory ?? null;
+    return currentMonthExpenses
+      .filter((item) => {
+        if (
+          !(item.type === 'expense' || (item.type === 'refund' && !item.linkedTransactionId)) ||
+          !isOneTimeCategory(item.categoryId)
+        ) {
+          return false;
+        }
+        if (!filterSub) {
+          return true;
+        }
+        return (item.subcategory?.trim() || 'Uncategorized') === filterSub;
+      })
+      .sort(compareExpensesByRecency);
+  }, [categoryDrilldown, currentMonthExpenses]);
 
   const selectedSourceSummary = useMemo(
     () =>
@@ -220,21 +294,21 @@ export function ExpenseInsightsScreen() {
   );
 
   useEffect(() => {
-    const canPopCategory = activeTab === 'categories' && Boolean(selectedCategoryId);
+    const canPopCategory = activeTab === 'categories' && Boolean(categoryDrilldown);
     const canPopSource = activeTab === 'trends' && Boolean(selectedSourceId);
     if (!canPopCategory && !canPopSource) {
       return;
     }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (canPopCategory) {
-        setSelectedCategoryId(null);
+        setCategoryDrilldown(null);
       } else if (canPopSource) {
         setSelectedSourceId(null);
       }
       return true;
     });
     return () => sub.remove();
-  }, [activeTab, selectedCategoryId, selectedSourceId]);
+  }, [activeTab, categoryDrilldown, selectedSourceId]);
 
   if (!canRead) {
     return (
@@ -257,13 +331,13 @@ export function ExpenseInsightsScreen() {
           value={selectedMonth}
           onChange={(nextMonth) => {
             setSelectedMonth(nextMonth);
-            setSelectedCategoryId(null);
+            setCategoryDrilldown(null);
             setSelectedSourceId(null);
           }}
           isCurrentMonth={isCurrentMonth}
           onResetCurrent={() => {
             setSelectedMonth(currentMonth);
-            setSelectedCategoryId(null);
+            setCategoryDrilldown(null);
             setSelectedSourceId(null);
           }}
         />
@@ -275,7 +349,7 @@ export function ExpenseInsightsScreen() {
         onChange={(nextTab) => {
           setActiveTab(nextTab);
           if (nextTab !== 'categories') {
-            setSelectedCategoryId(null);
+            setCategoryDrilldown(null);
           }
           if (nextTab !== 'trends') {
             setSelectedSourceId(null);
@@ -460,78 +534,390 @@ export function ExpenseInsightsScreen() {
                 ) : null}
               </View>
             ) : activeTab === 'categories' ? (
-              <TabContent activeIndex={selectedCategorySummary ? 1 : 0}>
-                {selectedCategorySummary ? (
+              <TabContent
+                activeIndex={
+                  (categoryDrilldown?.kind === 'regular' && selectedRegularItem) ||
+                  categoryDrilldown?.kind === 'investments' ||
+                  categoryDrilldown?.kind === 'one_time'
+                    ? 1
+                    : 0
+                }
+              >
+                {categoryDrilldown?.kind === 'regular' && selectedRegularItem ? (
                   <BreakdownDrilldownView
                     backLabel="All Categories"
-                    onBack={() => setSelectedCategoryId(null)}
+                    onBack={() => setCategoryDrilldown(null)}
+                    summary={(() => {
+                      const swatch = getCategorySwatch(
+                        selectedRegularItem.colorToken,
+                        resolvedTheme,
+                      );
+                      const isBudgeted = selectedRegularItem.budgetPaise !== null;
+                      const barColor = isBudgeted
+                        ? getBudgetStatusColor(selectedRegularItem.status, palette)
+                        : swatch.fg;
+                      return (
+                        <RolloverListRow
+                          icon={
+                            <CategoryBadge
+                              icon={selectedRegularItem.icon}
+                              colorToken={selectedRegularItem.colorToken}
+                              size="sm"
+                            />
+                          }
+                          title={selectedRegularItem.categoryName}
+                          subtitle={
+                            isBudgeted
+                              ? `${formatTxnCount(selectedRegularItem.transactionCount)} · Budget ${formatPaise(selectedRegularItem.budgetPaise ?? 0, { round: true, spaced: true })}`
+                              : `${formatTxnCount(selectedRegularItem.transactionCount)} · Unbudgeted`
+                          }
+                          actualPaise={selectedRegularItem.actualPaise}
+                          netBalancePaise={selectedRegularItem.netBalancePaise}
+                          netFallbackLabel="Unbudgeted"
+                          progressPct={
+                            isBudgeted
+                              ? (selectedRegularItem.utilizationPct ?? 0)
+                              : selectedRegularItem.sharePct
+                          }
+                          barColor={barColor}
+                        />
+                      );
+                    })()}
+                    transactions={selectedRegularTransactions}
+                    categoryById={categoryById}
+                    emptyTransactionsMessage={`No ${selectedRegularItem.categoryName} spend in ${selectedMonth.fullLabel}.`}
+                    onSelectTransaction={(id) =>
+                      router.push({ pathname: '/expenses/entry', params: { id } })
+                    }
+                  />
+                ) : categoryDrilldown?.kind === 'investments' ? (
+                  <BreakdownDrilldownView
+                    backLabel="All Categories"
+                    onBack={() => setCategoryDrilldown(null)}
                     summary={
-                      <CategorySpendRow
-                        item={selectedCategorySummary}
-                        budget={summary.categoryBudgets.find(
-                          (b) => b.categoryId === selectedCategorySummary.categoryId,
-                        )}
-                        totalSpendPaise={summary.netExpensePaise}
+                      <RolloverListRow
+                        icon={
+                          <CategoryBadge
+                            icon="trending-up"
+                            colorToken="emerald"
+                            size="sm"
+                          />
+                        }
+                        title="Investments"
+                        subtitle={
+                          rollover.investments.budgetPaise !== null
+                            ? `${formatTxnCount(rollover.investments.transactionCount)} · Budget ${formatPaise(rollover.investments.budgetPaise, { round: true, spaced: true })}`
+                            : `${formatTxnCount(rollover.investments.transactionCount)} · Budget NA`
+                        }
+                        actualPaise={rollover.investments.actualPaise}
+                        netBalancePaise={rollover.investments.netBalancePaise}
+                        netToneMode="neutral"
+                        progressPct={
+                          rollover.investments.budgetPaise !== null
+                            ? (rollover.investments.utilizationPct ?? 0)
+                            : null
+                        }
+                        barColor={palette.primary}
                       />
                     }
-                    transactions={selectedCategoryTransactions}
+                    middleContent={
+                      rollover.investments.categories.length > 0 ? (
+                        <SectionCard
+                          title="By Category"
+                          icon={<TrendingUp size={16} color={palette.primary} />}
+                          count={rollover.investments.categories.length}
+                          rightSlot={
+                            categoryDrilldown.categoryId ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                onPress={() =>
+                                  setCategoryDrilldown({ kind: 'investments', categoryId: null })
+                                }
+                                className="py-1 active:opacity-75"
+                              >
+                                <Text variant="caption" className="font-medium text-primary">
+                                  Show All
+                                </Text>
+                              </Pressable>
+                            ) : undefined
+                          }
+                          compact
+                        >
+                          <View className="gap-2.5 pt-1">
+                            {rollover.investments.categories.map((invCat, idx) => {
+                              const swatch = getCategorySwatch(invCat.colorToken, resolvedTheme);
+                              const isSelected = categoryDrilldown.categoryId === invCat.categoryId;
+                              return (
+                                <React.Fragment key={invCat.categoryId}>
+                                  {idx > 0 ? <Separator /> : null}
+                                  <RolloverListRow
+                                    icon={
+                                      <CategoryBadge
+                                        icon={invCat.icon}
+                                        colorToken={invCat.colorToken}
+                                        size="sm"
+                                      />
+                                    }
+                                    title={invCat.categoryName}
+                                    subtitle={`${formatTxnCount(invCat.transactionCount)} · ${invCat.sharePct}% of investments`}
+                                    actualPaise={invCat.actualPaise}
+                                    netFallbackLabel={isSelected ? 'Filtered' : ''}
+                                    progressPct={invCat.sharePct}
+                                    barColor={isSelected ? palette.primary : swatch.fg}
+                                    onPress={() =>
+                                      setCategoryDrilldown({
+                                        kind: 'investments',
+                                        categoryId: isSelected ? null : invCat.categoryId,
+                                      })
+                                    }
+                                  />
+                                </React.Fragment>
+                              );
+                            })}
+                          </View>
+                        </SectionCard>
+                      ) : undefined
+                    }
+                    transactions={selectedInvestmentTransactions}
                     categoryById={categoryById}
+                    emptyTransactionsMessage={`No investments recorded in ${selectedMonth.fullLabel}.`}
+                    onSelectTransaction={(id) =>
+                      router.push({ pathname: '/expenses/entry', params: { id } })
+                    }
+                  />
+                ) : categoryDrilldown?.kind === 'one_time' ? (
+                  <BreakdownDrilldownView
+                    backLabel="All Categories"
+                    onBack={() => setCategoryDrilldown(null)}
+                    summary={
+                      <RolloverListRow
+                        icon={<CategoryBadge icon="sparkles" colorToken="violet" size="sm" />}
+                        title="One-Time"
+                        subtitle={`${formatTxnCount(rollover.oneTime.transactionCount)} · Budget NA`}
+                        actualPaise={rollover.oneTime.actualPaise}
+                        netBalancePaise={null}
+                        progressPct={null}
+                      />
+                    }
+                    middleContent={
+                      rollover.oneTime.subcategories.length > 0 ? (
+                        <SectionCard
+                          title="By Subcategory"
+                          icon={<Layers size={16} color={palette.primary} />}
+                          count={rollover.oneTime.subcategories.length}
+                          rightSlot={
+                            categoryDrilldown.subcategory ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                onPress={() =>
+                                  setCategoryDrilldown({ kind: 'one_time', subcategory: null })
+                                }
+                                className="py-1 active:opacity-75"
+                              >
+                                <Text variant="caption" className="font-medium text-primary">
+                                  Show All
+                                </Text>
+                              </Pressable>
+                            ) : undefined
+                          }
+                          compact
+                        >
+                          <View className="gap-2.5 pt-1">
+                            {rollover.oneTime.subcategories.map((sub, idx) => {
+                              const isSelected = categoryDrilldown.subcategory === sub.subcategory;
+                              return (
+                                <React.Fragment key={sub.subcategory}>
+                                  {idx > 0 ? <Separator /> : null}
+                                  <RolloverListRow
+                                    icon={
+                                      <CategoryBadge icon="sparkles" colorToken="violet" size="sm" />
+                                    }
+                                    title={sub.subcategory}
+                                    subtitle={`${formatTxnCount(sub.transactionCount)} · ${sub.sharePct}% of One-Time`}
+                                    actualPaise={sub.actualPaise}
+                                    netFallbackLabel={isSelected ? 'Filtered' : ''}
+                                    progressPct={sub.sharePct}
+                                    barColor={palette.primary}
+                                    onPress={() =>
+                                      setCategoryDrilldown({
+                                        kind: 'one_time',
+                                        subcategory: isSelected ? null : sub.subcategory,
+                                      })
+                                    }
+                                  />
+                                </React.Fragment>
+                              );
+                            })}
+                          </View>
+                        </SectionCard>
+                      ) : undefined
+                    }
+                    transactions={selectedOneTimeTransactions}
+                    categoryById={categoryById}
+                    emptyTransactionsMessage={`No One-Time spend recorded in ${selectedMonth.fullLabel}.`}
                     onSelectTransaction={(id) =>
                       router.push({ pathname: '/expenses/entry', params: { id } })
                     }
                   />
                 ) : (
-                  <SectionCard
-                    title="Categories"
-                    icon={<Layers size={16} color={palette.primary} />}
-                    count={summary.categoryBreakdown.length}
-                    compact
-                  >
-                    {summary.categoryBreakdown.length === 0 ? (
-                      <EmptyState
-                        icon={<Layers size={20} color={palette.primary} />}
-                        title="No category spend yet"
-                        description={`Log expenses in ${selectedMonth.fullLabel} to rank spending by category.`}
-                      />
-                    ) : (
-                      <View className="gap-3 pt-1">
-                        {summary.categoryBreakdown.map((item, idx) => {
-                          const budget = summary.categoryBudgets.find(
-                            (b) => b.categoryId === item.categoryId,
-                          );
-                          const swatch = getCategorySwatch(item.colorToken, resolvedTheme);
-                          const barColor = budget
-                            ? getBudgetStatusColor(budget.status, palette)
-                            : swatch.fg;
-
-                          return (
-                            <React.Fragment key={item.categoryId}>
-                              {idx > 0 ? <Separator /> : null}
-                              <BreakdownListRow
-                                icon={
-                                  <CategoryBadge
-                                    icon={item.icon}
-                                    colorToken={item.colorToken}
+                  <View className="gap-3">
+                    <SectionCard
+                      title="Regular"
+                      icon={<Layers size={16} color={palette.primary} />}
+                      count={rollover.regularItems.length}
+                      compact
+                    >
+                      {(() => {
+                        const netFormatted = formatSignedNetPaise(
+                          rollover.regularSummary.netBalancePaise,
+                        );
+                        return (
+                          <View className="gap-3 pt-1">
+                            <View className="flex-row items-center rounded-xl border border-border bg-muted/60 px-2.5 py-2">
+                              <View className="flex-1 items-center gap-0.5">
+                                <Text variant="caption">Budget</Text>
+                                {rollover.regularSummary.totalBudgetPaise !== null ? (
+                                  <AmountText
+                                    paise={rollover.regularSummary.totalBudgetPaise}
+                                    round
                                     size="sm"
+                                    sign="none"
                                   />
-                                }
-                                title={item.categoryName}
-                                transactionCount={item.transactionCount}
-                                amountPaise={item.amountPaise}
-                                percentage={budget ? budget.utilizationPct : item.sharePct}
-                                denominatorPaise={
-                                  budget ? budget.limitPaise : summary.netExpensePaise
-                                }
-                                highlightPercentage={Boolean(budget)}
-                                barColor={barColor}
-                                onPress={() => setSelectedCategoryId(item.categoryId)}
+                                ) : (
+                                  <Text variant="caption" className="text-[13px] font-semibold">
+                                    NA
+                                  </Text>
+                                )}
+                              </View>
+                              <View className="mx-2 h-7 w-px bg-border" />
+                              <View className="flex-1 items-center gap-0.5">
+                                <Text variant="caption">Actual</Text>
+                                <AmountText
+                                  paise={rollover.regularSummary.totalActualPaise}
+                                  round
+                                  size="sm"
+                                  sign="none"
+                                />
+                              </View>
+                              <View className="mx-2 h-7 w-px bg-border" />
+                              <View className="flex-1 items-center gap-0.5">
+                                <Text variant="caption">Net Balance</Text>
+                                <Text
+                                  tabular
+                                  numberOfLines={1}
+                                  className={`text-[13px] font-semibold leading-5 ${netFormatted.toneClass}`}
+                                >
+                                  {netFormatted.text}
+                                </Text>
+                              </View>
+                            </View>
+
+                            {rollover.regularItems.length === 0 ? (
+                              <EmptyState
+                                icon={<Layers size={20} color={palette.primary} />}
+                                title="No Regular category spend yet"
+                                description={`Add expenses or set category budgets to inspect rollover balances for ${selectedMonth.fullLabel}.`}
                               />
-                            </React.Fragment>
-                          );
-                        })}
+                            ) : (
+                              <View className="gap-3">
+                                {rollover.regularItems.map((item, idx) => {
+                                  const isBudgeted = item.budgetPaise !== null;
+                                  const swatch = getCategorySwatch(item.colorToken, resolvedTheme);
+                                  const barColor = isBudgeted
+                                    ? getBudgetStatusColor(item.status, palette)
+                                    : swatch.fg;
+
+                                  return (
+                                    <React.Fragment key={item.categoryId}>
+                                      {idx > 0 ? <Separator /> : null}
+                                      <RolloverListRow
+                                        icon={
+                                          <CategoryBadge
+                                            icon={item.icon}
+                                            colorToken={item.colorToken}
+                                            size="sm"
+                                          />
+                                        }
+                                        title={item.categoryName}
+                                        subtitle={
+                                          isBudgeted
+                                            ? `${formatTxnCount(item.transactionCount)} · Budget ${formatPaise(item.budgetPaise ?? 0, { round: true, spaced: true })}`
+                                            : `${formatTxnCount(item.transactionCount)} · Unbudgeted`
+                                        }
+                                        actualPaise={item.actualPaise}
+                                        netBalancePaise={item.netBalancePaise}
+                                        netFallbackLabel="Unbudgeted"
+                                        progressPct={
+                                          isBudgeted ? (item.utilizationPct ?? 0) : item.sharePct
+                                        }
+                                        barColor={barColor}
+                                        onPress={() =>
+                                          setCategoryDrilldown({
+                                            kind: 'regular',
+                                            categoryId: item.categoryId,
+                                          })
+                                        }
+                                      />
+                                    </React.Fragment>
+                                  );
+                                })}
+                              </View>
+                            )}
+                          </View>
+                        );
+                      })()}
+                    </SectionCard>
+
+                    <SectionCard
+                      title="Investments & One-Time"
+                      icon={<PieChart size={16} color={palette.primary} />}
+                      compact
+                    >
+                      <View className="gap-3 pt-1">
+                        <RolloverListRow
+                          icon={
+                            <CategoryBadge
+                              icon="trending-up"
+                              colorToken="emerald"
+                              size="sm"
+                            />
+                          }
+                          title="Investments"
+                          subtitle={
+                            rollover.investments.budgetPaise !== null
+                              ? `${formatTxnCount(rollover.investments.transactionCount)} · Budget ${formatPaise(rollover.investments.budgetPaise, { round: true, spaced: true })}`
+                              : `${formatTxnCount(rollover.investments.transactionCount)} · Budget NA`
+                          }
+                          actualPaise={rollover.investments.actualPaise}
+                          netBalancePaise={rollover.investments.netBalancePaise}
+                          netToneMode="neutral"
+                          progressPct={
+                            rollover.investments.budgetPaise !== null
+                              ? (rollover.investments.utilizationPct ?? 0)
+                              : null
+                          }
+                          barColor={palette.primary}
+                          onPress={() =>
+                            setCategoryDrilldown({ kind: 'investments', categoryId: null })
+                          }
+                        />
+
+                        <Separator />
+
+                        <RolloverListRow
+                          icon={<CategoryBadge icon="sparkles" colorToken="violet" size="sm" />}
+                          title="One-Time"
+                          subtitle={`${formatTxnCount(rollover.oneTime.transactionCount)} · Budget NA`}
+                          actualPaise={rollover.oneTime.actualPaise}
+                          netBalancePaise={null}
+                          progressPct={null}
+                          onPress={() =>
+                            setCategoryDrilldown({ kind: 'one_time', subcategory: null })
+                          }
+                        />
                       </View>
-                    )}
-                  </SectionCard>
+                    </SectionCard>
+                  </View>
                 )}
               </TabContent>
             ) : (
