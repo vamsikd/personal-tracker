@@ -4,13 +4,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Personal Tracker',
   slug: 'personal-tracker',
-  version: '0.1.0',
+  version: '0.2.0',
   orientation: 'portrait',
   icon: './assets/icon.png',
   scheme: 'personaltracker',
   userInterfaceStyle: 'automatic',
   android: {
     package: 'com.vamsikd.personaltracker.app',
+    versionCode: 2,
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
