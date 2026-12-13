@@ -60,6 +60,10 @@ export function formatExpensesBundleAsCsv(bundle: ExpensesExportBundle): string 
     'Description',
     'Payment Source',
     'Card Last 4',
+    'Advance Direction',
+    'Counterparty',
+    'Receivable Status',
+    'Linked Transaction ID',
     'Entry Method',
     'Created By UID',
     'ID',
@@ -77,6 +81,14 @@ export function formatExpensesBundleAsCsv(bundle: ExpensesExportBundle): string 
     item.description ?? null,
     item.paymentSourceName,
     item.cardLastFour,
+    item.type === 'advance' ? item.advanceDirection : null,
+    (item.type === 'expense' || item.type === 'advance') && item.receivable
+      ? item.receivable.counterpartyName
+      : null,
+    (item.type === 'expense' || item.type === 'advance') && item.receivable
+      ? item.receivable.status
+      : null,
+    item.type === 'refund' || item.type === 'advance' ? (item.linkedTransactionId ?? null) : null,
     item.entryMethod,
     item.createdByUid,
     item.id,

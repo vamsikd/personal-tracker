@@ -15,6 +15,7 @@ import { RepositoryError } from '@/core/domain';
 import { getFirebaseFirestore } from '@/core/firebase';
 
 import {
+  applyReceivableWriteOff,
   type BudgetConfig,
   budgetConfigSchema,
   compareExpensesByRecency,
@@ -25,10 +26,13 @@ import {
   type ExpenseCategory,
   expenseCategorySchema,
   expenseSchema,
+  getLinkedTransactionId,
+  isReceivableParentTransaction,
   type MerchantAlias,
   merchantAliasSchema,
   type PaymentSource,
   paymentSourceSchema,
+  recomputeParentReceivable,
   type SmsDraft,
   smsDraftSchema,
 } from '../domain';
@@ -89,6 +93,61 @@ function parseDoc<T>(
   const candidate = { ...raw, id: typeof raw.id === 'string' ? raw.id : fallbackId };
   const parsed = schema.safeParse(candidate);
   return parsed.success ? parsed.data : null;
+}
+
+async function listActiveLinkedChildrenFirestore(
+  spaceOwnerUid: string,
+  parentId: string,
+): Promise<Expense[]> {
+  const db = getFirebaseFirestore();
+  const snap = await getDocs(
+    query(
+      collection(db, 'users', spaceOwnerUid, 'expenses'),
+      where('linkedTransactionId', '==', parentId),
+    ),
+  );
+  const children: Expense[] = [];
+  for (const d of snap.docs) {
+    const parsed = parseDoc(expenseSchema, d.data() as Record<string, unknown>, d.id);
+    if (parsed && parsed.deletedAt === null) {
+      children.push(parsed);
+    }
+  }
+  return children;
+}
+
+async function buildUpdatedParentFirestore(
+  spaceOwnerUid: string,
+  parentId: string,
+  nextChildrenForParent: (existingChildren: Expense[]) => Expense[],
+  nowIso: string,
+): Promise<Expense> {
+  const db = getFirebaseFirestore();
+  const parentSnap = await getDoc(doc(db, 'users', spaceOwnerUid, 'expenses', parentId));
+  const parent = parentSnap.exists()
+    ? parseDoc(expenseSchema, parentSnap.data() as Record<string, unknown>, parentSnap.id)
+    : null;
+  if (!parent || parent.deletedAt !== null) {
+    throw new RepositoryError('not_found', 'Linked receivable transaction was not found.');
+  }
+  const existingChildren = await listActiveLinkedChildrenFirestore(spaceOwnerUid, parentId);
+  try {
+    const nextParent = recomputeParentReceivable(
+      parent,
+      nextChildrenForParent(existingChildren),
+      nowIso,
+    );
+    return validateOrThrow(expenseSchema, nextParent, 'receivable parent');
+  } catch (err) {
+    if (err instanceof RepositoryError) {
+      throw err;
+    }
+    throw new RepositoryError(
+      'validation',
+      err instanceof Error ? err.message : 'Unable to update linked receivable.',
+      err,
+    );
+  }
 }
 
 export const firestoreExpensesRepository: ExpensesRepository = {
@@ -163,6 +222,23 @@ export const firestoreExpensesRepository: ExpensesRepository = {
     const valid = validateOrThrow(expenseSchema, input, 'expense');
     const db = getFirebaseFirestore();
     try {
+      const linkedParentId = getLinkedTransactionId(valid);
+      if (linkedParentId) {
+        if (linkedParentId === valid.id) {
+          throw new RepositoryError('validation', 'A transaction cannot link to itself.');
+        }
+        const updatedParent = await buildUpdatedParentFirestore(
+          spaceOwnerUid,
+          linkedParentId,
+          (children) => [...children.filter((c) => c.id !== valid.id), valid],
+          valid.updatedAt,
+        );
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'users', spaceOwnerUid, 'expenses', valid.id), valid);
+        batch.set(doc(db, 'users', spaceOwnerUid, 'expenses', updatedParent.id), updatedParent);
+        await batch.commit();
+        return valid;
+      }
       await setDoc(doc(db, 'users', spaceOwnerUid, 'expenses', valid.id), valid);
       return valid;
     } catch (error) {
@@ -175,11 +251,61 @@ export const firestoreExpensesRepository: ExpensesRepository = {
     const db = getFirebaseFirestore();
     try {
       const ref = doc(db, 'users', spaceOwnerUid, 'expenses', valid.id);
-      const existing = await getDoc(ref);
-      if (!existing.exists()) {
+      const existingSnap = await getDoc(ref);
+      if (!existingSnap.exists()) {
         throw new RepositoryError('not_found', 'Expense not found.');
       }
-      await setDoc(ref, valid);
+      const previous = parseDoc(
+        expenseSchema,
+        existingSnap.data() as Record<string, unknown>,
+        existingSnap.id,
+      );
+
+      if (previous && isReceivableParentTransaction(previous) && !isReceivableParentTransaction(valid)) {
+        const linkedChildren = await listActiveLinkedChildrenFirestore(spaceOwnerUid, valid.id);
+        if (linkedChildren.length > 0) {
+          throw new RepositoryError(
+            'validation',
+            'Delete or unlink linked settlements before changing this transaction type.',
+          );
+        }
+      }
+
+      const oldParentId = previous ? getLinkedTransactionId(previous) : null;
+      const newParentId = getLinkedTransactionId(valid);
+      if (newParentId === valid.id) {
+        throw new RepositoryError('validation', 'A transaction cannot link to itself.');
+      }
+
+      const affectedParentIds = Array.from(
+        new Set([oldParentId, newParentId].filter((pid): pid is string => Boolean(pid))),
+      );
+
+      if (affectedParentIds.length === 0) {
+        await setDoc(ref, valid);
+        return valid;
+      }
+
+      const updatedParents: Expense[] = [];
+      for (const parentId of affectedParentIds) {
+        const nextParent = await buildUpdatedParentFirestore(
+          spaceOwnerUid,
+          parentId,
+          (children) => {
+            const withoutCurrent = children.filter((c) => c.id !== valid.id);
+            return newParentId === parentId ? [...withoutCurrent, valid] : withoutCurrent;
+          },
+          valid.updatedAt,
+        );
+        updatedParents.push(nextParent);
+      }
+
+      const batch = writeBatch(db);
+      batch.set(ref, valid);
+      for (const parent of updatedParents) {
+        batch.set(doc(db, 'users', spaceOwnerUid, 'expenses', parent.id), parent);
+      }
+      await batch.commit();
       return valid;
     } catch (error) {
       throw mapFirestoreError(error, 'Unable to update expense.');
@@ -190,16 +316,95 @@ export const firestoreExpensesRepository: ExpensesRepository = {
     const db = getFirebaseFirestore();
     try {
       const ref = doc(db, 'users', spaceOwnerUid, 'expenses', id);
-      const existing = await getDoc(ref);
-      if (!existing.exists()) {
+      const existingSnap = await getDoc(ref);
+      if (!existingSnap.exists()) {
         throw new RepositoryError('not_found', 'Expense not found.');
       }
+      const existing = parseDoc(
+        expenseSchema,
+        existingSnap.data() as Record<string, unknown>,
+        existingSnap.id,
+      );
+
+      const linkedChildren = await listActiveLinkedChildrenFirestore(spaceOwnerUid, id);
+      if (linkedChildren.length > 0) {
+        throw new RepositoryError(
+          'validation',
+          `This transaction has ${linkedChildren.length} linked ${linkedChildren.length === 1 ? 'settlement' : 'settlements'}. Delete or unlink them first.`,
+        );
+      }
+
+      const linkedParentId =
+        existing && existing.deletedAt === null ? getLinkedTransactionId(existing) : null;
+
+      if (linkedParentId) {
+        const parentSnap = await getDoc(
+          doc(db, 'users', spaceOwnerUid, 'expenses', linkedParentId),
+        );
+        const parent = parentSnap.exists()
+          ? parseDoc(expenseSchema, parentSnap.data() as Record<string, unknown>, parentSnap.id)
+          : null;
+        if (parent && isReceivableParentTransaction(parent)) {
+          const updatedParent = await buildUpdatedParentFirestore(
+            spaceOwnerUid,
+            linkedParentId,
+            (children) => children.filter((c) => c.id !== id),
+            updatedAt,
+          );
+          const batch = writeBatch(db);
+          batch.update(ref, { deletedAt: updatedAt, updatedAt });
+          batch.set(doc(db, 'users', spaceOwnerUid, 'expenses', updatedParent.id), updatedParent);
+          await batch.commit();
+          return;
+        }
+      }
+
       await updateDoc(ref, {
         deletedAt: updatedAt,
         updatedAt,
       });
     } catch (error) {
       throw mapFirestoreError(error, 'Unable to delete expense.');
+    }
+  },
+
+  async writeOffReceivable(
+    spaceOwnerUid: string,
+    parentId: string,
+    actorUid: string,
+    nowIso: string,
+  ): Promise<Expense> {
+    const db = getFirebaseFirestore();
+    try {
+      const ref = doc(db, 'users', spaceOwnerUid, 'expenses', parentId);
+      const snap = await getDoc(ref);
+      const parent = snap.exists()
+        ? parseDoc(expenseSchema, snap.data() as Record<string, unknown>, snap.id)
+        : null;
+      if (!parent || parent.deletedAt !== null) {
+        throw new RepositoryError('not_found', 'Receivable transaction not found.');
+      }
+      let nextParent: Expense;
+      try {
+        nextParent = validateOrThrow(
+          expenseSchema,
+          applyReceivableWriteOff(parent, actorUid, nowIso),
+          'receivable write-off',
+        );
+      } catch (err) {
+        if (err instanceof RepositoryError) {
+          throw err;
+        }
+        throw new RepositoryError(
+          'validation',
+          err instanceof Error ? err.message : 'Unable to write off receivable.',
+          err,
+        );
+      }
+      await setDoc(ref, nextParent);
+      return nextParent;
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to write off receivable.');
     }
   },
 
@@ -275,8 +480,24 @@ export const firestoreExpensesRepository: ExpensesRepository = {
     const valid = validateOrThrow(expenseSchema, expense, 'expense');
     const db = getFirebaseFirestore();
     try {
+      const linkedParentId = getLinkedTransactionId(valid);
+      let updatedParent: Expense | null = null;
+      if (linkedParentId) {
+        if (linkedParentId === valid.id) {
+          throw new RepositoryError('validation', 'A transaction cannot link to itself.');
+        }
+        updatedParent = await buildUpdatedParentFirestore(
+          spaceOwnerUid,
+          linkedParentId,
+          (children) => [...children.filter((c) => c.id !== valid.id), valid],
+          valid.updatedAt,
+        );
+      }
       const batch = writeBatch(db);
       batch.set(doc(db, 'users', spaceOwnerUid, 'expenses', valid.id), valid);
+      if (updatedParent) {
+        batch.set(doc(db, 'users', spaceOwnerUid, 'expenses', updatedParent.id), updatedParent);
+      }
       batch.delete(doc(db, 'users', spaceOwnerUid, 'smsDrafts', smsMessageHash));
       await batch.commit();
       return valid;

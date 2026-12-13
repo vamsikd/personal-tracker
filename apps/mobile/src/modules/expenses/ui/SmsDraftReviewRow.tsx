@@ -86,9 +86,7 @@ export function SmsDraftReviewRow({
         : isInvestment
           ? 'Other Investments'
           : 'Other');
-  const metadataLine = isTransfer
-    ? item.transferDirectionLabel?.trim() || sourceLabel
-    : `${resolvedCategoryLabel} · ${sourceLabel}`;
+  const metadataLine = `${resolvedCategoryLabel} · ${sourceLabel}`;
   const dateTimeLabel = formatDisplayDateTime(item.dateIso, item.receivedAtIso);
   const showInlinePickers = !readOnly && Boolean(onPressCategory || onPressSource);
 
@@ -185,9 +183,7 @@ export function SmsDraftReviewRow({
           numberOfLines={1}
           className={isTransfer ? 'opacity-80' : undefined}
         >
-          {showInlinePickers && isTransfer && item.transferDirectionLabel
-            ? `${item.transferDirectionLabel} · ${dateTimeLabel}`
-            : dateTimeLabel}
+          {dateTimeLabel}
         </Text>
       </View>
     </View>

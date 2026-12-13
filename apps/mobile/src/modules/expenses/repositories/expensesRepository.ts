@@ -25,6 +25,12 @@ export interface ExpensesRepository {
   createExpense(spaceOwnerUid: string, input: Expense): Promise<Expense>;
   updateExpense(spaceOwnerUid: string, input: Expense): Promise<Expense>;
   removeExpense(spaceOwnerUid: string, id: string, updatedAt: string): Promise<void>;
+  writeOffReceivable(
+    spaceOwnerUid: string,
+    parentId: string,
+    actorUid: string,
+    nowIso: string,
+  ): Promise<Expense>;
 
   // Shared SMS In Review queue (ephemeral invite-queue lifecycle: hard-deleted on Approve/Dismiss)
   listSmsDrafts(spaceOwnerUid: string): Promise<SmsDraft[]>;

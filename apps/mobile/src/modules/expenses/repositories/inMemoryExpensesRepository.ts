@@ -1,6 +1,7 @@
 import { RepositoryError } from '@/core/domain';
 
 import {
+  applyReceivableWriteOff,
   type BudgetConfig,
   budgetConfigSchema,
   compareExpensesByRecency,
@@ -9,10 +10,13 @@ import {
   type ExpenseCategory,
   expenseCategorySchema,
   expenseSchema,
+  getLinkedTransactionId,
+  isReceivableParentTransaction,
   type MerchantAlias,
   merchantAliasSchema,
   type PaymentSource,
   paymentSourceSchema,
+  recomputeParentReceivable,
   type SmsDraft,
   smsDraftSchema,
 } from '../domain';
@@ -64,6 +68,46 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
     return store;
   }
 
+  function listActiveLinkedChildren(store: SpaceStore, parentId: string): Expense[] {
+    const children: Expense[] = [];
+    for (const item of store.expenses.values()) {
+      if (item.deletedAt === null && getLinkedTransactionId(item) === parentId) {
+        children.push({ ...item });
+      }
+    }
+    return children;
+  }
+
+  function buildUpdatedParentForLink(
+    store: SpaceStore,
+    parentId: string,
+    nextChildrenForParent: (existingChildren: Expense[]) => Expense[],
+    nowIso: string,
+  ): Expense {
+    const parent = store.expenses.get(parentId);
+    if (!parent || parent.deletedAt !== null) {
+      throw new RepositoryError('not_found', 'Linked receivable transaction was not found.');
+    }
+    const existingChildren = listActiveLinkedChildren(store, parentId);
+    try {
+      const nextParent = recomputeParentReceivable(
+        parent,
+        nextChildrenForParent(existingChildren),
+        nowIso,
+      );
+      return validateOrThrow(expenseSchema, nextParent, 'receivable parent');
+    } catch (err) {
+      if (err instanceof RepositoryError) {
+        throw err;
+      }
+      throw new RepositoryError(
+        'validation',
+        err instanceof Error ? err.message : 'Unable to update linked receivable.',
+        err,
+      );
+    }
+  }
+
   return {
     async listExpenses(spaceOwnerUid: string, filter: ExpenseListFilter = {}): Promise<Expense[]> {
       const store = getSpace(spaceOwnerUid);
@@ -104,17 +148,72 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
 
     async createExpense(spaceOwnerUid: string, input: Expense): Promise<Expense> {
       const valid = validateOrThrow(expenseSchema, input, 'expense');
-      getSpace(spaceOwnerUid).expenses.set(valid.id, { ...valid });
+      const store = getSpace(spaceOwnerUid);
+      const linkedParentId = getLinkedTransactionId(valid);
+      let updatedParent: Expense | null = null;
+      if (linkedParentId) {
+        if (linkedParentId === valid.id) {
+          throw new RepositoryError('validation', 'A transaction cannot link to itself.');
+        }
+        updatedParent = buildUpdatedParentForLink(
+          store,
+          linkedParentId,
+          (children) => [...children.filter((c) => c.id !== valid.id), valid],
+          valid.updatedAt,
+        );
+      }
+      store.expenses.set(valid.id, { ...valid });
+      if (updatedParent) {
+        store.expenses.set(updatedParent.id, { ...updatedParent });
+      }
       return { ...valid };
     },
 
     async updateExpense(spaceOwnerUid: string, input: Expense): Promise<Expense> {
       const valid = validateOrThrow(expenseSchema, input, 'expense');
       const store = getSpace(spaceOwnerUid);
-      if (!store.expenses.has(valid.id)) {
+      const previous = store.expenses.get(valid.id);
+      if (!previous) {
         throw new RepositoryError('not_found', 'Expense not found.');
       }
+
+      if (isReceivableParentTransaction(previous) && !isReceivableParentTransaction(valid)) {
+        const linkedChildren = listActiveLinkedChildren(store, valid.id);
+        if (linkedChildren.length > 0) {
+          throw new RepositoryError(
+            'validation',
+            'Delete or unlink linked settlements before changing this transaction type.',
+          );
+        }
+      }
+
+      const oldParentId = getLinkedTransactionId(previous);
+      const newParentId = getLinkedTransactionId(valid);
+      if (newParentId === valid.id) {
+        throw new RepositoryError('validation', 'A transaction cannot link to itself.');
+      }
+
+      const affectedParentIds = Array.from(
+        new Set([oldParentId, newParentId].filter((pid): pid is string => Boolean(pid))),
+      );
+      const updatedParents: Expense[] = [];
+      for (const parentId of affectedParentIds) {
+        const nextParent = buildUpdatedParentForLink(
+          store,
+          parentId,
+          (children) => {
+            const withoutCurrent = children.filter((c) => c.id !== valid.id);
+            return newParentId === parentId ? [...withoutCurrent, valid] : withoutCurrent;
+          },
+          valid.updatedAt,
+        );
+        updatedParents.push(nextParent);
+      }
+
       store.expenses.set(valid.id, { ...valid });
+      for (const parent of updatedParents) {
+        store.expenses.set(parent.id, { ...parent });
+      }
       return { ...valid };
     },
 
@@ -124,7 +223,65 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
       if (!existing) {
         throw new RepositoryError('not_found', 'Expense not found.');
       }
+
+      const linkedChildren = listActiveLinkedChildren(store, id);
+      if (linkedChildren.length > 0) {
+        throw new RepositoryError(
+          'validation',
+          `This transaction has ${linkedChildren.length} linked ${linkedChildren.length === 1 ? 'settlement' : 'settlements'}. Delete or unlink them first.`,
+        );
+      }
+
+      const linkedParentId = existing.deletedAt === null ? getLinkedTransactionId(existing) : null;
+      let updatedParent: Expense | null = null;
+      if (linkedParentId) {
+        const parent = store.expenses.get(linkedParentId);
+        if (parent && isReceivableParentTransaction(parent)) {
+          updatedParent = buildUpdatedParentForLink(
+            store,
+            linkedParentId,
+            (children) => children.filter((c) => c.id !== id),
+            updatedAt,
+          );
+        }
+      }
+
       store.expenses.set(id, { ...existing, deletedAt: updatedAt, updatedAt });
+      if (updatedParent) {
+        store.expenses.set(updatedParent.id, { ...updatedParent });
+      }
+    },
+
+    async writeOffReceivable(
+      spaceOwnerUid: string,
+      parentId: string,
+      actorUid: string,
+      nowIso: string,
+    ): Promise<Expense> {
+      const store = getSpace(spaceOwnerUid);
+      const parent = store.expenses.get(parentId);
+      if (!parent || parent.deletedAt !== null) {
+        throw new RepositoryError('not_found', 'Receivable transaction not found.');
+      }
+      let nextParent: Expense;
+      try {
+        nextParent = validateOrThrow(
+          expenseSchema,
+          applyReceivableWriteOff(parent, actorUid, nowIso),
+          'receivable write-off',
+        );
+      } catch (err) {
+        if (err instanceof RepositoryError) {
+          throw err;
+        }
+        throw new RepositoryError(
+          'validation',
+          err instanceof Error ? err.message : 'Unable to write off receivable.',
+          err,
+        );
+      }
+      store.expenses.set(nextParent.id, { ...nextParent });
+      return { ...nextParent };
     },
 
     async listSmsDrafts(spaceOwnerUid: string): Promise<SmsDraft[]> {
@@ -153,7 +310,23 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
     ): Promise<Expense> {
       const valid = validateOrThrow(expenseSchema, expense, 'expense');
       const store = getSpace(spaceOwnerUid);
+      const linkedParentId = getLinkedTransactionId(valid);
+      let updatedParent: Expense | null = null;
+      if (linkedParentId) {
+        if (linkedParentId === valid.id) {
+          throw new RepositoryError('validation', 'A transaction cannot link to itself.');
+        }
+        updatedParent = buildUpdatedParentForLink(
+          store,
+          linkedParentId,
+          (children) => [...children.filter((c) => c.id !== valid.id), valid],
+          valid.updatedAt,
+        );
+      }
       store.expenses.set(valid.id, { ...valid });
+      if (updatedParent) {
+        store.expenses.set(updatedParent.id, { ...updatedParent });
+      }
       store.smsDrafts.delete(smsMessageHash);
       return { ...valid };
     },

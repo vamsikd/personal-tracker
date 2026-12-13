@@ -11,6 +11,8 @@ import {
 } from './types';
 
 export const ONE_TIME_CATEGORY_ID = 'cat_one_time';
+export const ADVANCE_CATEGORY_ID = 'cat_advance';
+export const ADVANCE_OTHER_CATEGORY_ID = 'cat_adv_other';
 
 export const DEFAULT_ONE_TIME_SUBCATEGORIES = [
   'Trips',
@@ -79,11 +81,20 @@ export const DEFAULT_TRANSFER_CATEGORIES: readonly DefaultCategorySeed[] = [
   { id: 'cat_ignored', name: 'Non-Expense', kind: 'transfer', icon: 'tag', colorToken: 'slate' },
 ] as const;
 
+export const DEFAULT_ADVANCE_CATEGORIES: readonly DefaultCategorySeed[] = [
+  { id: 'cat_adv_loan', name: 'Loan', kind: 'advance', icon: 'landmark', colorToken: 'amber' },
+  { id: 'cat_adv_adjustment', name: 'Adjustment', kind: 'advance', icon: 'arrow-left-right', colorToken: 'indigo' },
+  { id: ADVANCE_OTHER_CATEGORY_ID, name: 'Other', kind: 'advance', icon: 'tag', colorToken: 'slate' },
+  // Legacy single advance category kept resolvable for historical transactions, hidden from new pickers.
+  { id: ADVANCE_CATEGORY_ID, name: 'Advance', kind: 'advance', icon: 'arrow-left-right', colorToken: 'amber', defaultActive: false },
+] as const;
+
 export const ALL_DEFAULT_CATEGORIES: readonly DefaultCategorySeed[] = [
   ...DEFAULT_EXPENSE_CATEGORIES,
   ...DEFAULT_INCOME_CATEGORIES,
   ...DEFAULT_INVESTMENT_CATEGORIES,
   ...DEFAULT_TRANSFER_CATEGORIES,
+  ...DEFAULT_ADVANCE_CATEGORIES,
 ];
 
 const EPOCH_ISO = '2026-01-01T00:00:00.000Z';
@@ -281,14 +292,18 @@ export function categoryKindForExpenseType(type: ExpenseType): CategoryKind {
   if (type === 'transfer') {
     return 'transfer';
   }
+  if (type === 'advance') {
+    return 'advance';
+  }
   return 'expense';
 }
 
 /**
- * Keeps transaction `type` aligned when the user switches to or away from a Transfer or Investment
- * category (e.g., picking a `transfer` category marks the entry as `transfer`; picking an
- * `investment` category marks it as `investment`; picking an `expense` or `income` category
- * switches back to the matching cash-flow type).
+ * Keeps transaction `type` aligned when the user switches to or away from a Transfer, Investment,
+ * or Advance category (e.g., picking a `transfer` category marks the entry as `transfer`;
+ * picking an `investment` category marks it as `investment`; picking an `advance` category
+ * marks it as `advance`; picking an `expense` or `income` category switches back to the matching
+ * cash-flow type).
  */
 export function resolveExpenseTypeForCategory(
   currentType: ExpenseType,
@@ -301,7 +316,10 @@ export function resolveExpenseTypeForCategory(
   if (categoryKind === 'investment') {
     return 'investment';
   }
-  if (currentType === 'transfer' || currentType === 'investment') {
+  if (categoryKind === 'advance') {
+    return 'advance';
+  }
+  if (currentType === 'transfer' || currentType === 'investment' || currentType === 'advance') {
     return categoryKind === 'income' ? 'income' : 'expense';
   }
   return currentType;
@@ -314,9 +332,13 @@ export function resolveExpenseTypeForCategory(
 export function resolveTransactionAmountSign(
   type: ExpenseType,
   transferDirection?: TransferDirection | null,
+  advanceDirection?: 'given' | 'received' | null,
 ): 'plus' | 'minus' | 'none' {
   if (type === 'income' || type === 'refund') {
     return 'plus';
+  }
+  if (type === 'advance') {
+    return advanceDirection === 'received' ? 'plus' : 'minus';
   }
   if (type === 'transfer') {
     if (transferDirection === 'in') {

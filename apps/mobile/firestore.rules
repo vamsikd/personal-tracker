@@ -478,7 +478,7 @@ service cloud.firestore {
       return request.resource.data.name is string
         && request.resource.data.name.size() >= 1
         && request.resource.data.name.size() <= 40
-        && request.resource.data.kind in ['expense', 'income', 'investment', 'transfer']
+        && request.resource.data.kind in ['expense', 'income', 'investment', 'transfer', 'advance']
         && request.resource.data.icon is string
         && request.resource.data.icon.size() >= 1
         && request.resource.data.icon.size() <= 40

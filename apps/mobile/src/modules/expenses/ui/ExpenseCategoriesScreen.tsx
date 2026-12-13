@@ -178,6 +178,7 @@ export function ExpenseCategoriesScreen() {
           { value: 'income', label: 'Income' },
           { value: 'investment', label: 'Invest' },
           { value: 'transfer', label: 'Transfer' },
+          { value: 'advance', label: 'Advance' },
         ]}
       />
 
@@ -262,7 +263,9 @@ export function ExpenseCategoriesScreen() {
                     ? 'Investment'
                     : activeKind === 'transfer'
                       ? 'Transfer'
-                      : 'Expense'
+                      : activeKind === 'advance'
+                        ? 'Advance'
+                        : 'Expense'
               } Category`
         }
         footer={
