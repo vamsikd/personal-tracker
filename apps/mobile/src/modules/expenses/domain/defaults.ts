@@ -10,6 +10,17 @@ import {
   type TransferDirection,
 } from './types';
 
+export const ONE_TIME_CATEGORY_ID = 'cat_one_time';
+
+export const DEFAULT_ONE_TIME_SUBCATEGORIES = [
+  'Trips',
+  'Gadgets',
+  'Appliances',
+  'Events',
+  'Renovation',
+  'Other',
+] as const;
+
 export interface DefaultCategorySeed {
   id: string;
   name: string;
@@ -17,6 +28,7 @@ export interface DefaultCategorySeed {
   icon: CategoryIconKey;
   colorToken: CategoryColorToken;
   defaultActive?: boolean;
+  subcategories?: readonly string[];
 }
 
 export const DEFAULT_EXPENSE_CATEGORIES: readonly DefaultCategorySeed[] = [
@@ -31,6 +43,14 @@ export const DEFAULT_EXPENSE_CATEGORIES: readonly DefaultCategorySeed[] = [
   { id: 'cat_entertainment', name: 'Entertainment', kind: 'expense', icon: 'film', colorToken: 'cyan' },
   { id: 'cat_travel', name: 'Travel', kind: 'expense', icon: 'plane', colorToken: 'teal' },
   { id: 'cat_education', name: 'Education', kind: 'expense', icon: 'graduation-cap', colorToken: 'blue' },
+  {
+    id: ONE_TIME_CATEGORY_ID,
+    name: 'One-Time',
+    kind: 'expense',
+    icon: 'sparkles',
+    colorToken: 'violet',
+    subcategories: DEFAULT_ONE_TIME_SUBCATEGORIES,
+  },
   { id: 'cat_other_expense', name: 'Other', kind: 'expense', icon: 'tag', colorToken: 'slate' },
 ] as const;
 
@@ -69,8 +89,9 @@ export const ALL_DEFAULT_CATEGORIES: readonly DefaultCategorySeed[] = [
 const EPOCH_ISO = '2026-01-01T00:00:00.000Z';
 
 export function buildDefaultCategories(ownerUid = 'system'): ExpenseCategory[] {
-  return ALL_DEFAULT_CATEGORIES.map(({ defaultActive, ...seed }) => ({
+  return ALL_DEFAULT_CATEGORIES.map(({ defaultActive, subcategories, ...seed }) => ({
     ...seed,
+    ...(subcategories !== undefined ? { subcategories: [...subcategories] } : {}),
     isActive: defaultActive ?? true,
     isDefault: true,
     createdByUid: ownerUid,
@@ -79,6 +100,10 @@ export function buildDefaultCategories(ownerUid = 'system'): ExpenseCategory[] {
     deletedAt: null,
     schemaVersion: EXPENSE_SCHEMA_VERSION,
   }));
+}
+
+export function isOneTimeCategory(catOrId: Pick<ExpenseCategory, 'id'> | string): boolean {
+  return (typeof catOrId === 'string' ? catOrId : catOrId.id) === ONE_TIME_CATEGORY_ID;
 }
 
 /**

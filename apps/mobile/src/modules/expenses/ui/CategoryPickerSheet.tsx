@@ -88,21 +88,27 @@ export function CategoryPickerSheet({
   }, [categories, includeTransfers, transactionType]);
 
   const renderCategoryRows = (list: readonly ExpenseCategory[]) =>
-    list.map((cat, idx) => (
-      <React.Fragment key={cat.id}>
-        {idx > 0 ? <Separator /> : null}
-        <ListRow
-          icon={<CategoryBadge icon={cat.icon} colorToken={cat.colorToken} size="sm" />}
-          title={cat.name}
-          rightSlot={
-            cat.id === selectedCategoryId ? (
-              <Check size={17} color={palette.primary} />
-            ) : undefined
-          }
-          onPress={() => onSelect(cat)}
-        />
-      </React.Fragment>
-    ));
+    list.map((cat, idx) => {
+      const subCount = cat.subcategories?.length ?? 0;
+      return (
+        <React.Fragment key={cat.id}>
+          {idx > 0 ? <Separator /> : null}
+          <ListRow
+            icon={<CategoryBadge icon={cat.icon} colorToken={cat.colorToken} size="sm" />}
+            title={cat.name}
+            subtitle={
+              subCount > 0 ? `${subCount} ${subCount === 1 ? 'subcategory' : 'subcategories'}` : undefined
+            }
+            rightSlot={
+              cat.id === selectedCategoryId ? (
+                <Check size={17} color={palette.primary} />
+              ) : undefined
+            }
+            onPress={() => onSelect(cat)}
+          />
+        </React.Fragment>
+      );
+    });
 
   return (
     <BottomSheet visible={visible} onClose={onClose} title="Select Category">

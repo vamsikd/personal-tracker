@@ -906,5 +906,59 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
         updatedAt: NOW,
       }),
     );
+
+    // Generic embedded subcategories on ExpenseCategory and subcategory on Expense
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'expenseCategories', 'cat_one_time'), {
+        id: 'cat_one_time',
+        createdByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: 1,
+        name: 'One-Time',
+        kind: 'expense',
+        icon: 'sparkles',
+        colorToken: 'violet',
+        subcategories: ['Trips', 'Gadgets', 'Weddings'],
+        isActive: true,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'expenseCategories', 'cat_too_many_subs'), {
+        id: 'cat_too_many_subs',
+        createdByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: 1,
+        name: 'Too Many Subs',
+        kind: 'expense',
+        icon: 'sparkles',
+        colorToken: 'violet',
+        subcategories: Array.from({ length: 31 }, (_, i) => `Sub ${i}`),
+        isActive: true,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-sub-1'),
+        makeExpense('exp-sub-1', OWNER_UID, {
+          categoryId: 'cat_one_time',
+          categoryName: 'One-Time',
+          subcategory: 'Trips',
+        }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-sub-bad'),
+        makeExpense('exp-sub-bad', OWNER_UID, {
+          categoryId: 'cat_one_time',
+          categoryName: 'One-Time',
+          subcategory: 's'.repeat(41),
+        }),
+      ),
+    );
   });
 });

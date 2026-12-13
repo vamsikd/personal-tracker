@@ -29,7 +29,8 @@ export function TransactionRow({
 }: TransactionRowProps) {
   const title = expense.merchant?.trim() || expense.notes?.trim() || expense.categoryName;
   const sourceLabel = expense.paymentSourceName || 'Other';
-  const subtitle = `${category?.name ?? expense.categoryName} · ${sourceLabel}`;
+  const categoryLabel = category?.name ?? expense.categoryName;
+  const subtitle = `${categoryLabel} · ${sourceLabel}`;
 
   const isIncoming = expense.type === 'income' || expense.type === 'refund';
   const isTransfer = expense.type === 'transfer';

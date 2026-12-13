@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
-import { Pencil } from 'lucide-react-native';
+import { Pencil, X } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorBanner } from '@/components/feedback';
@@ -51,6 +51,8 @@ export function ExpenseCategoriesScreen() {
   const [nameInput, setNameInput] = useState('');
   const [iconInput, setIconInput] = useState<CategoryIconKey>('tag');
   const [colorInput, setColorInput] = useState<CategoryColorToken>('blue');
+  const [subcategoriesInput, setSubcategoriesInput] = useState<string[]>([]);
+  const [newSubcategoryInput, setNewSubcategoryInput] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
   const visibleCategories = useMemo(
@@ -61,6 +63,8 @@ export function ExpenseCategoriesScreen() {
   const openCreateModal = () => {
     setEditing(null);
     setNameInput('');
+    setSubcategoriesInput([]);
+    setNewSubcategoryInput('');
     setIconInput(
       activeKind === 'income'
         ? 'wallet'
@@ -80,10 +84,29 @@ export function ExpenseCategoriesScreen() {
   const openEditModal = (cat: ExpenseCategory) => {
     setEditing(cat);
     setNameInput(cat.name);
+    setSubcategoriesInput(cat.subcategories ? [...cat.subcategories] : []);
+    setNewSubcategoryInput('');
     setIconInput(cat.icon);
     setColorInput(cat.colorToken);
     setFormError(null);
     setModalOpen(true);
+  };
+
+  const handleAddSubcategory = () => {
+    const trimmed = newSubcategoryInput.trim().slice(0, 40);
+    if (!trimmed) {
+      return;
+    }
+    if (subcategoriesInput.length >= 30) {
+      setFormError('Maximum 30 subcategories allowed per category.');
+      return;
+    }
+    if (subcategoriesInput.some((s) => s.toLowerCase() === trimmed.toLowerCase())) {
+      setNewSubcategoryInput('');
+      return;
+    }
+    setSubcategoriesInput((prev) => [...prev, trimmed]);
+    setNewSubcategoryInput('');
   };
 
   const handleSave = async () => {
@@ -93,14 +116,24 @@ export function ExpenseCategoriesScreen() {
       return;
     }
     const nowIso = new Date().toISOString();
+    const targetKind = editing?.kind ?? activeKind;
+    const pendingSub = newSubcategoryInput.trim().slice(0, 40);
+    const mergedSubs =
+      pendingSub.length > 0 &&
+      subcategoriesInput.length < 30 &&
+      !subcategoriesInput.some((s) => s.toLowerCase() === pendingSub.toLowerCase())
+        ? [...subcategoriesInput, pendingSub]
+        : subcategoriesInput;
+
     const payload: ExpenseCategory = {
       id: editing?.id ?? `cat_${generateId().slice(0, 8)}`,
       name: trimmed.slice(0, 40),
-      kind: editing?.kind ?? activeKind,
+      kind: targetKind,
       icon: iconInput,
       colorToken: colorInput,
       isActive: editing?.isActive ?? true,
       isDefault: editing?.isDefault,
+      ...(targetKind === 'expense' ? { subcategories: mergedSubs } : {}),
       createdByUid: editing?.createdByUid === 'system' ? userUid : (editing?.createdByUid ?? userUid),
       createdAt: editing?.createdAt ?? nowIso,
       updatedAt: nowIso,
@@ -161,41 +194,49 @@ export function ExpenseCategoriesScreen() {
 
         <TabContent activeIndex={CATEGORY_KINDS.indexOf(activeKind)}>
           <Card className="px-3 py-1">
-            {visibleCategories.map((cat, idx) => (
-              <React.Fragment key={cat.id}>
-                {idx > 0 ? <Separator /> : null}
-                <ListRow
-                  icon={<CategoryBadge icon={cat.icon} colorToken={cat.colorToken} size="sm" />}
-                  title={cat.name}
-                  subtitle={cat.isActive ? (cat.isDefault ? 'Default' : 'Custom') : 'Disabled'}
-                  rightSlot={
-                    readOnly ? (
-                      <Badge
-                        label={cat.isActive ? 'Active' : 'Disabled'}
-                        variant={cat.isActive ? 'success' : 'default'}
-                      />
-                    ) : (
-                      <View className="flex-row items-center gap-2">
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`Edit ${cat.name}`}
-                          onPress={() => openEditModal(cat)}
-                          className="h-9 w-9 items-center justify-center rounded-xl bg-muted active:opacity-75"
-                        >
-                          <Pencil size={15} color={palette.foreground} />
-                        </Pressable>
-                        <Toggle
-                          accessibilityLabel={`Toggle ${cat.name}`}
-                          value={cat.isActive}
-                          disabled={upsertMutation.isPending}
-                          onValueChange={(next) => void handleToggleActive(cat, next)}
+            {visibleCategories.map((cat, idx) => {
+              const subCount = cat.subcategories?.length ?? 0;
+              const statusLabel = cat.isActive ? (cat.isDefault ? 'Default' : 'Custom') : 'Disabled';
+              const subtitle =
+                subCount > 0
+                  ? `${statusLabel} · ${subCount} ${subCount === 1 ? 'subcategory' : 'subcategories'}`
+                  : statusLabel;
+              return (
+                <React.Fragment key={cat.id}>
+                  {idx > 0 ? <Separator /> : null}
+                  <ListRow
+                    icon={<CategoryBadge icon={cat.icon} colorToken={cat.colorToken} size="sm" />}
+                    title={cat.name}
+                    subtitle={subtitle}
+                    rightSlot={
+                      readOnly ? (
+                        <Badge
+                          label={cat.isActive ? 'Active' : 'Disabled'}
+                          variant={cat.isActive ? 'success' : 'default'}
                         />
-                      </View>
-                    )
-                  }
-                />
-              </React.Fragment>
-            ))}
+                      ) : (
+                        <View className="flex-row items-center gap-2">
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Edit ${cat.name}`}
+                            onPress={() => openEditModal(cat)}
+                            className="h-9 w-9 items-center justify-center rounded-xl bg-muted active:opacity-75"
+                          >
+                            <Pencil size={15} color={palette.foreground} />
+                          </Pressable>
+                          <Toggle
+                            accessibilityLabel={`Toggle ${cat.name}`}
+                            value={cat.isActive}
+                            disabled={upsertMutation.isPending}
+                            onValueChange={(next) => void handleToggleActive(cat, next)}
+                          />
+                        </View>
+                      )
+                    }
+                  />
+                </React.Fragment>
+              );
+            })}
           </Card>
         </TabContent>
       </ScrollView>
@@ -241,6 +282,57 @@ export function ExpenseCategoriesScreen() {
           placeholder="e.g., Pet Care, Fitness, Freelance"
           maxLength={40}
         />
+
+        {(editing?.kind ?? activeKind) === 'expense' ? (
+          <View className="gap-2">
+            <View className="gap-0.5">
+              <Text variant="caption" className="font-medium">
+                Subcategories (optional)
+              </Text>
+              <Text variant="caption">
+                Leave empty for a flat category. Adds a Subcategory dropdown in entry.
+              </Text>
+            </View>
+            <View className="flex-row items-center gap-2">
+              <TextInput
+                value={newSubcategoryInput}
+                onChangeText={setNewSubcategoryInput}
+                placeholder="e.g., Trips, Gadgets, Appliances"
+                placeholderTextColor={palette.mutedForeground}
+                maxLength={40}
+                onSubmitEditing={handleAddSubcategory}
+                style={{ color: palette.foreground }}
+                className="min-h-[48px] flex-1 rounded-lg border border-input bg-muted px-3 text-[15px]"
+              />
+              <Button
+                label="Add"
+                variant="secondary"
+                disabled={newSubcategoryInput.trim().length === 0}
+                onPress={handleAddSubcategory}
+              />
+            </View>
+            {subcategoriesInput.length > 0 ? (
+              <View className="flex-row flex-wrap gap-1.5">
+                {subcategoriesInput.map((sub) => (
+                  <Pressable
+                    key={sub}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove subcategory ${sub}`}
+                    onPress={() =>
+                      setSubcategoriesInput((prev) => prev.filter((item) => item !== sub))
+                    }
+                    className="flex-row items-center gap-1 rounded-full border border-border bg-muted px-2.5 py-1 active:opacity-75"
+                  >
+                    <Text variant="caption" className="font-medium text-foreground">
+                      {sub}
+                    </Text>
+                    <X size={12} color={palette.mutedForeground} />
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
 
         <View className="gap-2">
           <Text variant="caption" className="font-medium">

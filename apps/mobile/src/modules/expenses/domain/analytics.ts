@@ -1,3 +1,4 @@
+import { isOneTimeCategory } from './defaults';
 import {
   type BudgetConfig,
   type CategoryColorToken,
@@ -73,6 +74,12 @@ export interface MonthlySummary {
   grossExpensePaise: number;
   totalRefundPaise: number;
   netExpensePaise: number;
+  regularGrossExpensePaise: number;
+  regularRefundPaise: number;
+  regularNetExpensePaise: number;
+  oneTimeGrossExpensePaise: number;
+  oneTimeRefundPaise: number;
+  oneTimeNetExpensePaise: number;
   totalIncomePaise: number;
   totalInvestmentPaise: number;
   writtenOffPaise: number;
@@ -180,6 +187,10 @@ export function computeMonthlySummary(
 
   let grossExpensePaise = 0;
   let totalRefundPaise = 0;
+  let regularGrossExpensePaise = 0;
+  let regularRefundPaise = 0;
+  let oneTimeGrossExpensePaise = 0;
+  let oneTimeRefundPaise = 0;
   let totalIncomePaise = 0;
   let totalInvestmentPaise = 0;
   let totalTransferPaise = 0;
@@ -192,6 +203,11 @@ export function computeMonthlySummary(
   for (const item of active) {
     if (item.type === 'expense') {
       grossExpensePaise += item.amountPaise;
+      if (isOneTimeCategory(item.categoryId)) {
+        oneTimeGrossExpensePaise += item.amountPaise;
+      } else {
+        regularGrossExpensePaise += item.amountPaise;
+      }
 
       const catEntry = catSpendMap.get(item.categoryId);
       const resolvedCatName = categoryById.get(item.categoryId)?.name ?? item.categoryName;
@@ -218,6 +234,11 @@ export function computeMonthlySummary(
       });
     } else if (item.type === 'refund') {
       totalRefundPaise += item.amountPaise;
+      if (isOneTimeCategory(item.categoryId)) {
+        oneTimeRefundPaise += item.amountPaise;
+      } else {
+        regularRefundPaise += item.amountPaise;
+      }
       const refundEntry = catRefundMap.get(item.categoryId);
       catRefundMap.set(item.categoryId, {
         amountPaise: (refundEntry?.amountPaise ?? 0) + item.amountPaise,
@@ -253,18 +274,24 @@ export function computeMonthlySummary(
     }
   }
 
-  const netExpensePaise = Math.max(0, grossExpensePaise - totalRefundPaise);
+  const regularNetExpensePaise = Math.max(0, regularGrossExpensePaise - regularRefundPaise);
+  const oneTimeNetExpensePaise = Math.max(0, oneTimeGrossExpensePaise - oneTimeRefundPaise);
+  const netExpensePaise = regularNetExpensePaise + oneTimeNetExpensePaise;
   const savingsPaise = totalIncomePaise - netExpensePaise - totalInvestmentPaise - writtenOffPaise;
 
   const monthlyLimitPaise = budgetConfig?.monthlyLimitPaise ?? null;
   const monthlyInvestmentTargetPaise = budgetConfig?.monthlyInvestmentTargetPaise ?? null;
   const remainingBudgetPaise =
-    monthlyLimitPaise !== null ? monthlyLimitPaise - netExpensePaise : null;
+    monthlyLimitPaise !== null ? monthlyLimitPaise - regularNetExpensePaise : null;
   const budgetUtilizationPct =
     monthlyLimitPaise !== null && monthlyLimitPaise > 0
-      ? Math.round((netExpensePaise / monthlyLimitPaise) * 100)
+      ? Math.round((regularNetExpensePaise / monthlyLimitPaise) * 100)
       : null;
-  const budgetStatus = resolveBudgetStatus(netExpensePaise, monthlyLimitPaise, warningThresholdPct);
+  const budgetStatus = resolveBudgetStatus(
+    regularNetExpensePaise,
+    monthlyLimitPaise,
+    warningThresholdPct,
+  );
 
   const getNetCategorySpendPaise = (categoryId: string): number => {
     const gross = catSpendMap.get(categoryId)?.amountPaise ?? 0;
@@ -276,6 +303,9 @@ export function computeMonthlySummary(
   if (budgetConfig) {
     for (const [categoryId, limitPaise] of Object.entries(budgetConfig.categoryLimits)) {
       if (!Number.isInteger(limitPaise) || limitPaise <= 0) {
+        continue;
+      }
+      if (isOneTimeCategory(categoryId)) {
         continue;
       }
       const catMeta = categoryById.get(categoryId);
@@ -360,6 +390,12 @@ export function computeMonthlySummary(
     grossExpensePaise,
     totalRefundPaise,
     netExpensePaise,
+    regularGrossExpensePaise,
+    regularRefundPaise,
+    regularNetExpensePaise,
+    oneTimeGrossExpensePaise,
+    oneTimeRefundPaise,
+    oneTimeNetExpensePaise,
     totalIncomePaise,
     totalInvestmentPaise,
     writtenOffPaise,

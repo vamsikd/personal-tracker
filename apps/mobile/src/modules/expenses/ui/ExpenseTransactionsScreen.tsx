@@ -168,6 +168,7 @@ export function ExpenseTransactionsScreen() {
           item.notes ?? '',
           item.description ?? '',
           item.categoryName,
+          item.subcategory ?? '',
           item.paymentSourceName,
         ]
           .join(' ')
@@ -254,6 +255,7 @@ export function ExpenseTransactionsScreen() {
           type: draft.type,
           categoryId: targetCategory.id,
           categoryName: targetCategory.name,
+          subcategory: draft.subcategory ?? null,
           merchant: draft.merchant ?? draft.transferDirectionLabel ?? null,
           notes: draft.transferDirectionLabel ?? draft.merchant,
           description: draft.description ?? null,

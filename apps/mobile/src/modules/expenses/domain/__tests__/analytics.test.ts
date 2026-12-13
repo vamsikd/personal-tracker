@@ -491,4 +491,77 @@ describe('expense analytics & schema', () => {
     expect(summary.budgetUtilizationPct).toBe(70);
     expect(summary.monthlyInvestmentTargetPaise).toBe(500_000);
   });
+
+  it('isolates One-Time subcategories from Operating Budget Ring while keeping them in Real Cash Flow & Savings', () => {
+    const merged = mergeWithDefaultCategories([], 'u1');
+    const oneTimeCat = merged.find((c) => c.id === 'cat_one_time');
+    expect(oneTimeCat?.subcategories).toEqual([
+      'Trips',
+      'Gadgets',
+      'Appliances',
+      'Events',
+      'Renovation',
+      'Other',
+    ]);
+
+    const budget: BudgetConfig = {
+      id: 'budgets',
+      createdByUid: 'u1',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      monthlyLimitPaise: 100_000, // ₹1,000 Regular budget
+      warningThresholdPct: 80,
+      categoryLimits: {
+        cat_groceries: 100_000,
+        cat_one_time: 50_000, // Even if stale, One-Time must be excluded from categoryBudgets
+      },
+    };
+
+    const items: Expense[] = [
+      makeExpense({
+        id: 'sal_1',
+        type: 'income',
+        amountPaise: 1_000_000, // ₹10,000
+        categoryId: 'cat_salary',
+        categoryName: 'Salary',
+      }),
+      makeExpense({
+        id: 'reg_1',
+        type: 'expense',
+        amountPaise: 50_000, // ₹500 Regular
+        categoryId: 'cat_groceries',
+        categoryName: 'Groceries',
+      }),
+      makeExpense({
+        id: 'ot_trip',
+        type: 'expense',
+        amountPaise: 300_000, // ₹3,000 One-Time Trip
+        categoryId: 'cat_one_time',
+        categoryName: 'One-Time',
+        subcategory: 'Trips',
+      }),
+      makeExpense({
+        id: 'ot_refund',
+        type: 'refund',
+        amountPaise: 100_000, // ₹1,000 unlinked One-Time refund
+        categoryId: 'cat_one_time',
+        categoryName: 'One-Time',
+        subcategory: 'Trips',
+      }),
+    ];
+
+    const summary = computeMonthlySummary(items, budget, merged);
+    expect(summary.regularNetExpensePaise).toBe(50_000); // ₹500 Regular unchanged by One-Time refund
+    expect(summary.oneTimeNetExpensePaise).toBe(200_000); // ₹3,000 - ₹1,000 = ₹2,000
+    expect(summary.netExpensePaise).toBe(250_000); // ₹2,500 Total Expenses
+    expect(summary.savingsPaise).toBe(750_000); // ₹10,000 - ₹2,500 = ₹7,500
+
+    // Operating Budget Ring strictly tracks Regular spend (₹500 / ₹1,000 = 50%)
+    expect(summary.budgetUtilizationPct).toBe(50);
+    expect(summary.remainingBudgetPaise).toBe(50_000);
+    expect(summary.budgetStatus).toBe('ok');
+    expect(summary.categoryBudgets.some((b) => b.categoryId === 'cat_one_time')).toBe(false);
+  });
 });

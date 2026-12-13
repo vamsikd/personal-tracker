@@ -111,6 +111,8 @@ export interface BaseTransaction extends BaseEntity {
   amountPaise: number;
   categoryId: string;
   categoryName: string;
+  /** Optional subcategory label selected from `ExpenseCategory.subcategories`. */
+  subcategory?: string | null;
   merchant: string | null;
   notes: string | null;
   /** Optional freeform memo kept separate from `notes` (merchant shorthand / alias learning). */
@@ -193,6 +195,7 @@ export function buildTransaction(input: BuildTransactionInput): Transaction {
     amountPaise: input.amountPaise,
     categoryId: input.categoryId,
     categoryName: input.categoryName,
+    ...(input.subcategory !== undefined ? { subcategory: input.subcategory } : {}),
     merchant: input.merchant,
     notes: input.notes,
     ...(input.description !== undefined ? { description: input.description } : {}),
@@ -254,6 +257,8 @@ export interface ExpenseCategory extends BaseEntity {
   colorToken: CategoryColorToken;
   isActive: boolean;
   isDefault?: boolean;
+  /** Optional list of subcategory labels (shows a Subcategory picker when non-empty). */
+  subcategories?: string[];
 }
 
 export interface PaymentSource extends BaseEntity {
@@ -291,6 +296,7 @@ export interface SmsDraft extends BaseEntity {
   type: ExpenseType;
   categoryId: string | null;
   categoryName: string | null;
+  subcategory?: string | null;
   merchant: string | null;
   notes: string | null;
   description?: string | null;
@@ -399,6 +405,7 @@ export const baseTransactionSchema = baseEntitySchema.extend({
   amountPaise: z.number().int().positive('Amount must be greater than ₹0'),
   categoryId: z.string().trim().min(1, 'Select a category').max(64),
   categoryName: z.string().trim().min(1).max(50),
+  subcategory: z.string().trim().max(40).nullable().optional(),
   merchant: z.string().trim().max(80).nullable(),
   notes: z.string().trim().max(240).nullable(),
   description: z.string().trim().max(240).nullable().optional(),
@@ -474,6 +481,7 @@ export const expenseCategorySchema = baseEntitySchema.extend({
   colorToken: z.enum(CATEGORY_COLOR_TOKENS),
   isActive: z.boolean(),
   isDefault: z.boolean().optional(),
+  subcategories: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
 });
 
 export const paymentSourceSchema = baseEntitySchema.extend({
@@ -512,6 +520,7 @@ export const smsDraftSchema = baseEntitySchema.extend({
   type: z.enum(EXPENSE_TYPES),
   categoryId: z.string().trim().min(1).max(64).nullable(),
   categoryName: z.string().trim().min(1).max(50).nullable(),
+  subcategory: z.string().trim().max(40).nullable().optional(),
   merchant: z.string().trim().max(80).nullable(),
   notes: z.string().trim().max(240).nullable(),
   description: z.string().trim().max(240).nullable().optional(),
