@@ -471,7 +471,7 @@ service cloud.firestore {
       return request.resource.data.name is string
         && request.resource.data.name.size() >= 1
         && request.resource.data.name.size() <= 40
-        && request.resource.data.kind in ['expense', 'income', 'transfer']
+        && request.resource.data.kind in ['expense', 'income', 'investment', 'transfer']
         && request.resource.data.icon is string
         && request.resource.data.icon.size() >= 1
         && request.resource.data.icon.size() <= 40
@@ -541,6 +541,14 @@ service cloud.firestore {
           || (
             request.resource.data.monthlyLimitPaise is int
             && request.resource.data.monthlyLimitPaise > 0
+          )
+        )
+        && (
+          !('monthlyInvestmentTargetPaise' in request.resource.data)
+          || request.resource.data.monthlyInvestmentTargetPaise == null
+          || (
+            request.resource.data.monthlyInvestmentTargetPaise is int
+            && request.resource.data.monthlyInvestmentTargetPaise > 0
           )
         )
         && request.resource.data.warningThresholdPct is int

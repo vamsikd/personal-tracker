@@ -214,6 +214,7 @@ export function runExpensesRepositoryContractTests(
       const budgets: BudgetConfig = {
         id: 'budgets',
         monthlyLimitPaise: 10000000,
+        monthlyInvestmentTargetPaise: 5000000,
         warningThresholdPct: 80,
         categoryLimits: { cat_groceries: 1200000 },
         createdByUid: ownerUid,
@@ -225,6 +226,14 @@ export function runExpensesRepositoryContractTests(
       expect(await repo.getBudgetConfig(ownerUid)).toBeNull();
       await repo.saveBudgetConfig(ownerUid, budgets);
       expect(await repo.getBudgetConfig(ownerUid)).toEqual(budgets);
+
+      const clearedTarget: BudgetConfig = {
+        ...budgets,
+        monthlyInvestmentTargetPaise: null,
+        updatedAt: LATER,
+      };
+      await repo.saveBudgetConfig(ownerUid, clearedTarget);
+      expect((await repo.getBudgetConfig(ownerUid))?.monthlyInvestmentTargetPaise).toBeNull();
 
       if (otherOwnerUid) {
         expect(await repo.listExpenses(otherOwnerUid)).toEqual([]);

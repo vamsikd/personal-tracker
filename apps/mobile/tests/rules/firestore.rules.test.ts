@@ -863,5 +863,48 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
         updatedAt: NOW,
       }),
     );
+
+    // Investment category kind + monthlyInvestmentTargetPaise budget validation
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'expenseCategories', 'cat_inv_custom'), {
+        id: 'cat_inv_custom',
+        createdByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: 1,
+        name: 'Index Funds',
+        kind: 'investment',
+        icon: 'trending-up',
+        colorToken: 'emerald',
+        isActive: true,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'expenseConfig', 'budgets'), {
+        id: 'budgets',
+        createdByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: 1,
+        monthlyLimitPaise: 10000000,
+        monthlyInvestmentTargetPaise: 5000000,
+        warningThresholdPct: 80,
+        categoryLimits: {},
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'users', OWNER_UID, 'expenseConfig', 'budgets'), {
+        monthlyInvestmentTargetPaise: null,
+        updatedAt: NOW,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(ownerDb, 'users', OWNER_UID, 'expenseConfig', 'budgets'), {
+        monthlyInvestmentTargetPaise: 0,
+        updatedAt: NOW,
+      }),
+    );
   });
 });

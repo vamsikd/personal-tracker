@@ -122,6 +122,7 @@ function BudgetsConfigForm({
       await saveMutation.mutateAsync({
         id: 'budgets',
         monthlyLimitPaise,
+        monthlyInvestmentTargetPaise: initial?.monthlyInvestmentTargetPaise ?? null,
         warningThresholdPct: thresholdPct,
         categoryLimits,
         createdByUid: initial?.createdByUid ?? userUid,

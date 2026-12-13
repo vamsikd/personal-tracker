@@ -14,6 +14,7 @@ import {
   buildDefaultCategories,
   categoryKindForExpenseType,
   formatPaymentSourceTypeLabel,
+  mergeWithDefaultCategories,
   resolveExpenseTypeForCategory,
   resolveTransactionAmountSign,
 } from '../defaults';
@@ -391,5 +392,103 @@ describe('expense analytics & schema', () => {
     // Card spend still reflects actual card outflow (₹200 + ₹300 = ₹500)
     const cardSpend = summary.paymentSourceBreakdown.find((s) => s.paymentSourceId === 'card_1');
     expect(cardSpend?.amountPaise).toBe(50_000);
+  });
+
+  it('seeds 4 investment categories idempotently, retires legacy cat_investment, and excludes investments from expenses & budget warnings', () => {
+    const mergedOnce = mergeWithDefaultCategories([], 'u1');
+    const mergedTwice = mergeWithDefaultCategories(mergedOnce, 'u1');
+
+    const invCats = mergedTwice.filter((c) => c.kind === 'investment' && c.isActive);
+    expect(invCats.map((c) => c.name).sort()).toEqual([
+      'Equity',
+      'Gold',
+      'Mutual Funds',
+      'Other Investments',
+    ]);
+    // No duplicates on repeated merges
+    expect(invCats).toHaveLength(4);
+
+    // Legacy transfer cat_investment remains resolvable for historical data, inactive for new pickers
+    const legacyInv = mergedTwice.find((c) => c.id === 'cat_investment');
+    expect(legacyInv?.kind).toBe('transfer');
+    expect(legacyInv?.isActive).toBe(false);
+
+    expect(categoryKindForExpenseType('investment')).toBe('investment');
+    expect(resolveExpenseTypeForCategory('expense', 'cat_inv_mutual_funds', 'investment')).toBe(
+      'investment',
+    );
+    expect(resolveExpenseTypeForCategory('investment', 'cat_groceries', 'expense')).toBe('expense');
+
+    const budget: BudgetConfig = {
+      id: 'budgets',
+      createdByUid: 'u1',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      monthlyLimitPaise: 100_000, // ₹1,000 limit
+      monthlyInvestmentTargetPaise: 500_000, // ₹5,000 target
+      warningThresholdPct: 80,
+      categoryLimits: {
+        cat_groceries: 100_000,
+      },
+    };
+
+    const items: Expense[] = [
+      makeExpense({
+        id: 'sal_1',
+        type: 'income',
+        amountPaise: 1_000_000, // ₹10,000
+        categoryId: 'cat_salary',
+        categoryName: 'Salary',
+      }),
+      makeExpense({
+        id: 'groc_1',
+        type: 'expense',
+        amountPaise: 70_000, // ₹700 (< 80% warning)
+        categoryId: 'cat_groceries',
+        categoryName: 'Groceries',
+      }),
+      makeExpense({
+        id: 'sip_1',
+        type: 'investment',
+        amountPaise: 600_000, // ₹6,000 — must NOT push operating budget into warning/exceeded
+        categoryId: 'cat_inv_mutual_funds',
+        categoryName: 'Mutual Funds',
+      }),
+      makeExpense({
+        id: 'adv_wo',
+        type: 'advance',
+        advanceDirection: 'given',
+        amountPaise: 100_000,
+        categoryId: 'cat_other_expense',
+        categoryName: 'Other',
+        transactionDate: '2026-11-15',
+        receivable: {
+          counterpartyName: 'Friend A',
+          expectedAmountPaise: 100_000,
+          receivedAmountPaise: 50_000,
+          writtenOffAmountPaise: 50_000, // ₹500 written off in Dec 2026
+          status: 'settled',
+          writtenOffAt: '2026-12-10T10:00:00.000Z',
+          writtenOffByUid: 'u1',
+        },
+      }),
+    ];
+
+    const decItems = items.filter((i) => i.transactionDate.startsWith('2026-12'));
+    const summary = computeMonthlySummary(decItems, budget, mergedTwice, {
+      allTransactions: items,
+      selectedMonthKey: '2026-12',
+    });
+
+    expect(summary.netExpensePaise).toBe(70_000);
+    expect(summary.totalInvestmentPaise).toBe(600_000);
+    expect(summary.writtenOffPaise).toBe(50_000);
+    // Savings = Income (₹10,000) - Expenses (₹700) - Investments (₹6,000) - Written Off (₹500) = ₹2,800
+    expect(summary.savingsPaise).toBe(280_000);
+    expect(summary.budgetStatus).toBe('ok');
+    expect(summary.budgetUtilizationPct).toBe(70);
+    expect(summary.monthlyInvestmentTargetPaise).toBe(500_000);
   });
 });
