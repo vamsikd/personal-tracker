@@ -12,7 +12,8 @@ import { ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyState } from '@/components/feedback';
-import { Badge, GroupedSection, ListRow, ScreenHeader, Separator, Text } from '@/components/ui';
+import { Badge, GroupedSection, InfoTip, ListRow, ScreenHeader, Separator, Text } from '@/components/ui';
+import { useAuth } from '@/core/auth';
 import { useTheme } from '@/core/theme';
 
 import { isOneTimeCategory } from '../domain';
@@ -31,7 +32,8 @@ export interface ExpenseSettingsScreenProps {
 export function ExpenseSettingsScreen({ embedded = false }: ExpenseSettingsScreenProps) {
   const router = useRouter();
   const { palette } = useTheme();
-  const { canRead, canWrite, isSharedSpace, spaceName } = useExpenseSpace();
+  const { user } = useAuth();
+  const { canRead, canWrite, isSharedSpace, permission, spaceName } = useExpenseSpace();
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const { data: aliases = [] } = useMerchantAliases();
@@ -79,23 +81,37 @@ export function ExpenseSettingsScreen({ embedded = false }: ExpenseSettingsScree
       }).length
     : 0;
 
+  const spaceLabel = isSharedSpace
+    ? spaceName?.trim() || 'Shared Space'
+    : user?.displayName?.trim() || 'Personal';
+  const spaceInfoMessage = isSharedSpace
+    ? canWrite
+      ? 'Categories, payment sources, budgets, and aliases sync with this shared space.'
+      : 'Viewing shared categories, payment sources, budgets, and aliases in read-only mode.'
+    : 'Categories, payment sources, budgets, and aliases are saved to your personal expense space.';
+
   const content = (
     <ScrollView contentContainerClassName="gap-3 px-4 pb-8 pt-3">
-      {isSharedSpace ? (
-        <View className="flex-row items-center justify-between gap-2 rounded-2xl border border-primary-soft-border bg-primary-soft px-3.5 py-2.5">
-          <View className="flex-1 gap-0.5">
-            <Text variant="caption" className="font-semibold text-foreground">
-              {`Shared Expense Settings (${spaceName})`}
-            </Text>
-            <Text variant="caption">
-              {canWrite
-                ? 'Categories, payment sources, budgets, and aliases sync with this shared space.'
-                : 'Viewing shared categories, payment sources, budgets, and aliases in read-only mode.'}
-            </Text>
-          </View>
-          <Badge label={canWrite ? 'Editor' : 'Read-only'} variant={canWrite ? 'primary' : 'warning'} />
+      <View className="flex-row items-center justify-between gap-2 rounded-2xl border border-primary-soft-border bg-primary-soft px-3.5 py-2.5">
+        <View className="flex-1 flex-row items-center gap-1.5">
+          <Text variant="body" numberOfLines={1} className="shrink font-semibold text-foreground">
+            {spaceLabel}
+          </Text>
+          <InfoTip title={spaceLabel} message={spaceInfoMessage} />
         </View>
-      ) : null}
+        <Badge
+          label={
+            isSharedSpace
+              ? permission === 'owner'
+                ? 'Owner'
+                : canWrite
+                  ? 'Editor'
+                  : 'Read-only'
+              : 'Personal'
+          }
+          variant={isSharedSpace ? (canWrite ? 'primary' : 'warning') : 'default'}
+        />
+      </View>
 
       <GroupedSection title="Expense Configuration">
         <ListRow
@@ -168,7 +184,7 @@ export function ExpenseSettingsScreen({ embedded = false }: ExpenseSettingsScree
       <GroupedSection title="App-Wide Settings">
         <ListRow
           icon={<Settings size={18} color={palette.mutedForeground} />}
-          title="Open Personal Tracker Settings"
+          title="App Settings"
           subtitle="Notifications, Data Export, Theme & Module Sharing"
           showChevron
           onPress={() => router.push('/settings')}
