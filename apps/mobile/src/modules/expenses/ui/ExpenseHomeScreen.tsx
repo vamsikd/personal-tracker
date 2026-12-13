@@ -289,9 +289,10 @@ export function ExpenseHomeScreen() {
                         expense={expense}
                         category={categoryById.get(expense.categoryId)}
                         showDate
-                        isMutedAdvance={
-                          expense.type === 'advance' &&
-                          expense.advanceDirection === 'received' &&
+                        isMutedReceivable={
+                          ((expense.type === 'advance' &&
+                            expense.advanceDirection === 'received') ||
+                            expense.type === 'refund') &&
                           Boolean(
                             expense.linkedTransactionId &&
                               settledReceivableParentIds.has(expense.linkedTransactionId),
@@ -398,15 +399,17 @@ export function ExpenseHomeScreen() {
                       (latestExpense.type === 'advance' &&
                         latestExpense.advanceDirection === 'received');
                     const isTransfer = latestExpense.type === 'transfer';
-                    const isSettledAdvance =
-                      latestExpense.type === 'advance' &&
-                      ((latestExpense.advanceDirection === 'given' &&
+                    const isSettledReceivable =
+                      (latestExpense.type === 'advance' &&
+                        latestExpense.advanceDirection === 'given' &&
                         latestExpense.receivable?.status === 'settled') ||
-                        (latestExpense.advanceDirection === 'received' &&
-                          Boolean(
-                            latestExpense.linkedTransactionId &&
-                              settledReceivableParentIds.has(latestExpense.linkedTransactionId),
-                          )));
+                      (((latestExpense.type === 'advance' &&
+                        latestExpense.advanceDirection === 'received') ||
+                        latestExpense.type === 'refund') &&
+                        Boolean(
+                          latestExpense.linkedTransactionId &&
+                            settledReceivableParentIds.has(latestExpense.linkedTransactionId),
+                        ));
                     const latestLabel =
                       latestExpense.merchant?.trim() ||
                       latestExpense.notes?.trim() ||
@@ -466,7 +469,7 @@ export function ExpenseHomeScreen() {
                                   getTransactionAdvanceDirection(latestExpense),
                                 )}
                                 tone={
-                                  isTransfer || isSettledAdvance
+                                  isTransfer || isSettledReceivable
                                     ? 'muted'
                                     : isIncoming
                                       ? 'income'

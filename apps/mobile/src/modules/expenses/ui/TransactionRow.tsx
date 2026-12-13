@@ -19,7 +19,7 @@ export interface TransactionRowProps {
   expense: Expense;
   category?: ExpenseCategory;
   showDate?: boolean;
-  isMutedAdvance?: boolean;
+  isMutedReceivable?: boolean;
   onPress?: () => void;
 }
 
@@ -27,14 +27,14 @@ export function TransactionRow({
   expense,
   category,
   showDate = false,
-  isMutedAdvance = false,
+  isMutedReceivable = false,
   onPress,
 }: TransactionRowProps) {
   const isAdvanceGiven = expense.type === 'advance' && expense.advanceDirection === 'given';
   const isAdvanceReceived = expense.type === 'advance' && expense.advanceDirection === 'received';
   const isAdvance = expense.type === 'advance';
-  const isSettledAdvance =
-    isAdvance && (isMutedAdvance || (isAdvanceGiven && expense.receivable?.status === 'settled'));
+  const isSettledReceivable =
+    isMutedReceivable || (isAdvanceGiven && expense.receivable?.status === 'settled');
 
   const title = isAdvance
     ? expense.receivable?.counterpartyName ||
@@ -48,7 +48,7 @@ export function TransactionRow({
 
   const isIncoming = expense.type === 'income' || expense.type === 'refund' || isAdvanceReceived;
   const isTransfer = expense.type === 'transfer';
-  const isMutedRow = isTransfer || isSettledAdvance;
+  const isMutedRow = isTransfer || isSettledReceivable;
   const isInvestment = expense.type === 'investment';
   const expenseTimestamp = getExpenseTimestamp(expense);
   const timeLabel = formatDisplayTime(expenseTimestamp);

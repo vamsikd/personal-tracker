@@ -165,7 +165,7 @@ export function ExpenseTransactionsScreen() {
 
   const activeFilterCount =
     (typeFilter !== 'all' ? 1 : 0) +
-    (typeFilter === 'advance' && receivableStatusFilter ? 1 : 0) +
+    ((typeFilter === 'advance' || typeFilter === 'expense') && receivableStatusFilter ? 1 : 0) +
     (categoryFilter ? 1 : 0) +
     (sourceFilter ? 1 : 0) +
     (entryFilter ? 1 : 0);
@@ -176,7 +176,7 @@ export function ExpenseTransactionsScreen() {
       if (typeFilter !== 'all' && item.type !== typeFilter) {
         return false;
       }
-      if (typeFilter === 'advance' && receivableStatusFilter) {
+      if ((typeFilter === 'advance' || typeFilter === 'expense') && receivableStatusFilter) {
         if (!isReceivableParentTransaction(item)) {
           return false;
         }
@@ -203,18 +203,20 @@ export function ExpenseTransactionsScreen() {
           item.type === 'expense' || item.type === 'advance'
             ? (item.receivable?.counterpartyName ?? '')
             : '';
-        const advanceDirLabel =
+        const receivableLabel =
           getTransactionAdvanceDirection(item) === 'given'
             ? 'advance sent given'
             : getTransactionAdvanceDirection(item) === 'received'
               ? 'advance received'
-              : '';
+              : item.type === 'expense' && item.receivable
+                ? 'shared'
+                : '';
         const haystack = [
           item.merchant ?? '',
           item.notes ?? '',
           item.description ?? '',
           counterparty,
-          advanceDirLabel,
+          receivableLabel,
           item.categoryName,
           item.subcategory ?? '',
           item.paymentSourceName,
@@ -502,7 +504,10 @@ export function ExpenseTransactionsScreen() {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Remove ${typeFilter} filter`}
-                  onPress={() => setTypeFilter('all')}
+                  onPress={() => {
+                    setTypeFilter('all');
+                    setReceivableStatusFilter(null);
+                  }}
                   className="flex-row items-center gap-1 rounded-full border border-primary-soft-border bg-primary-soft px-2.5 py-1 active:opacity-75"
                 >
                   <Text variant="caption" className="font-medium capitalize text-primary">
@@ -673,9 +678,9 @@ export function ExpenseTransactionsScreen() {
                           <TransactionRow
                             expense={item}
                             category={categoryById.get(item.categoryId)}
-                            isMutedAdvance={
-                              item.type === 'advance' &&
-                              item.advanceDirection === 'received' &&
+                            isMutedReceivable={
+                              ((item.type === 'advance' && item.advanceDirection === 'received') ||
+                                item.type === 'refund') &&
                               Boolean(
                                 item.linkedTransactionId &&
                                   settledReceivableParentIds.has(item.linkedTransactionId),
@@ -840,7 +845,7 @@ export function ExpenseTransactionsScreen() {
                 key={opt.value}
                 onPress={() => {
                   setTypeFilter(opt.value);
-                  if (opt.value !== 'advance') {
+                  if (opt.value !== 'advance' && opt.value !== 'expense') {
                     setReceivableStatusFilter(null);
                   }
                 }}
@@ -854,7 +859,7 @@ export function ExpenseTransactionsScreen() {
           </View>
         </View>
 
-        {typeFilter === 'advance' ? (
+        {typeFilter === 'advance' || typeFilter === 'expense' ? (
           <View className="gap-2">
             <Text variant="caption" className="font-semibold">
               Receivable Status
