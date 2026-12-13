@@ -5,6 +5,7 @@ import {
   computeMonthDeltaPct,
   computeMonthlySummary,
   computeMonthlyTrends,
+  computePendingReceivablesPaise,
   computeSafeToSpendPerDayPaise,
   groupExpensesByDate,
   shiftMonthWindow,
@@ -106,9 +107,11 @@ describe('expense analytics & schema', () => {
     expect(summary.totalIncomePaise).toBe(1200000);
     expect(summary.totalTransferPaise).toBe(300000);
     expect(summary.savingsPaise).toBe(550000);
-    expect(summary.budgetUtilizationPct).toBe(65);
-    expect(summary.remainingBudgetPaise).toBe(350000);
-    expect(summary.budgetStatus).toBe('ok');
+    // Derived from active non-One-Time expense categoryLimits (₹5,000 + ₹2,000 = ₹7,000)
+    expect(summary.monthlyLimitPaise).toBe(700000);
+    expect(summary.budgetUtilizationPct).toBe(93);
+    expect(summary.remainingBudgetPaise).toBe(50000);
+    expect(summary.budgetStatus).toBe('warning');
 
     // Food is 125% (exceeded), Groceries is 90% (warning)
     expect(summary.categoryBudgets).toHaveLength(2);
@@ -563,5 +566,235 @@ describe('expense analytics & schema', () => {
     expect(summary.remainingBudgetPaise).toBe(50_000);
     expect(summary.budgetStatus).toBe('ok');
     expect(summary.categoryBudgets.some((b) => b.categoryId === 'cat_one_time')).toBe(false);
+  });
+
+  it('counts only personal share for shared expenses and ignores linked repayments in refunds', () => {
+    const categories = mergeWithDefaultCategories([], 'u1');
+    const budget: BudgetConfig = {
+      id: 'budgets',
+      createdByUid: 'u1',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      monthlyLimitPaise: 500_000, // ₹5,000
+      warningThresholdPct: 80,
+      categoryLimits: {
+        cat_food: 300_000,
+      },
+    };
+
+    const items: Expense[] = [
+      makeExpense({
+        id: 'shared_dinner',
+        type: 'expense',
+        amountPaise: 400_000, // ₹4,000 paid at table
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        receivable: {
+          counterpartyName: 'Friend',
+          expectedAmountPaise: 300_000, // ₹3,000 friend's share (personal share = ₹1,000)
+          receivedAmountPaise: 100_000,
+          writtenOffAmountPaise: 0,
+          status: 'partial',
+        },
+      }),
+      makeExpense({
+        id: 'linked_repayment',
+        type: 'refund',
+        amountPaise: 100_000, // ₹1,000 linked repayment toward shared_dinner (must not reduce expenses)
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        linkedTransactionId: 'shared_dinner',
+      }),
+      makeExpense({
+        id: 'unlinked_cashback',
+        type: 'refund',
+        amountPaise: 20_000, // ₹200 standalone refund (should reduce expenses)
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+      }),
+    ];
+
+    const summary = computeMonthlySummary(items, budget, categories);
+    // Personal share ₹1,000 - unlinked refund ₹200 = ₹800
+    expect(summary.grossExpensePaise).toBe(100_000);
+    expect(summary.totalRefundPaise).toBe(20_000);
+    expect(summary.regularNetExpensePaise).toBe(80_000);
+    expect(summary.netExpensePaise).toBe(80_000);
+    expect(summary.categoryBreakdown[0]?.amountPaise).toBe(80_000);
+    expect(summary.categoryBudgets[0]?.spentPaise).toBe(80_000);
+  });
+
+  it('computes all-time pending receivables and attributes write-offs by writtenOffAt month', () => {
+    const categories = mergeWithDefaultCategories([], 'u1');
+    const allTransactions: Expense[] = [
+      makeExpense({
+        id: 'nov_income',
+        type: 'income',
+        amountPaise: 500_000, // ₹5,000
+        transactionDate: '2026-11-05',
+        categoryId: 'cat_salary',
+        categoryName: 'Salary',
+      }),
+      makeExpense({
+        id: 'dec_income',
+        type: 'income',
+        amountPaise: 500_000, // ₹5,000
+        transactionDate: '2026-12-05',
+        categoryId: 'cat_salary',
+        categoryName: 'Salary',
+      }),
+      makeExpense({
+        id: 'adv_nov_partial',
+        type: 'advance',
+        advanceDirection: 'given',
+        amountPaise: 300_000, // ₹3,000 lent in Nov
+        transactionDate: '2026-11-10',
+        categoryId: 'cat_transfer',
+        categoryName: 'Transfers',
+        receivable: {
+          counterpartyName: 'Alex',
+          expectedAmountPaise: 300_000,
+          receivedAmountPaise: 100_000,
+          writtenOffAmountPaise: 50_000, // ₹500 written off in Dec 2026
+          status: 'partial',
+          writtenOffAt: '2026-12-12T08:00:00.000Z',
+          writtenOffByUid: 'u1',
+        },
+      }),
+      makeExpense({
+        id: 'shared_dec_pending',
+        type: 'expense',
+        amountPaise: 200_000,
+        transactionDate: '2026-12-02',
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        receivable: {
+          counterpartyName: 'Sam',
+          expectedAmountPaise: 100_000, // ₹1,000 pending
+          receivedAmountPaise: 0,
+          writtenOffAmountPaise: 0,
+          status: 'pending',
+        },
+      }),
+      makeExpense({
+        id: 'adv_settled',
+        type: 'advance',
+        advanceDirection: 'given',
+        amountPaise: 80_000,
+        transactionDate: '2026-10-01',
+        categoryId: 'cat_transfer',
+        categoryName: 'Transfers',
+        receivable: {
+          counterpartyName: 'Lee',
+          expectedAmountPaise: 80_000,
+          receivedAmountPaise: 80_000,
+          writtenOffAmountPaise: 0,
+          status: 'settled',
+        },
+      }),
+      makeExpense({
+        id: 'adv_deleted',
+        type: 'advance',
+        advanceDirection: 'given',
+        amountPaise: 50_000,
+        deletedAt: '2026-12-03T00:00:00.000Z',
+        transactionDate: '2026-12-01',
+        categoryId: 'cat_transfer',
+        categoryName: 'Transfers',
+        receivable: {
+          counterpartyName: 'Deleted',
+          expectedAmountPaise: 50_000,
+          receivedAmountPaise: 0,
+          writtenOffAmountPaise: 0,
+          status: 'pending',
+        },
+      }),
+      makeExpense({
+        id: 'adv_received',
+        type: 'advance',
+        advanceDirection: 'received',
+        amountPaise: 40_000,
+        transactionDate: '2026-12-04',
+        categoryId: 'cat_transfer',
+        categoryName: 'Transfers',
+      }),
+    ];
+
+    // Pending receivables = (300_000 - 100_000 - 50_000 = 150_000) + 100_000 = 250_000
+    expect(computePendingReceivablesPaise(allTransactions)).toBe(250_000);
+
+    const novTxns = allTransactions.filter(
+      (i) => i.deletedAt === null && i.transactionDate.startsWith('2026-11'),
+    );
+    const novSummary = computeMonthlySummary(novTxns, null, categories, {
+      allTransactions,
+      selectedMonthKey: '2026-11',
+    });
+    expect(novSummary.writtenOffPaise).toBe(0);
+    expect(novSummary.savingsPaise).toBe(500_000);
+
+    const decTxns = allTransactions.filter(
+      (i) => i.deletedAt === null && i.transactionDate.startsWith('2026-12'),
+    );
+    const decSummary = computeMonthlySummary(decTxns, null, categories, {
+      allTransactions,
+      selectedMonthKey: '2026-12',
+    });
+    // Personal share of shared_dec_pending = 200_000 - 100_000 = 100_000
+    expect(decSummary.netExpensePaise).toBe(100_000);
+    // Nov advance write-off with writtenOffAt in 2026-12 lands in Dec summary
+    expect(decSummary.writtenOffPaise).toBe(50_000);
+    // Dec Savings = 500_000 - 100_000 - 0 - 50_000 = 350_000
+    expect(decSummary.savingsPaise).toBe(350_000);
+  });
+
+  it('derives Operating Budget monthly limit from active expense categoryLimits instead of stale stored monthlyLimitPaise', () => {
+    const merged = mergeWithDefaultCategories([], 'u1').map((cat) =>
+      cat.id === 'cat_utilities' ? { ...cat, isActive: false } : cat,
+    );
+    const staleConfig: BudgetConfig = {
+      id: 'budgets',
+      createdByUid: 'u1',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      monthlyLimitPaise: 13_200_000, // Stale stored value (₹1,32,000)
+      warningThresholdPct: 80,
+      categoryLimits: {
+        cat_groceries: 500_000, // ₹5,000 (active expense)
+        cat_food: 300_000, // ₹3,000 (active expense)
+        cat_one_time: 400_000, // Excluded: One-Time
+        cat_utilities: 200_000, // Excluded: inactive
+        cat_inv_mutual_funds: 600_000, // Excluded: investment kind
+      },
+    };
+
+    const items: Expense[] = [
+      makeExpense({
+        id: 'groc_1',
+        type: 'expense',
+        amountPaise: 400_000, // ₹4,000
+        categoryId: 'cat_groceries',
+        categoryName: 'Groceries',
+      }),
+    ];
+
+    const summary = computeMonthlySummary(items, staleConfig, merged);
+    // ₹5,000 + ₹3,000 = ₹8,000 (800_000 paise)
+    expect(summary.monthlyLimitPaise).toBe(800_000);
+    expect(summary.remainingBudgetPaise).toBe(400_000);
+    expect(summary.budgetUtilizationPct).toBe(50);
+
+    // Falls back to stored monthlyLimitPaise only when categoryLimits is empty
+    const legacyConfig: BudgetConfig = {
+      ...staleConfig,
+      categoryLimits: {},
+      monthlyLimitPaise: 1_000_000,
+    };
+    const legacySummary = computeMonthlySummary(items, legacyConfig, merged);
+    expect(legacySummary.monthlyLimitPaise).toBe(1_000_000);
   });
 });
