@@ -7,8 +7,26 @@ export const EXPENSE_SCHEMA_VERSION = 1;
 export const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 export const LAST_FOUR_REGEX = /^\d{4}$/;
 
-export const EXPENSE_TYPES = ['expense', 'income', 'transfer', 'refund'] as const;
-export type ExpenseType = (typeof EXPENSE_TYPES)[number];
+export const TRANSACTION_TYPES = [
+  'expense',
+  'income',
+  'investment',
+  'transfer',
+  'refund',
+  'advance',
+] as const;
+export type TransactionType = (typeof TRANSACTION_TYPES)[number];
+
+/** Backwards-compatible alias for `TRANSACTION_TYPES`. */
+export const EXPENSE_TYPES = TRANSACTION_TYPES;
+/** Backwards-compatible alias for `TransactionType`. */
+export type ExpenseType = TransactionType;
+
+export const ADVANCE_DIRECTIONS = ['given', 'received'] as const;
+export type AdvanceDirection = (typeof ADVANCE_DIRECTIONS)[number];
+
+export const RECEIVABLE_STATUSES = ['pending', 'partial', 'settled'] as const;
+export type ReceivableStatus = (typeof RECEIVABLE_STATUSES)[number];
 
 export const TRANSFER_DIRECTIONS = ['in', 'out'] as const;
 export type TransferDirection = (typeof TRANSFER_DIRECTIONS)[number];
@@ -77,18 +95,29 @@ export type SmsScanMode = (typeof SMS_SCAN_MODES)[number];
 
 export const DISMISSED_SMS_MAX_HASHES = 500;
 
-export interface Expense extends BaseEntity {
+export interface ReceivableDetails {
+  counterpartyName: string;
+  expectedAmountPaise: number;
+  receivedAmountPaise: number;
+  writtenOffAmountPaise: number;
+  status: ReceivableStatus;
+  /** UTC ISO timestamp when remaining balance was written off (anchors loss to that month). */
+  writtenOffAt?: string | null;
+  /** Auth UID of the member who performed the write-off. */
+  writtenOffByUid?: string | null;
+}
+
+export interface BaseTransaction extends BaseEntity {
   amountPaise: number;
-  type: ExpenseType;
   categoryId: string;
   categoryName: string;
   merchant: string | null;
   notes: string | null;
+  /** Optional freeform memo kept separate from `notes` (merchant shorthand / alias learning). */
+  description?: string | null;
   transactionDate: string; // YYYY-MM-DD local calendar date
   /** Optional ISO 8601 UTC timestamp of when the transaction actually occurred (e.g. SMS receivedAt). */
   transactionAt?: string | null;
-  /** Optional cash-flow direction for `transfer` entries (`'in'` = incoming credit, `'out'` = outgoing debit). */
-  transferDirection?: TransferDirection | null;
   paymentSourceId: string | null;
   paymentSourceName: string;
   sourceType: PaymentSourceType;
@@ -97,6 +126,125 @@ export interface Expense extends BaseEntity {
   smsMessageHash: string | null;
   /** Optional original bank SMS text (auto-populated for SMS-detected / pasted expenses). */
   sourceSms?: string | null;
+}
+
+export interface ExpenseTransaction extends BaseTransaction {
+  type: 'expense';
+  receivable?: ReceivableDetails | null;
+}
+
+export interface IncomeTransaction extends BaseTransaction {
+  type: 'income';
+}
+
+export interface InvestmentTransaction extends BaseTransaction {
+  type: 'investment';
+}
+
+export interface TransferTransaction extends BaseTransaction {
+  type: 'transfer';
+  /** Optional cash-flow direction for `transfer` entries (`'in'` = incoming credit, `'out'` = outgoing debit). */
+  transferDirection?: TransferDirection | null;
+}
+
+export interface RefundTransaction extends BaseTransaction {
+  type: 'refund';
+  linkedTransactionId?: string | null;
+}
+
+export interface AdvanceTransaction extends BaseTransaction {
+  type: 'advance';
+  advanceDirection: AdvanceDirection;
+  receivable?: ReceivableDetails | null;
+  linkedTransactionId?: string | null;
+}
+
+export type Transaction =
+  | ExpenseTransaction
+  | IncomeTransaction
+  | InvestmentTransaction
+  | TransferTransaction
+  | RefundTransaction
+  | AdvanceTransaction;
+
+/** Backwards-compatible alias for `Transaction`. */
+export type Expense = Transaction;
+
+export function getTransactionTransferDirection(tx: Transaction): TransferDirection | null {
+  return tx.type === 'transfer' ? (tx.transferDirection ?? null) : null;
+}
+
+export interface BuildTransactionInput extends BaseTransaction {
+  type: TransactionType;
+  transferDirection?: TransferDirection | null;
+  advanceDirection?: AdvanceDirection | null;
+  receivable?: ReceivableDetails | null;
+  linkedTransactionId?: string | null;
+}
+
+export function buildTransaction(input: BuildTransactionInput): Transaction {
+  const base: BaseTransaction = {
+    id: input.id,
+    createdByUid: input.createdByUid,
+    createdAt: input.createdAt,
+    updatedAt: input.updatedAt,
+    deletedAt: input.deletedAt,
+    schemaVersion: input.schemaVersion,
+    amountPaise: input.amountPaise,
+    categoryId: input.categoryId,
+    categoryName: input.categoryName,
+    merchant: input.merchant,
+    notes: input.notes,
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    transactionDate: input.transactionDate,
+    ...(input.transactionAt !== undefined ? { transactionAt: input.transactionAt } : {}),
+    paymentSourceId: input.paymentSourceId,
+    paymentSourceName: input.paymentSourceName,
+    sourceType: input.sourceType,
+    cardLastFour: input.cardLastFour,
+    entryMethod: input.entryMethod,
+    smsMessageHash: input.smsMessageHash,
+    ...(input.sourceSms !== undefined ? { sourceSms: input.sourceSms } : {}),
+  };
+
+  switch (input.type) {
+    case 'expense':
+      return {
+        ...base,
+        type: 'expense',
+        ...(input.receivable !== undefined ? { receivable: input.receivable } : {}),
+      };
+    case 'income':
+      return { ...base, type: 'income' };
+    case 'investment':
+      return { ...base, type: 'investment' };
+    case 'transfer':
+      return {
+        ...base,
+        type: 'transfer',
+        ...(input.transferDirection !== undefined
+          ? { transferDirection: input.transferDirection }
+          : {}),
+      };
+    case 'refund':
+      return {
+        ...base,
+        type: 'refund',
+        ...(input.linkedTransactionId !== undefined
+          ? { linkedTransactionId: input.linkedTransactionId }
+          : {}),
+      };
+    case 'advance':
+      return {
+        ...base,
+        type: 'advance',
+        advanceDirection: input.advanceDirection ?? 'given',
+        ...(input.receivable !== undefined ? { receivable: input.receivable } : {}),
+        ...(input.linkedTransactionId !== undefined
+          ? { linkedTransactionId: input.linkedTransactionId }
+          : {}),
+      };
+  }
 }
 
 export interface ExpenseCategory extends BaseEntity {
@@ -144,6 +292,7 @@ export interface SmsDraft extends BaseEntity {
   categoryName: string | null;
   merchant: string | null;
   notes: string | null;
+  description?: string | null;
   transactionDate: string; // YYYY-MM-DD local calendar date
   paymentSourceId: string | null;
   paymentSourceName: string;
@@ -209,16 +358,51 @@ const baseEntitySchema = z.object({
   schemaVersion: z.number().int().min(1),
 });
 
-export const expenseSchema = baseEntitySchema.extend({
+export const receivableDetailsSchema = z
+  .object({
+    counterpartyName: z.string().trim().min(1, 'Counterparty name is required').max(80),
+    expectedAmountPaise: z.number().int().positive('Expected amount must be greater than ₹0'),
+    receivedAmountPaise: z.number().int().min(0),
+    writtenOffAmountPaise: z.number().int().min(0),
+    status: z.enum(RECEIVABLE_STATUSES),
+    writtenOffAt: z.string().trim().min(10).max(40).nullable().optional(),
+    writtenOffByUid: z.string().trim().min(1).max(128).nullable().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.receivedAmountPaise + val.writtenOffAmountPaise > val.expectedAmountPaise) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Received and written-off amounts cannot exceed expected amount.',
+        path: ['receivedAmountPaise'],
+      });
+    }
+    if (val.writtenOffAmountPaise > 0) {
+      if (!val.writtenOffAt || val.writtenOffAt.trim().length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'writtenOffAt is required when writing off a receivable.',
+          path: ['writtenOffAt'],
+        });
+      }
+      if (!val.writtenOffByUid || val.writtenOffByUid.trim().length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'writtenOffByUid is required when writing off a receivable.',
+          path: ['writtenOffByUid'],
+        });
+      }
+    }
+  });
+
+export const baseTransactionSchema = baseEntitySchema.extend({
   amountPaise: z.number().int().positive('Amount must be greater than ₹0'),
-  type: z.enum(EXPENSE_TYPES),
   categoryId: z.string().trim().min(1, 'Select a category').max(64),
   categoryName: z.string().trim().min(1).max(50),
   merchant: z.string().trim().max(80).nullable(),
   notes: z.string().trim().max(240).nullable(),
+  description: z.string().trim().max(240).nullable().optional(),
   transactionDate: z.string().regex(DATE_ONLY_REGEX, 'Date must be YYYY-MM-DD'),
   transactionAt: z.string().trim().min(10).max(40).nullable().optional(),
-  transferDirection: z.enum(TRANSFER_DIRECTIONS).nullable().optional(),
   paymentSourceId: z.string().trim().min(1).max(64).nullable(),
   paymentSourceName: z.string().trim().min(1).max(60),
   sourceType: z.enum(PAYMENT_SOURCE_TYPES),
@@ -230,6 +414,57 @@ export const expenseSchema = baseEntitySchema.extend({
   smsMessageHash: z.string().trim().min(16).max(128).nullable(),
   sourceSms: z.string().trim().max(600).nullable().optional(),
 });
+
+export const transactionSchema = z
+  .discriminatedUnion('type', [
+    baseTransactionSchema.extend({
+      type: z.literal('expense'),
+      receivable: receivableDetailsSchema.nullable().optional(),
+    }),
+    baseTransactionSchema.extend({
+      type: z.literal('income'),
+    }),
+    baseTransactionSchema.extend({
+      type: z.literal('investment'),
+    }),
+    baseTransactionSchema.extend({
+      type: z.literal('transfer'),
+      transferDirection: z.enum(TRANSFER_DIRECTIONS).nullable().optional(),
+    }),
+    baseTransactionSchema.extend({
+      type: z.literal('refund'),
+      linkedTransactionId: z.string().trim().min(1).max(64).nullable().optional(),
+    }),
+    baseTransactionSchema.extend({
+      type: z.literal('advance'),
+      advanceDirection: z.enum(ADVANCE_DIRECTIONS),
+      receivable: receivableDetailsSchema.nullable().optional(),
+      linkedTransactionId: z.string().trim().min(1).max(64).nullable().optional(),
+    }),
+  ])
+  .superRefine((val, ctx) => {
+    if (val.type === 'expense' && val.receivable) {
+      if (val.receivable.expectedAmountPaise >= val.amountPaise) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Expected receivable amount must be less than total shared expense amount.',
+          path: ['receivable', 'expectedAmountPaise'],
+        });
+      }
+    }
+    if (val.type === 'advance' && val.advanceDirection === 'given' && val.receivable) {
+      if (val.receivable.expectedAmountPaise !== val.amountPaise) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Advance Given expected amount must equal transaction amount.',
+          path: ['receivable', 'expectedAmountPaise'],
+        });
+      }
+    }
+  });
+
+/** Backwards-compatible alias for `transactionSchema`. */
+export const expenseSchema = transactionSchema;
 
 export const expenseCategorySchema = baseEntitySchema.extend({
   name: z.string().trim().min(1, 'Category name is required').max(40),
@@ -277,6 +512,7 @@ export const smsDraftSchema = baseEntitySchema.extend({
   categoryName: z.string().trim().min(1).max(50).nullable(),
   merchant: z.string().trim().max(80).nullable(),
   notes: z.string().trim().max(240).nullable(),
+  description: z.string().trim().max(240).nullable().optional(),
   transactionDate: z.string().regex(DATE_ONLY_REGEX, 'Date must be YYYY-MM-DD'),
   paymentSourceId: z.string().trim().min(1).max(64).nullable(),
   paymentSourceName: z.string().trim().min(1).max(60),

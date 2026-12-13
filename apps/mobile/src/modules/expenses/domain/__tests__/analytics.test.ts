@@ -20,6 +20,8 @@ import {
 import { parseSmsCashFlowDirection } from '../sms/direction';
 import {
   type BudgetConfig,
+  buildTransaction,
+  type BuildTransactionInput,
   EXPENSE_SCHEMA_VERSION,
   type Expense,
   expenseSchema,
@@ -28,8 +30,8 @@ import {
 
 const categories = buildDefaultCategories('u1');
 
-function makeExpense(overrides: Partial<Expense> & { id: string }): Expense {
-  return {
+function makeExpense(overrides: Partial<BuildTransactionInput> & { id: string }): Expense {
+  return buildTransaction({
     createdByUid: 'u1',
     createdAt: '2026-12-06T10:00:00.000Z',
     updatedAt: '2026-12-06T10:00:00.000Z',
@@ -49,7 +51,7 @@ function makeExpense(overrides: Partial<Expense> & { id: string }): Expense {
     entryMethod: 'manual',
     smsMessageHash: null,
     ...overrides,
-  };
+  });
 }
 
 describe('expense analytics & schema', () => {

@@ -299,10 +299,50 @@ service cloud.firestore {
         && request.resource.data.schemaVersion >= resource.data.schemaVersion;
     }
 
-    function validExpenseFields() {
+    function validReceivableWriteOffAudit(receivable, isUpdate) {
+      return (
+        receivable.writtenOffAmountPaise == 0
+        && (!('writtenOffAt' in receivable) || receivable.writtenOffAt == null)
+        && (!('writtenOffByUid' in receivable) || receivable.writtenOffByUid == null)
+      ) || (
+        receivable.writtenOffAmountPaise > 0
+        && receivable.writtenOffAt is string
+        && receivable.writtenOffAt.size() >= 10
+        && receivable.writtenOffAt.size() <= 40
+        && receivable.writtenOffByUid is string
+        && (
+          receivable.writtenOffByUid == request.auth.uid
+          || (
+            isUpdate
+            && 'receivable' in resource.data
+            && resource.data.receivable != null
+            && resource.data.receivable.writtenOffAmountPaise == receivable.writtenOffAmountPaise
+            && resource.data.receivable.writtenOffByUid == receivable.writtenOffByUid
+          )
+        )
+      );
+    }
+
+    function validReceivableDetails(receivable, isUpdate) {
+      return receivable is map
+        && receivable.counterpartyName is string
+        && receivable.counterpartyName.size() >= 1
+        && receivable.counterpartyName.size() <= 80
+        && receivable.expectedAmountPaise is int
+        && receivable.expectedAmountPaise > 0
+        && receivable.receivedAmountPaise is int
+        && receivable.receivedAmountPaise >= 0
+        && receivable.writtenOffAmountPaise is int
+        && receivable.writtenOffAmountPaise >= 0
+        && receivable.receivedAmountPaise + receivable.writtenOffAmountPaise <= receivable.expectedAmountPaise
+        && receivable.status in ['pending', 'partial', 'settled']
+        && validReceivableWriteOffAudit(receivable, isUpdate);
+    }
+
+    function validExpenseFields(isUpdate) {
       return request.resource.data.amountPaise is int
         && request.resource.data.amountPaise > 0
-        && request.resource.data.type in ['expense', 'income', 'transfer', 'refund']
+        && request.resource.data.type in ['expense', 'income', 'investment', 'transfer', 'refund', 'advance']
         && request.resource.data.categoryId is string
         && request.resource.data.categoryId.size() >= 1
         && request.resource.data.categoryId.size() <= 64
@@ -316,6 +356,14 @@ service cloud.firestore {
         && (
           request.resource.data.notes == null
           || (request.resource.data.notes is string && request.resource.data.notes.size() <= 240)
+        )
+        && (
+          !('description' in request.resource.data)
+          || request.resource.data.description == null
+          || (
+            request.resource.data.description is string
+            && request.resource.data.description.size() <= 240
+          )
         )
         && request.resource.data.transactionDate is string
         && request.resource.data.transactionDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
@@ -376,6 +424,46 @@ service cloud.firestore {
           !('transferDirection' in request.resource.data)
           || request.resource.data.transferDirection == null
           || request.resource.data.transferDirection in ['in', 'out']
+        )
+        && (
+          (
+            request.resource.data.type != 'advance'
+            && (
+              !('advanceDirection' in request.resource.data)
+              || request.resource.data.advanceDirection == null
+            )
+          )
+          || (
+            request.resource.data.type == 'advance'
+            && request.resource.data.advanceDirection in ['given', 'received']
+          )
+        )
+        && (
+          !('linkedTransactionId' in request.resource.data)
+          || request.resource.data.linkedTransactionId == null
+          || (
+            request.resource.data.linkedTransactionId is string
+            && request.resource.data.linkedTransactionId.size() >= 1
+            && request.resource.data.linkedTransactionId.size() <= 64
+          )
+        )
+        && (
+          !('receivable' in request.resource.data)
+          || request.resource.data.receivable == null
+          || (
+            validReceivableDetails(request.resource.data.receivable, isUpdate)
+            && (
+              (
+                request.resource.data.type == 'expense'
+                && request.resource.data.receivable.expectedAmountPaise < request.resource.data.amountPaise
+              )
+              || (
+                request.resource.data.type == 'advance'
+                && request.resource.data.advanceDirection == 'given'
+                && request.resource.data.receivable.expectedAmountPaise == request.resource.data.amountPaise
+              )
+            )
+          )
         );
     }
 
@@ -474,7 +562,7 @@ service cloud.firestore {
     function validSmsDraftFields(docId) {
       return request.resource.data.amountPaise is int
         && request.resource.data.amountPaise > 0
-        && request.resource.data.type in ['expense', 'income', 'transfer', 'refund']
+        && request.resource.data.type in ['expense', 'income', 'investment', 'transfer', 'refund', 'advance']
         && (
           request.resource.data.categoryId == null
           || (
@@ -498,6 +586,14 @@ service cloud.firestore {
         && (
           request.resource.data.notes == null
           || (request.resource.data.notes is string && request.resource.data.notes.size() <= 240)
+        )
+        && (
+          !('description' in request.resource.data)
+          || request.resource.data.description == null
+          || (
+            request.resource.data.description is string
+            && request.resource.data.description.size() <= 240
+          )
         )
         && request.resource.data.transactionDate is string
         && request.resource.data.transactionDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
@@ -658,10 +754,10 @@ service cloud.firestore {
         allow read: if hasModuleRead(targetOwnerUid, 'expenses');
         allow create: if hasModuleWrite(targetOwnerUid, 'expenses')
           && validBaseEntityCreate(docId)
-          && validExpenseFields();
+          && validExpenseFields(false);
         allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
           && validBaseEntityUpdate()
-          && validExpenseFields();
+          && validExpenseFields(true);
         allow delete: if isTenantOwner(targetOwnerUid);
       }
 
