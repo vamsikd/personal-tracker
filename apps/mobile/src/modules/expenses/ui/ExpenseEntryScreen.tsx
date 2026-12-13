@@ -21,6 +21,7 @@ import {
   Search,
   Sparkles,
   TrendingUp,
+  Users,
   X,
 } from 'lucide-react-native';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -312,10 +313,27 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         ? (existing.merchant ?? '')
         : (prefill?.counterpartyName ?? ''),
   );
+  const [isSharedExpense, setIsSharedExpense] = useState(
+    Boolean(existing?.type === 'expense' && existing.receivable),
+  );
+  const [expectedBackInput, setExpectedBackInput] = useState(
+    existing?.type === 'expense' && existing.receivable
+      ? String(existing.receivable.expectedAmountPaise / 100)
+      : '',
+  );
   const [linkedAdvanceId, setLinkedAdvanceId] = useState<string | null>(
-    existing && (existing.type === 'advance' || existing.type === 'refund')
+    existing?.type === 'advance'
       ? (existing.linkedTransactionId ?? null)
-      : (prefill?.linkedTransactionId ?? null),
+      : prefill?.type === 'advance'
+        ? (prefill.linkedTransactionId ?? null)
+        : null,
+  );
+  const [linkedSharedExpenseId, setLinkedSharedExpenseId] = useState<string | null>(
+    existing?.type === 'refund'
+      ? (existing.linkedTransactionId ?? null)
+      : prefill?.type === 'refund'
+        ? (prefill.linkedTransactionId ?? null)
+        : null,
   );
   const [notesInput, setNotesInput] = useState(
     existing?.merchant ?? existing?.notes ?? prefill?.merchant ?? '',
@@ -370,6 +388,8 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [showSourcePicker, setShowSourcePicker] = useState(false);
   const [showLinkAdvancePicker, setShowLinkAdvancePicker] = useState(false);
   const [linkAdvanceSearch, setLinkAdvanceSearch] = useState('');
+  const [showLinkSharedPicker, setShowLinkSharedPicker] = useState(false);
+  const [linkSharedSearch, setLinkSharedSearch] = useState('');
   const [pickerTarget, setPickerTarget] = useState<'manual' | 'paste'>('manual');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmWriteOff, setConfirmWriteOff] = useState(false);
@@ -502,10 +522,46 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     );
     return found && isReceivableParentTransaction(found) ? found : null;
   }, [allTransactions, linkedAdvanceId]);
+  const openSharedExpenseCandidates = useMemo(() => {
+    const openShared = filterReceivables(allTransactions, 'open').filter(
+      (item) => item.type === 'expense' && item.id !== existing?.id,
+    );
+    if (existing?.type === 'refund' && existing.linkedTransactionId) {
+      const currentParent = allTransactions.find(
+        (t) => t.id === existing.linkedTransactionId && isReceivableParentTransaction(t),
+      );
+      if (
+        currentParent &&
+        isReceivableParentTransaction(currentParent) &&
+        currentParent.type === 'expense' &&
+        !openShared.some((e) => e.id === currentParent.id)
+      ) {
+        return [currentParent, ...openShared];
+      }
+    }
+    return openShared;
+  }, [allTransactions, existing]);
+  const selectedLinkedSharedExpense = useMemo(() => {
+    if (!linkedSharedExpenseId) {
+      return null;
+    }
+    const found = allTransactions.find(
+      (t) =>
+        t.id === linkedSharedExpenseId &&
+        t.type === 'expense' &&
+        isReceivableParentTransaction(t),
+    );
+    return found && found.type === 'expense' && isReceivableParentTransaction(found) ? found : null;
+  }, [allTransactions, linkedSharedExpenseId]);
   const parsedAmountPreviewRupees = Number(amountInput.replace(/,/g, '').trim());
   const parsedAmountPreviewPaise =
     Number.isFinite(parsedAmountPreviewRupees) && parsedAmountPreviewRupees > 0
       ? rupeesToPaise(parsedAmountPreviewRupees)
+      : 0;
+  const parsedExpectedBackRupees = Number(expectedBackInput.replace(/,/g, '').trim());
+  const parsedExpectedBackPaise =
+    Number.isFinite(parsedExpectedBackRupees) && parsedExpectedBackRupees > 0
+      ? rupeesToPaise(parsedExpectedBackRupees)
       : 0;
 
   const trimmedNote = notesInput.trim();
@@ -657,6 +713,45 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       };
     }
 
+    let expenseReceivable: ReceivableDetails | undefined;
+    if (type === 'expense' && isSharedExpense) {
+      if (!trimmedCounterparty) {
+        setFormError('Enter a counterparty or group name for this shared expense.');
+        return;
+      }
+      if (parsedExpectedBackPaise <= 0 || parsedExpectedBackPaise >= amountPaise) {
+        setFormError('Expected back must be greater than ₹0 and less than the total amount.');
+        return;
+      }
+      const existingReceived =
+        existing?.type === 'expense' ? (existing.receivable?.receivedAmountPaise ?? 0) : 0;
+      const existingWrittenOff =
+        existing?.type === 'expense' ? (existing.receivable?.writtenOffAmountPaise ?? 0) : 0;
+      if (parsedExpectedBackPaise < existingReceived + existingWrittenOff) {
+        setFormError(
+          `Expected back cannot be less than already received and written off (${formatPaise(existingReceived + existingWrittenOff, { compact: true, spaced: true })}).`,
+        );
+        return;
+      }
+      expenseReceivable = {
+        counterpartyName: trimmedCounterparty.slice(0, 80),
+        expectedAmountPaise: parsedExpectedBackPaise,
+        receivedAmountPaise: existingReceived,
+        writtenOffAmountPaise: existingWrittenOff,
+        status: deriveReceivableStatus(
+          parsedExpectedBackPaise,
+          existingReceived,
+          existingWrittenOff,
+        ),
+        ...(existingWrittenOff > 0 && existing?.type === 'expense' && existing.receivable?.writtenOffAt
+          ? {
+              writtenOffAt: existing.receivable.writtenOffAt,
+              writtenOffByUid: existing.receivable.writtenOffByUid ?? userUid,
+            }
+          : {}),
+      };
+    }
+
     const resolvedMerchant =
       type === 'advance'
         ? advanceDirection === 'given'
@@ -690,16 +785,16 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       receivable:
         type === 'advance'
           ? advanceReceivable
-          : existing?.type === 'expense'
-            ? (existing.receivable ?? undefined)
+          : type === 'expense'
+            ? expenseReceivable
             : undefined,
       linkedTransactionId:
         type === 'advance'
           ? advanceDirection === 'received'
             ? linkedAdvanceId
             : null
-          : existing?.type === 'refund'
-            ? (existing.linkedTransactionId ?? undefined)
+          : type === 'refund'
+            ? linkedSharedExpenseId
             : undefined,
       paymentSourceId: selectedSource?.id ?? null,
       paymentSourceName: selectedSource?.friendlyName ?? 'Other',
@@ -1082,7 +1177,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                                         existing.type === 'expense' ? 'refund' : 'advance',
                                       ...(existing.type === 'advance'
                                         ? { prefillAdvanceDirection: 'received' }
-                                        : {}),
+                                        : { prefillCategoryId: existing.categoryId }),
                                       prefillLinkedTransactionId: existing.id,
                                       prefillCounterparty: existing.receivable.counterpartyName,
                                       ...(rem > 0 ? { prefillAmount: String(rem / 100) } : {}),
@@ -1388,6 +1483,208 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                             accessibilityLabel="Clear subcategory"
                             hitSlop={8}
                             onPress={() => setSubcategoryInput('')}
+                            className="p-0.5"
+                          >
+                            <X size={16} color={palette.mutedForeground} />
+                          </Pressable>
+                        ) : !readOnly ? (
+                          <ChevronRight size={17} color={palette.mutedForeground} />
+                        ) : null}
+                      </Pressable>
+                    </View>
+                  ) : null}
+
+                  {type === 'expense' ? (
+                    <View className="gap-2">
+                      <ListRow
+                        icon={<Users size={17} color={palette.primary} />}
+                        iconContainer
+                        title="Shared Expense"
+                        subtitle="Track others' share in Receivables"
+                        rightSlot={
+                          <Toggle
+                            accessibilityLabel="Toggle shared expense"
+                            value={isSharedExpense}
+                            disabled={readOnly || (isSharedExpense && isParentLocked)}
+                            onValueChange={(next) => {
+                              setIsSharedExpense(next);
+                              if (!next) {
+                                setExpectedBackInput('');
+                              }
+                            }}
+                          />
+                        }
+                      />
+
+                      {isSharedExpense && isParentLocked ? (
+                        <View className="flex-row items-center gap-2 rounded-xl border border-border px-3 py-2">
+                          <Info size={14} color={palette.mutedForeground} />
+                          <Text variant="caption" className="flex-1 text-muted-foreground">
+                            Shared toggle locked while linked refunds or a write-off exist.
+                          </Text>
+                        </View>
+                      ) : null}
+
+                      {isSharedExpense ? (
+                        <View className="gap-2.5">
+                          <View className="gap-1.5">
+                            <Text variant="caption" className="font-medium">
+                              Counterparty / Group Name *
+                            </Text>
+                            <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
+                              <TextInput
+                                value={counterpartyInput}
+                                onChangeText={setCounterpartyInput}
+                                editable={!readOnly}
+                                maxLength={80}
+                                placeholder="Friend, roommate, or group..."
+                                placeholderTextColor={palette.mutedForeground}
+                                style={{ color: palette.foreground }}
+                                className="flex-1 py-2 text-[15px]"
+                              />
+                              {!readOnly && counterpartyInput.length > 0 ? (
+                                <Pressable onPress={() => setCounterpartyInput('')} className="p-1">
+                                  <X size={16} color={palette.mutedForeground} />
+                                </Pressable>
+                              ) : null}
+                            </View>
+
+                            {!readOnly &&
+                            counterpartyInput.trim().length === 0 &&
+                            recentCounterparties.length > 0 ? (
+                              <View className="flex-row flex-wrap items-center gap-1.5 pt-0.5">
+                                <Text variant="caption" className="text-muted-foreground">
+                                  Recent:
+                                </Text>
+                                {recentCounterparties.map((name) => (
+                                  <Pressable
+                                    key={name}
+                                    accessibilityRole="button"
+                                    onPress={() => setCounterpartyInput(name)}
+                                    className="active:opacity-75"
+                                  >
+                                    <Badge label={name} variant="default" className="px-2.5 py-0.5" />
+                                  </Pressable>
+                                ))}
+                              </View>
+                            ) : null}
+                          </View>
+
+                          <View className="gap-1.5">
+                            <Text variant="caption" className="font-medium">
+                              Expected Back *
+                            </Text>
+                            <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
+                              <Text variant="body" className="mr-1 text-muted-foreground">
+                                ₹
+                              </Text>
+                              <TextInput
+                                value={expectedBackInput}
+                                onChangeText={setExpectedBackInput}
+                                editable={!readOnly}
+                                placeholder="0.00"
+                                placeholderTextColor={palette.mutedForeground}
+                                keyboardType="decimal-pad"
+                                style={{ color: palette.foreground }}
+                                className="flex-1 py-2 text-[15px]"
+                              />
+                              {!readOnly && expectedBackInput.length > 0 ? (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel="Clear expected back amount"
+                                  onPress={() => setExpectedBackInput('')}
+                                  className="p-1"
+                                >
+                                  <X size={16} color={palette.mutedForeground} />
+                                </Pressable>
+                              ) : null}
+                            </View>
+
+                            {parsedAmountPreviewPaise > 0 && parsedExpectedBackPaise > 0 ? (
+                              parsedExpectedBackPaise < parsedAmountPreviewPaise ? (
+                                <View className="-mt-0.5 flex-row items-start justify-between">
+                                  <View className="gap-0.5">
+                                    <Text variant="caption" className="text-muted-foreground">
+                                      Your Share
+                                    </Text>
+                                    <Text
+                                      variant="body"
+                                      tabular
+                                      className="font-medium text-foreground"
+                                    >
+                                      {formatPaise(
+                                        parsedAmountPreviewPaise - parsedExpectedBackPaise,
+                                        { round: true, spaced: true },
+                                      )}
+                                    </Text>
+                                  </View>
+                                  <View className="items-end gap-0.5">
+                                    <Text variant="caption" className="text-muted-foreground">
+                                      To Recover
+                                    </Text>
+                                    <Text
+                                      variant="body"
+                                      tabular
+                                      className="font-medium text-foreground"
+                                    >
+                                      {formatPaise(parsedExpectedBackPaise, {
+                                        round: true,
+                                        spaced: true,
+                                      })}
+                                    </Text>
+                                  </View>
+                                </View>
+                              ) : (
+                                <Text variant="caption" className="text-destructive">
+                                  Expected back must be less than total amount.
+                                </Text>
+                              )
+                            ) : null}
+                          </View>
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : null}
+
+                  {type === 'refund' ? (
+                    <View className="gap-1">
+                      <Text variant="caption" className="font-medium">
+                        Link to Shared Expense (optional)
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Select open shared expense to settle"
+                        disabled={readOnly}
+                        onPress={() => setShowLinkSharedPicker(true)}
+                        className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                      >
+                        <Users size={16} color={palette.primary} />
+                        <View className="flex-1">
+                          <Text
+                            variant="body"
+                            numberOfLines={1}
+                            className={
+                              selectedLinkedSharedExpense
+                                ? 'font-medium text-foreground'
+                                : 'text-muted-foreground'
+                            }
+                          >
+                            {selectedLinkedSharedExpense
+                              ? `${selectedLinkedSharedExpense.categoryName} · ${selectedLinkedSharedExpense.receivable.counterpartyName} · ${formatDisplayDate(selectedLinkedSharedExpense.transactionDate)}`
+                              : 'Unlinked (reduces category spend)'}
+                          </Text>
+                          {selectedLinkedSharedExpense ? (
+                            <Text variant="caption" tabular>
+                              {`Remaining: ${formatPaise(computeReceivableRemainingPaise(selectedLinkedSharedExpense.receivable), { round: true, spaced: true })}`}
+                            </Text>
+                          ) : null}
+                        </View>
+                        {!readOnly && linkedSharedExpenseId ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Clear linked shared expense"
+                            hitSlop={8}
+                            onPress={() => setLinkedSharedExpenseId(null)}
                             className="p-0.5"
                           >
                             <X size={16} color={palette.mutedForeground} />
@@ -2123,6 +2420,139 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                             setNotesInput(adv.receivable.counterpartyName);
                           }
                           setShowLinkAdvancePicker(false);
+                        }
+                  }
+                />
+              </React.Fragment>
+            );
+          });
+        })()}
+      </BottomSheet>
+
+      <BottomSheet
+        visible={showLinkSharedPicker}
+        onClose={() => {
+          setShowLinkSharedPicker(false);
+          setLinkSharedSearch('');
+        }}
+        title="Link to Shared Expense"
+      >
+        {openSharedExpenseCandidates.length > 0 ? (
+          <View className="mb-2 min-h-[42px] flex-row items-center gap-2 rounded-xl border border-input bg-muted px-3">
+            <Search size={15} color={palette.mutedForeground} />
+            <TextInput
+              value={linkSharedSearch}
+              onChangeText={setLinkSharedSearch}
+              placeholder="Search by counterparty, category, date, or amount..."
+              placeholderTextColor={palette.mutedForeground}
+              style={{ color: palette.foreground }}
+              className="flex-1 py-2 text-[14px]"
+            />
+            {linkSharedSearch.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear shared expense search"
+                onPress={() => setLinkSharedSearch('')}
+                className="p-1"
+              >
+                <X size={15} color={palette.mutedForeground} />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+        <ListRow
+          title="Unlinked (standalone refund)"
+          subtitle="Reduces category spend without linking to a shared expense"
+          rightSlot={
+            linkedSharedExpenseId === null ? <Check size={17} color={palette.primary} /> : undefined
+          }
+          onPress={() => {
+            setLinkedSharedExpenseId(null);
+            setLinkSharedSearch('');
+            setShowLinkSharedPicker(false);
+          }}
+        />
+        {(() => {
+          const queryLower = linkSharedSearch.trim().toLowerCase();
+          const filteredCandidates = queryLower
+            ? openSharedExpenseCandidates.filter((exp) => {
+                const rem = computeReceivableRemainingPaise(exp.receivable);
+                const haystack = [
+                  exp.receivable.counterpartyName,
+                  exp.categoryName,
+                  exp.merchant ?? '',
+                  exp.transactionDate,
+                  formatDisplayDate(exp.transactionDate),
+                  String(Math.round(exp.receivable.expectedAmountPaise / 100)),
+                  String(Math.round(rem / 100)),
+                ]
+                  .join(' ')
+                  .toLowerCase();
+                return haystack.includes(queryLower);
+              })
+            : openSharedExpenseCandidates;
+
+          if (openSharedExpenseCandidates.length === 0) {
+            return (
+              <>
+                <Separator />
+                <Text variant="caption" className="py-2">
+                  No open shared expenses found.
+                </Text>
+              </>
+            );
+          }
+
+          if (filteredCandidates.length === 0) {
+            return (
+              <>
+                <Separator />
+                <Text variant="caption" className="py-2">
+                  No matching open shared expenses.
+                </Text>
+              </>
+            );
+          }
+
+          return filteredCandidates.map((exp) => {
+            const baseRemaining = computeReceivableRemainingPaise(exp.receivable);
+            const effectiveRemaining =
+              existing?.type === 'refund' && existing.linkedTransactionId === exp.id
+                ? baseRemaining + existing.amountPaise
+                : baseRemaining;
+            const exceeds =
+              parsedAmountPreviewPaise > 0 && parsedAmountPreviewPaise > effectiveRemaining;
+            return (
+              <React.Fragment key={exp.id}>
+                <Separator />
+                <ListRow
+                  title={`${exp.categoryName} · ${exp.receivable.counterpartyName}`}
+                  subtitle={
+                    exceeds
+                      ? `Remaining ${formatPaise(effectiveRemaining, { round: true, spaced: true })} (amount exceeds balance)`
+                      : `${formatDisplayDate(exp.transactionDate)} · Remaining ${formatPaise(effectiveRemaining, { round: true, spaced: true })} of ${formatPaise(exp.receivable.expectedAmountPaise, { round: true, spaced: true })}`
+                  }
+                  className={exceeds ? 'opacity-50' : undefined}
+                  rightSlot={
+                    linkedSharedExpenseId === exp.id ? (
+                      <Check size={17} color={palette.primary} />
+                    ) : !exceeds ? (
+                      <ChevronRight size={16} color={palette.mutedForeground} />
+                    ) : undefined
+                  }
+                  onPress={
+                    exceeds
+                      ? undefined
+                      : () => {
+                          setLinkedSharedExpenseId(exp.id);
+                          setCategoryId(exp.categoryId);
+                          setSubcategoryInput(exp.subcategory ?? '');
+                          setCategoryTouched(true);
+                          if (!notesInput.trim()) {
+                            setNotesInput(exp.receivable.counterpartyName);
+                          }
+                          setLinkSharedSearch('');
+                          setShowLinkSharedPicker(false);
                         }
                   }
                 />

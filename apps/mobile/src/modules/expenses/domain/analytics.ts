@@ -495,9 +495,14 @@ export function computeMonthlyTrends(
       continue;
     }
     if (item.type === 'expense') {
-      bucket.grossExpense += item.amountPaise;
+      const personalSharePaise = item.receivable
+        ? Math.max(0, item.amountPaise - item.receivable.expectedAmountPaise)
+        : item.amountPaise;
+      bucket.grossExpense += personalSharePaise;
     } else if (item.type === 'refund') {
-      bucket.refund += item.amountPaise;
+      if (!item.linkedTransactionId) {
+        bucket.refund += item.amountPaise;
+      }
     } else if (item.type === 'income') {
       bucket.income += item.amountPaise;
     }
@@ -548,9 +553,16 @@ export function groupExpensesByDate(expenses: readonly Expense[]): DateGroupedEx
       );
       let netFlowPaise = 0;
       for (const item of sortedItems) {
-        if (item.type === 'expense' || item.type === 'investment') {
+        if (item.type === 'expense') {
+          const personalSharePaise = item.receivable
+            ? Math.max(0, item.amountPaise - item.receivable.expectedAmountPaise)
+            : item.amountPaise;
+          netFlowPaise -= personalSharePaise;
+        } else if (item.type === 'investment') {
           netFlowPaise -= item.amountPaise;
-        } else if (item.type === 'income' || item.type === 'refund') {
+        } else if (item.type === 'income') {
+          netFlowPaise += item.amountPaise;
+        } else if (item.type === 'refund' && !item.linkedTransactionId) {
           netFlowPaise += item.amountPaise;
         }
       }

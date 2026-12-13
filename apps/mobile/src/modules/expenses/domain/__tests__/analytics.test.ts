@@ -1122,4 +1122,115 @@ describe('expense analytics & schema', () => {
     expect(resolveTransactionAmountSign('advance', null, 'given')).toBe('minus');
     expect(resolveTransactionAmountSign('advance', null, 'received')).toBe('plus');
   });
+
+  it('prevents linked refund double-deduction across summary, rollover, trends, and daily flow, and routes shared write-offs to the write-off month', () => {
+    const budget: BudgetConfig = {
+      id: 'budgets',
+      createdByUid: 'u1',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      monthlyLimitPaise: 500_000,
+      warningThresholdPct: 80,
+      categoryLimits: {
+        cat_food: 300_000,
+        cat_groceries: 200_000,
+      },
+    };
+
+    const novShared = makeExpense({
+      id: 'shared_nov',
+      type: 'expense',
+      amountPaise: 300_000, // ₹3,000 paid (₹1,000 yours + ₹2,000 friends)
+      categoryId: 'cat_food',
+      categoryName: 'Food & Dining',
+      transactionDate: '2026-11-28',
+      receivable: {
+        counterpartyName: 'Office Friends',
+        expectedAmountPaise: 200_000,
+        receivedAmountPaise: 120_000,
+        writtenOffAmountPaise: 80_000,
+        writtenOffAt: '2026-12-10T10:00:00.000Z',
+        writtenOffByUid: 'u1',
+        status: 'settled',
+      },
+    });
+    const decSalary = makeExpense({
+      id: 'sal_dec',
+      type: 'income',
+      amountPaise: 1_000_000,
+      categoryId: 'cat_salary',
+      categoryName: 'Salary',
+      transactionDate: '2026-12-01',
+    });
+    const decGroceries = makeExpense({
+      id: 'groc_dec',
+      type: 'expense',
+      amountPaise: 100_000, // ₹1,000
+      categoryId: 'cat_groceries',
+      categoryName: 'Groceries',
+      transactionDate: '2026-12-05',
+    });
+    const decLinkedRefund = makeExpense({
+      id: 'refund_linked',
+      type: 'refund',
+      amountPaise: 120_000, // settles shared_nov; must NOT subtract from Dec Dining/expense totals
+      categoryId: 'cat_food',
+      categoryName: 'Food & Dining',
+      transactionDate: '2026-12-05',
+      linkedTransactionId: 'shared_nov',
+    });
+    const decUnlinkedRefund = makeExpense({
+      id: 'refund_unlinked',
+      type: 'refund',
+      amountPaise: 20_000, // ₹200 regular grocery refund; reduces Groceries from ₹1,000 -> ₹800
+      categoryId: 'cat_groceries',
+      categoryName: 'Groceries',
+      transactionDate: '2026-12-06',
+    });
+
+    const all = [novShared, decSalary, decGroceries, decLinkedRefund, decUnlinkedRefund];
+    const novItems = [novShared];
+    const decItems = [decSalary, decGroceries, decLinkedRefund, decUnlinkedRefund];
+
+    const novSummary = computeMonthlySummary(novItems, budget, categories, {
+      allTransactions: all,
+      selectedMonthKey: '2026-11',
+    });
+    expect(novSummary.netExpensePaise).toBe(100_000);
+    expect(novSummary.writtenOffPaise).toBe(0);
+
+    const decSummary = computeMonthlySummary(decItems, budget, categories, {
+      allTransactions: all,
+      selectedMonthKey: '2026-12',
+    });
+    // ₹1,000 groceries − ₹200 unlinked refund = ₹800; linked refund excluded from expenses
+    expect(decSummary.netExpensePaise).toBe(80_000);
+    expect(decSummary.totalRefundPaise).toBe(20_000);
+    // Write-off loss (₹800) hits December savings without altering category spend
+    expect(decSummary.writtenOffPaise).toBe(80_000);
+    expect(decSummary.savingsPaise).toBe(1_000_000 - 80_000 - 80_000);
+
+    const decRollover = computeCategoryRolloverReport(decItems, budget, categories);
+    expect(decRollover.regularSummary.totalActualPaise).toBe(80_000);
+    expect(decRollover.regularItems.find((r) => r.categoryId === 'cat_groceries')?.actualPaise).toBe(
+      80_000,
+    );
+
+    const trends = computeMonthlyTrends(all, [
+      buildMonthWindow(2026, 11),
+      buildMonthWindow(2026, 12),
+    ]);
+    expect(trends[0]?.expensePaise).toBe(100_000);
+    expect(trends[1]?.expensePaise).toBe(80_000);
+
+    const grouped = groupExpensesByDate(decItems);
+    const dec5 = grouped.find((g) => g.date === '2026-12-05');
+    expect(dec5?.netFlowPaise).toBe(-100_000); // linked refund does not offset groceries on Dec 5
+    const dec6 = grouped.find((g) => g.date === '2026-12-06');
+    expect(dec6?.netFlowPaise).toBe(20_000);
+
+    expect(computePendingReceivablesPaise(all)).toBe(0);
+  });
 });

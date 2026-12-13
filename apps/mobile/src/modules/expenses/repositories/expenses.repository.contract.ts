@@ -460,5 +460,116 @@ export function runExpensesRepositoryContractTests(
         status: 'settled',
       });
     });
+
+    it('tracks shared expense receivables, linked SMS refunds, write-offs, and soft-delete recalculations atomically', async () => {
+      const sharedDinner = buildExpense(ownerUid, {
+        id: 'shared-dinner',
+        type: 'expense',
+        amountPaise: 300_000,
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        receivable: {
+          counterpartyName: 'Roommates',
+          expectedAmountPaise: 200_000,
+          receivedAmountPaise: 0,
+          writtenOffAmountPaise: 0,
+          status: 'pending',
+        },
+      });
+      await repo.createExpense(ownerUid, sharedDinner);
+
+      const refundOne = buildExpense(ownerUid, {
+        id: 'refund-1',
+        type: 'refund',
+        amountPaise: 100_000,
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        linkedTransactionId: 'shared-dinner',
+      });
+      await repo.createExpense(ownerUid, refundOne);
+
+      const afterFirst = await repo.getExpenseById(ownerUid, 'shared-dinner');
+      expect(afterFirst?.type === 'expense' && afterFirst.receivable).toMatchObject({
+        receivedAmountPaise: 100_000,
+        status: 'partial',
+      });
+
+      const refundHash = 'ffffffffffffffffffffffffffffffff';
+      await repo.upsertSmsDrafts(ownerUid, [
+        {
+          id: refundHash,
+          createdByUid: ownerUid,
+          createdAt: NOW,
+          updatedAt: NOW,
+          deletedAt: null,
+          schemaVersion: EXPENSE_SCHEMA_VERSION,
+          amountPaise: 50_000,
+          type: 'refund',
+          categoryId: 'cat_food',
+          categoryName: 'Food & Dining',
+          merchant: 'Roommate',
+          notes: 'Roommate',
+          transactionDate: '2026-12-10',
+          paymentSourceId: 'src_other',
+          paymentSourceName: 'Other',
+          sourceType: 'other',
+          cardLastFour: null,
+          entryMethod: 'sms_auto',
+          smsMessageHash: refundHash,
+          sourceSms: 'Credited Rs 500',
+          sender: 'VM-ICICIB',
+          receivedAt: LATER,
+          rawCounterparty: 'Roommate',
+          accountSuffix: '1234',
+          transferDirectionLabel: null,
+        },
+      ]);
+
+      const refundTwo = buildExpense(ownerUid, {
+        id: 'refund-2',
+        type: 'refund',
+        amountPaise: 50_000,
+        categoryId: 'cat_food',
+        categoryName: 'Food & Dining',
+        linkedTransactionId: 'shared-dinner',
+        entryMethod: 'sms_auto',
+        smsMessageHash: refundHash,
+      });
+      await repo.approveSmsDraft(ownerUid, refundHash, refundTwo);
+
+      const afterSecond = await repo.getExpenseById(ownerUid, 'shared-dinner');
+      expect(afterSecond?.type === 'expense' && afterSecond.receivable).toMatchObject({
+        receivedAmountPaise: 150_000,
+        status: 'partial',
+      });
+
+      // Soft-deleting refund-2 recalculates parent back down to 100_000
+      await repo.removeExpense(ownerUid, 'refund-2', LATER);
+      const afterDelete = await repo.getExpenseById(ownerUid, 'shared-dinner');
+      expect(afterDelete?.type === 'expense' && afterDelete.receivable).toMatchObject({
+        receivedAmountPaise: 100_000,
+        status: 'partial',
+      });
+
+      // Parent deletion blocked while refund-1 remains linked
+      await expect(repo.removeExpense(ownerUid, 'shared-dinner', LATER)).rejects.toMatchObject({
+        kind: 'validation',
+      });
+
+      // Writing off remaining 100_000 settles shared-dinner with audit metadata
+      const settledShared = await repo.writeOffReceivable(
+        ownerUid,
+        'shared-dinner',
+        ownerUid,
+        LATER,
+      );
+      expect(settledShared.type === 'expense' && settledShared.receivable).toMatchObject({
+        receivedAmountPaise: 100_000,
+        writtenOffAmountPaise: 100_000,
+        writtenOffAt: LATER,
+        writtenOffByUid: ownerUid,
+        status: 'settled',
+      });
+    });
   });
 }
