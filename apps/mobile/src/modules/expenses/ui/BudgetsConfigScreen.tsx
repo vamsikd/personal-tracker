@@ -27,7 +27,7 @@ import {
 import { useTheme } from '@/core/theme';
 import { rupeesToPaise } from '@/core/utils';
 
-import { type BudgetConfig, EXPENSE_SCHEMA_VERSION } from '../domain';
+import { type BudgetConfig, EXPENSE_SCHEMA_VERSION, isOneTimeCategory } from '../domain';
 import {
   useBudgetConfig,
   useExpenseCategories,
@@ -96,7 +96,7 @@ function BudgetsConfigForm({
   const [error, setError] = useState<string | null>(null);
 
   const expenseCategories = useMemo(
-    () => categories.filter((c) => c.kind === 'expense' && c.isActive),
+    () => categories.filter((c) => c.kind === 'expense' && c.isActive && !isOneTimeCategory(c)),
     [categories],
   );
 

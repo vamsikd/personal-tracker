@@ -32,6 +32,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CardSkeleton, ConfirmDialog, ErrorBanner } from '@/components/feedback';
 import {
+  BottomSheet,
   Button,
   Card,
   InfoTip,
@@ -64,6 +65,7 @@ import {
   type Expense,
   type ExpenseType,
   formatLocalDateIso,
+  isOneTimeCategory,
   normalizeAliasKey,
   type ParsedSmsTransaction,
   parseFinancialSms,
@@ -256,6 +258,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [categoryId, setCategoryId] = useState<string>(
     existing?.categoryId ?? prefill?.categoryId ?? 'cat_groceries',
   );
+  const [subcategoryInput, setSubcategoryInput] = useState<string>(existing?.subcategory ?? '');
   const [categoryTouched, setCategoryTouched] = useState(
     Boolean(existing || prefill?.categoryId),
   );
@@ -292,6 +295,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
+  const [showSubcategoryPicker, setShowSubcategoryPicker] = useState(false);
   const [showSourcePicker, setShowSourcePicker] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<'manual' | 'paste'>('manual');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -360,6 +364,16 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     !categoryTouched && suggestion && suggestionMatchesType ? suggestion.categoryId : categoryId;
   const selectedCategory =
     categories.find((c) => c.id === effectiveCategoryId) ?? categoriesForType[0] ?? categories[0];
+  const availableSubcategories = useMemo(
+    () => selectedCategory?.subcategories ?? [],
+    [selectedCategory],
+  );
+  const subcategoryOptions = useMemo(() => {
+    if (!subcategoryInput || availableSubcategories.includes(subcategoryInput)) {
+      return availableSubcategories;
+    }
+    return [subcategoryInput, ...availableSubcategories];
+  }, [availableSubcategories, subcategoryInput]);
   const selectedSource =
     paymentSources.find((s) => s.id === paymentSourceId) ??
     paymentSources.find((s) => s.id === 'src_other') ??
@@ -467,6 +481,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     const resolvedMerchant =
       suggestion?.merchantName ?? (trimmedNote.length > 0 ? trimmedNote.slice(0, 80) : null);
     const trimmedDescription = descriptionInput.trim();
+    const trimmedSubcategory = subcategoryInput.trim();
 
     const payload: Expense = buildTransaction({
       id: existing?.id ?? generateId(),
@@ -479,6 +494,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       type,
       categoryId: selectedCategory.id,
       categoryName: selectedCategory.name,
+      subcategory: trimmedSubcategory.length > 0 ? trimmedSubcategory.slice(0, 40) : null,
       merchant: resolvedMerchant,
       notes: trimmedNote.length > 0 ? trimmedNote.slice(0, 240) : null,
       description: trimmedDescription.length > 0 ? trimmedDescription.slice(0, 240) : null,
@@ -810,10 +826,15 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                               ? activeCategories.find((c) => c.id === 'cat_other_expense')
                               : nextType === 'investment'
                                 ? activeCategories.find((c) => c.id === 'cat_inv_mutual_funds')
-                                : undefined) ?? activeCategories.find((c) => c.kind === nextKind);
+                                : nextKind === 'expense'
+                                  ? activeCategories.find((c) => c.kind === 'expense' && !isOneTimeCategory(c))
+                                  : undefined) ?? activeCategories.find((c) => c.kind === nextKind);
                           if (fallback) {
                             setCategoryId(fallback.id);
                             setCategoryTouched(false);
+                            if (!fallback.subcategories?.includes(subcategoryInput)) {
+                              setSubcategoryInput('');
+                            }
                           }
                         }
                       }}
@@ -937,6 +958,46 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                       ) : null}
                     </Pressable>
                   </View>
+
+                  {subcategoryOptions.length > 0 ? (
+                    <View className="gap-1">
+                      <Text variant="caption" className="font-medium">
+                        Subcategory (optional)
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Select subcategory"
+                        disabled={readOnly}
+                        onPress={() => setShowSubcategoryPicker(true)}
+                        className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                      >
+                        <Text
+                          variant="body"
+                          numberOfLines={1}
+                          className={
+                            subcategoryInput
+                              ? 'flex-1 font-medium text-foreground'
+                              : 'flex-1 text-muted-foreground'
+                          }
+                        >
+                          {subcategoryInput || 'Select subcategory'}
+                        </Text>
+                        {!readOnly && subcategoryInput ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Clear subcategory"
+                            hitSlop={8}
+                            onPress={() => setSubcategoryInput('')}
+                            className="p-0.5"
+                          >
+                            <X size={16} color={palette.mutedForeground} />
+                          </Pressable>
+                        ) : !readOnly ? (
+                          <ChevronRight size={17} color={palette.mutedForeground} />
+                        ) : null}
+                      </Pressable>
+                    </View>
+                  ) : null}
 
                   <View className="flex-row gap-2">
                     <View className="flex-1 gap-1">
@@ -1287,10 +1348,47 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           } else {
             setCategoryId(cat.id);
             setCategoryTouched(true);
+            if (!cat.subcategories?.includes(subcategoryInput)) {
+              setSubcategoryInput('');
+            }
           }
           setShowCategoryPicker(false);
         }}
       />
+
+      <BottomSheet
+        visible={showSubcategoryPicker}
+        onClose={() => setShowSubcategoryPicker(false)}
+        title={selectedCategory ? `${selectedCategory.name} Subcategory` : 'Select Subcategory'}
+      >
+        {subcategoryInput ? (
+          <>
+            <ListRow
+              title="None"
+              onPress={() => {
+                setSubcategoryInput('');
+                setShowSubcategoryPicker(false);
+              }}
+            />
+            <Separator />
+          </>
+        ) : null}
+        {subcategoryOptions.map((sub, idx) => (
+          <React.Fragment key={sub}>
+            {idx > 0 ? <Separator /> : null}
+            <ListRow
+              title={sub}
+              rightSlot={
+                sub === subcategoryInput ? <Check size={17} color={palette.primary} /> : undefined
+              }
+              onPress={() => {
+                setSubcategoryInput(sub);
+                setShowSubcategoryPicker(false);
+              }}
+            />
+          </React.Fragment>
+        ))}
+      </BottomSheet>
 
       <PaymentSourcePickerSheet
         visible={showSourcePicker}

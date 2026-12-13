@@ -81,7 +81,7 @@ export function useExpenseNotifications(): AppNotificationItem[] {
           : `Monthly budget at ${summary.budgetUtilizationPct ?? 0}%`,
         subtitle: isExceeded
           ? `Over your ${currentMonth.fullLabel} limit by ${formatPaise(overBy, { round: true, spaced: true })}.`
-          : `${formatPaise(summary.netExpensePaise, { round: true, spaced: true })} spent of ${formatPaise(summary.monthlyLimitPaise, { round: true, spaced: true })}.`,
+          : `${formatPaise(summary.regularNetExpensePaise, { round: true, spaced: true })} spent of ${formatPaise(summary.monthlyLimitPaise, { round: true, spaced: true })}.`,
         tone: isExceeded ? 'destructive' : 'warning',
         icon: 'budget',
         onPress: () => {

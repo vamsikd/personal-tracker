@@ -350,6 +350,14 @@ service cloud.firestore {
         && request.resource.data.categoryName.size() >= 1
         && request.resource.data.categoryName.size() <= 50
         && (
+          !('subcategory' in request.resource.data)
+          || request.resource.data.subcategory == null
+          || (
+            request.resource.data.subcategory is string
+            && request.resource.data.subcategory.size() <= 40
+          )
+        )
+        && (
           request.resource.data.merchant == null
           || (request.resource.data.merchant is string && request.resource.data.merchant.size() <= 80)
         )
@@ -478,6 +486,14 @@ service cloud.firestore {
         && request.resource.data.colorToken is string
         && request.resource.data.colorToken.size() >= 1
         && request.resource.data.colorToken.size() <= 24
+        && (
+          !('subcategories' in request.resource.data)
+          || request.resource.data.subcategories == null
+          || (
+            request.resource.data.subcategories is list
+            && request.resource.data.subcategories.size() <= 30
+          )
+        )
         && request.resource.data.isActive is bool;
     }
 
@@ -585,6 +601,14 @@ service cloud.firestore {
             request.resource.data.categoryName is string
             && request.resource.data.categoryName.size() >= 1
             && request.resource.data.categoryName.size() <= 50
+          )
+        )
+        && (
+          !('subcategory' in request.resource.data)
+          || request.resource.data.subcategory == null
+          || (
+            request.resource.data.subcategory is string
+            && request.resource.data.subcategory.size() <= 40
           )
         )
         && (

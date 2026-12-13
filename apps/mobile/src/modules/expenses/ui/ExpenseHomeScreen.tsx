@@ -233,7 +233,12 @@ export function ExpenseHomeScreen() {
                   {summary.monthlyLimitPaise !== null ? (
                     <>
                       <View className="flex-row flex-wrap items-baseline gap-1.5">
-                        <AmountText paise={summary.netExpensePaise} round size="hero" sign="none" />
+                        <AmountText
+                          paise={summary.regularNetExpensePaise}
+                          round
+                          size="hero"
+                          sign="none"
+                        />
                         <Text
                           tabular
                           className="text-[15px] font-medium leading-6 text-muted-foreground"
@@ -257,7 +262,12 @@ export function ExpenseHomeScreen() {
                     </>
                   ) : (
                     <>
-                      <AmountText paise={summary.netExpensePaise} round size="hero" sign="none" />
+                      <AmountText
+                        paise={summary.regularNetExpensePaise}
+                        round
+                        size="hero"
+                        sign="none"
+                      />
                       <Text variant="caption">
                         {canWrite ? 'Tap to set a monthly budget limit' : 'No monthly budget set'}
                       </Text>

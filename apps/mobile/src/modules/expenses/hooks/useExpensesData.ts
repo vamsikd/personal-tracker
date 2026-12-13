@@ -169,7 +169,7 @@ async function notifyIfBudgetThresholdCrossed(params: {
         summary.budgetStatus === 'exceeded'
           ? 'Monthly budget limit reached'
           : `Monthly budget at ${summary.budgetUtilizationPct ?? 0}%`,
-      body: `Spent ${formatPaise(summary.netExpensePaise, { compact: true })} of ${formatPaise(summary.monthlyLimitPaise, { compact: true })} in ${win.fullLabel}.`,
+      body: `Spent ${formatPaise(summary.regularNetExpensePaise, { compact: true })} of ${formatPaise(summary.monthlyLimitPaise, { compact: true })} in ${win.fullLabel}.`,
       channelId: DEFAULT_NOTIFICATION_CHANNEL_ID,
     });
     return;
