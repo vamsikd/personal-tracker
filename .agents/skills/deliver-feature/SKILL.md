@@ -4,7 +4,8 @@ description: >-
   Use this skill whenever delivering a planned feature end-to-end from a BOW-NN
   ID or GitHub Feature Issue #N: loading the Feature and its Story sub-issues
   from GitHub, isolating native changes in an initial PR (when present),
-  delivering story-by-story PRs with verification and validation triage, running
+  delivering story-by-story PRs with verification, validation triage, and
+  parameter-driven --auto-review / --manual-review standards gates, running
   feature-level E2E sign-off, bumping versions, and tagging a release for the EAS
   preview APK.
 ---
@@ -15,8 +16,9 @@ Follow this 5-phase workflow whenever the user provides a planned `BOW-NN` ID or
 
 ## Phase 0 — Load Feature Context & Pre-Flight
 
-1. **Validate inputs & redirect unplanned briefs:**
+1. **Validate inputs, review mode & redirect unplanned briefs:**
    - Confirm the user provided a `BOW-NN` ID or GitHub Feature Issue `#N`.
+   - Parse the optional review flag: `--auto-review` or `--manual-review` (defaulting to `--manual-review` when omitted; the user may also switch modes mid-feature).
    - If they instead provided a rough idea, one-liner, or unplanned Markdown brief, **stop and direct them to run [plan-feature](../plan-feature/SKILL.md) first** so requirements, GitHub issues, and `docs/book-of-work.md` are locked in before coding.
 2. **Fetch Feature & Sub-issues from GitHub:**
    - Read the Feature Issue (`gh issue view <feature-num>`) and all its Sub-issues (`gh api repos/vamsikd/personal-tracker/issues/<feature-num>/sub_issues`).
@@ -28,7 +30,7 @@ Follow this 5-phase workflow whenever the user provides a planned `BOW-NN` ID or
 4. **Mid-Feature Resume & Execution Confirmation:**
    - Partition the Feature's Sub-issues into `CLOSED` (skipped automatically when resuming) and `OPEN` (remaining work in dependency order).
    - Inspect the Feature's **Native Footprint** (and check whether an open `[Story] Native foundation: ...` sub-issue exists).
-   - Present a brief summary of the remaining `OPEN` stories in execution order and whether Phase 1 (Native Foundation PR) is required, and confirm with the user before cutting the first branch.
+   - Present a brief summary of the remaining `OPEN` stories in execution order, whether Phase 1 (Native Foundation PR) is required, and the active review mode (`--auto-review` or `--manual-review`), then confirm with the user before cutting the first branch.
 
 ## Phase 1 — Native Foundation PR (Conditional — Skip if 100% JS/TS)
 
@@ -40,9 +42,10 @@ If the Feature's **Native Footprint** requires native changes (native packages, 
    - `pnpm verify`
    - `pnpm --filter mobile test:rules` (if rules changed)
    - `git status` (verify clean and no untracked secrets)
-4. Commit with Conventional Commits (`feat(mobile): ...`, body `Refs: BOW-NN, #<feature-issue>` — and include `Closes #<native-story-issue>` if tracked as a `[Story] Native foundation: ...` sub-issue), push, and open a PR against `main`.
-5. Wait for green CI (`.github/workflows/ci.yml`), get user approval, and squash-merge to `main`.
-6. **Dev Client Rebuild Gate:** Build and install an updated Expo Dev Client APK (`eas build --platform android --profile development` or local `pnpm --filter mobile android`) on the physical device before starting JS stories so subsequent stories hot-reload cleanly over Metro.
+4. **Pre-Commit Review Gate:** Run the [Pre-Commit Review Gate](#pre-commit-review-gate---auto-review----manual-review) using the active review mode before committing, pushing, or opening a PR.
+5. Commit with Conventional Commits (`feat(mobile): ...`, body `Refs: BOW-NN, #<feature-issue>` — and include `Closes #<native-story-issue>` if tracked as a `[Story] Native foundation: ...` sub-issue), push, and open a PR against `main`.
+6. Wait for green CI (`.github/workflows/ci.yml`), get user approval, and squash-merge to `main`.
+7. **Dev Client Rebuild Gate:** Build and install an updated Expo Dev Client APK (`eas build --platform android --profile development` or local `pnpm --filter mobile android`) on the physical device before starting JS stories so subsequent stories hot-reload cleanly over Metro.
 
 If `Native Footprint: None` or the Native Foundation story is already `CLOSED`, skip Phase 1 completely.
 
@@ -61,8 +64,36 @@ For each remaining `OPEN` Story Sub-issue `#S` in dependency order:
    - If `firestore.rules` changed, deploy rules (`firebase deploy --only firestore:rules`) before physical-device testing.
    - For UI or device-facing stories, wait for user confirmation on the Dev Client (`pnpm --filter mobile start`) in **Light & Dark** themes. (Pure domain/test-only stories may note automated verification and defer UI checks to their consuming UI story.)
    - Route any findings surfaced during validation through **Validation Triage** below before merging.
-6. Commit with Conventional Commits (`feat(mobile): ...`, body `Refs: BOW-NN, #<feature-issue>`), push, and open a PR (`Closes #<story-issue>`, `Refs: BOW-NN, #<feature-issue>`).
-7. Wait for green CI (`ci.yml`), get user confirmation, squash-merge to `main` (auto-closing `#S`), pull `main`, and delete the merged branch.
+6. **Pre-Commit Review Gate:** After verification and validation, run the [Pre-Commit Review Gate](#pre-commit-review-gate---auto-review----manual-review) using the active review mode before committing, pushing, or opening a PR.
+7. Commit with Conventional Commits (`feat(mobile): ...`, body `Refs: BOW-NN, #<feature-issue>`), push, and open a PR (`Closes #<story-issue>`, `Refs: BOW-NN, #<feature-issue>`).
+8. Wait for green CI (`ci.yml`), get user confirmation, squash-merge to `main` (auto-closing `#S`), pull `main`, and delete the merged branch.
+
+## Pre-Commit Review Gate (--auto-review | --manual-review)
+
+### Step A — Automated Standards Self-Review (Runs in BOTH `--auto-review` and `--manual-review`)
+
+1. Inspect changed files (`git status --short` and `git diff --name-only`) and dynamically load every matching standards doc that exists in the repository:
+
+   | Changed File Scope | Standards Docs to Check |
+   | :--- | :--- |
+   | All changes (always) | [AGENTS.md](../../../AGENTS.md), [01-security-model.md](../../../docs/arch/01-security-model.md) |
+   | `apps/mobile/app/**`, `apps/mobile/src/**` | [apps/mobile/AGENTS.md](../../../apps/mobile/AGENTS.md), [00-mobile-architecture.md](../../../apps/mobile/docs/arch/00-mobile-architecture.md), [01-react-component-guidelines.md](../../../apps/mobile/docs/arch/01-react-component-guidelines.md), [00-design-system.md](../../../docs/design/00-design-system.md) |
+   | `apps/mobile/modules/**/android/**`, `apps/mobile/plugins/**` | [apps/mobile/AGENTS.md](../../../apps/mobile/AGENTS.md), `apps/mobile/docs/arch/02-kotlin-android-guidelines.md` (when present) |
+   | `apps/mobile/firestore.rules`, `apps/mobile/tests/rules/**` | [01-security-model.md](../../../docs/arch/01-security-model.md) |
+   | `apps/api/**`, `apps/services/**` | Nearest `AGENTS.md`, `docs/arch/02-dotnet-api-guidelines.md` (when present) |
+   | Any other module/app | Nearest `AGENTS.md` and `docs/arch/*.md` in that scope |
+
+2. Review the full `git diff` against every loaded standard: architecture and layer boundaries, security and zero PII/secrets, ₹0 budget guardrails, design tokens and UX states, domain/schema invariants, error handling, test coverage, and strict scope.
+3. Fix any findings immediately and re-run the applicable verification gates (`pnpm verify`, `pnpm --filter mobile test:rules`, `dotnet test`, etc.) until clean.
+
+### Step B — Mode Routing
+
+- **`--auto-review`:** Once Step A passes cleanly, proceed directly to commit, push, open the PR (noting which standards docs were checked in the PR body), and watch CI.
+- **`--manual-review` (default when omitted):** After Step A passes cleanly, **stop before committing** and present:
+  1. **High-Level Summary** of the implementation changes;
+  2. **Files Added / Modified** — each added, modified, or deleted file and the purpose of the changes in it; and
+  3. **Auto-Review Summary** — which standards docs were checked based on changed files and any issues caught/fixed.
+  Handle any user questions or review comments, apply requested adjustments (re-running verification + Step A if files change), and wait for explicit user consent before committing, pushing, opening the PR, and watching CI.
 
 ## Validation Triage (During Phase 2 & Phase 3)
 
