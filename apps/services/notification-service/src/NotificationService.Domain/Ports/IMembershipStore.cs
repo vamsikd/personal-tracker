@@ -10,4 +10,8 @@ public interface IMembershipStore
         string spaceOwnerUid,
         string granteeUid,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ModuleGrantRecord>> ListModuleGrantsAsync(
+        string spaceOwnerUid,
+        CancellationToken cancellationToken = default);
 }
