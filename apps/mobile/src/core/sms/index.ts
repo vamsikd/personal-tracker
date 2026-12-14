@@ -11,5 +11,7 @@ export {
   setBackgroundSmsAlertsEnabled,
   type SmsPermissionStatus,
   subscribeToIncomingBankSms,
+  syncNativeActiveExpenseSpaceOwnerUid,
+  syncNativeNotificationServiceUrl,
   syncNativeSmsNotificationsEnabled,
 } from './smsReader';

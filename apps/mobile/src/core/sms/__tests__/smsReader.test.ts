@@ -6,8 +6,10 @@ import {
   hasNativeReceiveSmsPermission,
   isSmsReaderNativeAvailable,
   readNativeSmsInboxSince,
+  setNativeActiveExpenseSpaceOwnerUid,
   setNativeBackgroundSmsAlertsEnabled,
   setNativeNotificationsEnabled,
+  setNativeNotificationServiceUrl,
 } from '../../../../modules/sms-reader';
 import {
   canUseSmsIngestion,
@@ -19,6 +21,8 @@ import {
   requestSmsReceivePermission,
   setBackgroundSmsAlertsEnabled,
   subscribeToIncomingBankSms,
+  syncNativeActiveExpenseSpaceOwnerUid,
+  syncNativeNotificationServiceUrl,
   syncNativeSmsNotificationsEnabled,
 } from '../smsReader';
 
@@ -27,8 +31,10 @@ jest.mock('../../../../modules/sms-reader', () => ({
   hasNativeReadSmsPermission: jest.fn(),
   hasNativeReceiveSmsPermission: jest.fn(),
   readNativeSmsInboxSince: jest.fn(),
+  setNativeActiveExpenseSpaceOwnerUid: jest.fn(),
   setNativeBackgroundSmsAlertsEnabled: jest.fn(),
   setNativeNotificationsEnabled: jest.fn(),
+  setNativeNotificationServiceUrl: jest.fn(),
   addNativeBankSmsReceivedListener: jest.fn(),
 }));
 
@@ -36,8 +42,10 @@ const mockedNativeAvailable = jest.mocked(isSmsReaderNativeAvailable);
 const mockedHasPermission = jest.mocked(hasNativeReadSmsPermission);
 const mockedHasReceivePermission = jest.mocked(hasNativeReceiveSmsPermission);
 const mockedReadNative = jest.mocked(readNativeSmsInboxSince);
+const mockedSetActiveSpaceOwnerUid = jest.mocked(setNativeActiveExpenseSpaceOwnerUid);
 const mockedSetBgAlerts = jest.mocked(setNativeBackgroundSmsAlertsEnabled);
 const mockedSetNativeNotifs = jest.mocked(setNativeNotificationsEnabled);
+const mockedSetNotificationServiceUrl = jest.mocked(setNativeNotificationServiceUrl);
 const mockedAddListener = jest.mocked(addNativeBankSmsReceivedListener);
 
 describe('smsReader core wrapper', () => {
@@ -90,8 +98,12 @@ describe('smsReader core wrapper', () => {
 
     setBackgroundSmsAlertsEnabled(true);
     syncNativeSmsNotificationsEnabled(false);
+    syncNativeActiveExpenseSpaceOwnerUid('uid-123');
+    syncNativeNotificationServiceUrl('https://notify.example.com');
     expect(mockedSetBgAlerts).not.toHaveBeenCalled();
     expect(mockedSetNativeNotifs).not.toHaveBeenCalled();
+    expect(mockedSetActiveSpaceOwnerUid).not.toHaveBeenCalled();
+    expect(mockedSetNotificationServiceUrl).not.toHaveBeenCalled();
   });
 
   it('requests READ_SMS and RECEIVE_SMS together when not already granted', async () => {
@@ -139,5 +151,25 @@ describe('smsReader core wrapper', () => {
     expect(mockedReadNative).toHaveBeenCalledWith(0, 500);
     expect(items).toHaveLength(1);
     expect(items[0]?.address).toBe('HDFCBK');
+  });
+
+  it('normalizes and forwards active space owner uid and notification service url to native prefs', () => {
+    syncNativeActiveExpenseSpaceOwnerUid('  owner-uid-1  ');
+    expect(mockedSetActiveSpaceOwnerUid).toHaveBeenLastCalledWith('owner-uid-1');
+
+    syncNativeActiveExpenseSpaceOwnerUid('   ');
+    expect(mockedSetActiveSpaceOwnerUid).toHaveBeenLastCalledWith(null);
+
+    syncNativeActiveExpenseSpaceOwnerUid(null);
+    expect(mockedSetActiveSpaceOwnerUid).toHaveBeenLastCalledWith(null);
+
+    syncNativeNotificationServiceUrl('  https://notify.example.com///  ');
+    expect(mockedSetNotificationServiceUrl).toHaveBeenLastCalledWith('https://notify.example.com');
+
+    syncNativeNotificationServiceUrl('   ');
+    expect(mockedSetNotificationServiceUrl).toHaveBeenLastCalledWith(null);
+
+    syncNativeNotificationServiceUrl(null);
+    expect(mockedSetNotificationServiceUrl).toHaveBeenLastCalledWith(null);
   });
 });

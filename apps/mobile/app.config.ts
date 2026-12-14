@@ -48,6 +48,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     './plugins/withFirebaseBom',
     '@react-native-firebase/app',
     '@react-native-firebase/auth',
+    '@react-native-firebase/messaging',
     '@react-native-google-signin/google-signin',
   ],
   experiments: {
