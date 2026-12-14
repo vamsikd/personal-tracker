@@ -74,4 +74,78 @@ class SmsCoreParserTest {
       assertEquals("safeSummary mismatch for $id", v.getString("expectedSafeSummary"), parsed.safeSummary)
     }
   }
+
+  @Test
+  fun buildsValidFirestoreSmsDraftDocument() {
+    val parsedThreeDigit = SmsCoreParser.parse(
+      body = "ACCT XX130 debited for Rs 1,250.50 on 10/12/2026; SRI AYYAPPA STORE credited.",
+      receivedAtMs = 1797242400000L,
+      zoneId = ZoneOffset.UTC,
+    )!!
+
+    val doc = SmsCoreParser.buildSmsDraftDocument(
+      parsed = parsedThreeDigit,
+      sender = "   ",
+      receivedAtIso = "2026-12-14T10:00:00Z",
+      createdByUid = "user-uid-123",
+      nowIso = "2026-12-14T10:00:05Z",
+    )
+
+    assertEquals(parsedThreeDigit.smsMessageHash, doc["id"])
+    assertEquals(parsedThreeDigit.smsMessageHash, doc["smsMessageHash"])
+    assertEquals("user-uid-123", doc["createdByUid"])
+    assertEquals("2026-12-14T10:00:05Z", doc["createdAt"])
+    assertEquals("2026-12-14T10:00:05Z", doc["updatedAt"])
+    assertNull(doc["deletedAt"])
+    assertEquals(1, doc["schemaVersion"])
+    assertEquals(125050L, doc["amountPaise"])
+    assertEquals("expense", doc["type"])
+    assertNull(doc["categoryId"])
+    assertNull(doc["categoryName"])
+    assertEquals("SRI AYYAPPA STORE", doc["merchant"])
+    assertEquals("SRI AYYAPPA STORE", doc["rawCounterparty"])
+    assertEquals("2026-12-10", doc["transactionDate"])
+    assertEquals("src_other", doc["paymentSourceId"])
+    assertEquals("Other", doc["paymentSourceName"])
+    assertEquals("other", doc["sourceType"])
+    assertEquals("130", doc["accountSuffix"])
+    assertNull(doc["cardLastFour"])
+    assertEquals("sms_auto", doc["entryMethod"])
+    assertEquals("Bank", doc["sender"])
+    assertEquals(false, doc["manuallyEdited"])
+  }
+
+  @Test
+  fun buildsGenericModuleSpaceNotificationPayload() {
+    val payload = NotificationServiceClient.buildModuleSpacePayload(
+      idempotencyKey = "sms_draft:owner-1:hash-abc",
+      moduleKey = "expenses",
+      eventType = "sms_draft.created",
+      spaceOwnerUid = "owner-1",
+      roles = listOf("owner", "editor"),
+      excludeUid = "sender-2",
+      title = "New transaction to review",
+      body = "New expense ₹450 at SWIGGY to review",
+      deepLink = SmsReaderPreferences.REVIEW_DEEP_LINK,
+    )
+
+    assertEquals("sms_draft:owner-1:hash-abc", payload.getString("idempotencyKey"))
+    assertEquals("expenses", payload.getString("moduleKey"))
+    assertEquals("sms_draft.created", payload.getString("eventType"))
+
+    val target = payload.getJSONObject("target")
+    assertEquals("moduleSpace", target.getString("type"))
+    assertEquals("owner-1", target.getString("spaceOwnerUid"))
+    assertEquals("expenses", target.getString("moduleKey"))
+    assertEquals("sender-2", target.getString("excludeUid"))
+    val roles = target.getJSONArray("roles")
+    assertEquals(2, roles.length())
+    assertEquals("owner", roles.getString(0))
+    assertEquals("editor", roles.getString(1))
+
+    val notification = payload.getJSONObject("notification")
+    assertEquals("New transaction to review", notification.getString("title"))
+    assertEquals("New expense ₹450 at SWIGGY to review", notification.getString("body"))
+    assertEquals(SmsReaderPreferences.REVIEW_DEEP_LINK, notification.getString("deepLink"))
+  }
 }

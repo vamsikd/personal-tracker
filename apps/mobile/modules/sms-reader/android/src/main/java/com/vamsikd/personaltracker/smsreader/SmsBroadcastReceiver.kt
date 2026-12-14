@@ -1,29 +1,22 @@
 package com.vamsikd.personaltracker.smsreader
 
 import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
 import android.provider.Telephony
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
 /**
- * Opt-in Android [BroadcastReceiver] for instant incoming bank SMS detection (BOW-09).
+ * Opt-in Android [BroadcastReceiver] for instant incoming bank SMS detection (BOW-09, BOW-11).
  *
  * - Runs strictly when the user has enabled `Instant` SMS detection and granted SMS permissions.
  * - Filters OTPs and non-financial SMS in-memory without logging or storing raw SMS bodies.
  * - When the app is foregrounded with an active JS listener, dispatches `onBankSmsReceived`
  *   so JS immediately scans and refreshes the shared In Review queue.
- * - When backgrounded or killed, posts a lock-screen-safe local notification (zero raw SMS or
- *   account numbers) with the monochrome `PT` icon that deep-links to Transactions → In Review.
+ * - When backgrounded or killed, delegates to [SmsBackgroundSyncWorker] (if an active space UID
+ *   is cached) to parse and sync directly to Firestore, or falls back to a local review alert.
  */
 class SmsBroadcastReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context?, intent: Intent?) {
@@ -68,106 +61,40 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
       timestampsBySender[sender] = sms.timestampMillis
     }
 
-    var matchedSender: String? = null
-    var matchedDateMs = System.currentTimeMillis()
+    val matchedMessages = mutableListOf<Triple<String, String, Long>>()
     for ((sender, builder) in bodiesBySender) {
-      if (SmsReaderPreferences.looksLikeFinancialTransactionSms(builder.toString())) {
-        matchedSender = sender
-        matchedDateMs = timestampsBySender[sender] ?: System.currentTimeMillis()
-        break
+      val body = builder.toString()
+      if (SmsReaderPreferences.looksLikeFinancialTransactionSms(body)) {
+        val dateMs = timestampsBySender[sender] ?: System.currentTimeMillis()
+        matchedMessages.add(Triple(sender, body, dateMs))
       }
     }
 
-    if (matchedSender == null) {
+    if (matchedMessages.isEmpty()) {
       return
     }
 
-    val handledInForeground = SmsReaderModule.notifyBankSmsReceived(matchedSender, matchedDateMs)
-    if (!handledInForeground) {
-      postBackgroundAlertNotification(context)
-    }
-  }
-
-  private fun postBackgroundAlertNotification(context: Context) {
-    if (!SmsReaderPreferences.isNotificationsEnabled(context)) {
+    val firstMatch = matchedMessages.first()
+    val handledInForeground = SmsReaderModule.notifyBankSmsReceived(firstMatch.first, firstMatch.third)
+    if (handledInForeground) {
       return
     }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      val granted = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.POST_NOTIFICATIONS,
-      ) == PackageManager.PERMISSION_GRANTED
-      if (!granted) {
-        return
+    val hasActiveSpace = SmsReaderPreferences.getActiveExpenseSpaceOwnerUid(context) != null
+    if (hasActiveSpace) {
+      for ((sender, body, dateMs) in matchedMessages) {
+        val normalized = SmsCoreParser.normalizeSmsForHash(body)
+        val smsMessageHash = SmsCoreParser.sha256Hex(normalized)
+        SmsBackgroundSyncWorker.enqueue(
+          context = context,
+          sender = sender,
+          body = body,
+          receivedAtMs = dateMs,
+          smsMessageHash = smsMessageHash,
+        )
       }
-    }
-
-    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-      ?: return
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val channel = NotificationChannel(
-        SmsReaderPreferences.REVIEW_CHANNEL_ID,
-        SmsReaderPreferences.REVIEW_CHANNEL_NAME,
-        NotificationManager.IMPORTANCE_HIGH,
-      )
-      manager.createNotificationChannel(channel)
-    }
-
-    val launchIntent = Intent(
-      Intent.ACTION_VIEW,
-      Uri.parse(SmsReaderPreferences.REVIEW_DEEP_LINK),
-    ).apply {
-      setPackage(context.packageName)
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    }
-
-    val pendingIntentFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     } else {
-      PendingIntent.FLAG_UPDATE_CURRENT
+      SmsLocalNotifier.postReviewNotification(context)
     }
-
-    val pendingIntent = PendingIntent.getActivity(
-      context,
-      SmsReaderPreferences.BACKGROUND_NOTIFICATION_ID,
-      launchIntent,
-      pendingIntentFlags,
-    )
-
-    val iconResId = resolveSmallNotificationIcon(context)
-
-    val notification = NotificationCompat.Builder(context, SmsReaderPreferences.REVIEW_CHANNEL_ID)
-      .setSmallIcon(iconResId)
-      .setColor(SmsReaderPreferences.NOTIFICATION_ACCENT_COLOR)
-      .setContentTitle("New bank transaction detected")
-      .setContentText("Tap to review and approve in Expense Tracker.")
-      .setPriority(NotificationCompat.PRIORITY_HIGH)
-      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-      .setAutoCancel(true)
-      .setContentIntent(pendingIntent)
-      .build()
-
-    try {
-      NotificationManagerCompat.from(context).notify(
-        SmsReaderPreferences.BACKGROUND_NOTIFICATION_ID,
-        notification,
-      )
-    } catch (_: SecurityException) {
-      // Ignore if notification permission was revoked concurrently.
-    }
-  }
-
-  private fun resolveSmallNotificationIcon(context: Context): Int {
-    val expoIcon = context.resources.getIdentifier(
-      "notification_icon",
-      "drawable",
-      context.packageName,
-    )
-    if (expoIcon != 0) {
-      return expoIcon
-    }
-    return context.applicationInfo.icon
   }
 }

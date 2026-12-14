@@ -33,7 +33,7 @@ data class ParsedSmsCore(
  * transfer pairing run automatically in TS `reconcileSmsDraft()` when the app opens.
  */
 internal object SmsCoreParser {
-  private const val MAX_SOURCE_SMS_CHARS = 600
+  internal const val MAX_SOURCE_SMS_CHARS = 600
   private const val MAX_COUNTERPARTY_CHARS = 60
 
   private val WHITESPACE_REGEX = Regex("""\s+""")
@@ -403,6 +403,52 @@ internal object SmsCoreParser {
       rawCounterparty = rawCounterparty,
       sourceSms = trimmed.take(MAX_SOURCE_SMS_CHARS),
       safeSummary = formatSafeSummary(type, amountPaise, rawCounterparty),
+    )
+  }
+
+  /**
+   * Builds a Firestore-compatible `SmsDraft` map matching `validBaseEntityCreate` and
+   * `validSmsDraftFields` in `apps/mobile/firestore.rules`.
+   */
+  fun buildSmsDraftDocument(
+    parsed: ParsedSmsCore,
+    sender: String,
+    receivedAtIso: String,
+    createdByUid: String,
+    nowIso: String,
+  ): Map<String, Any?> {
+    val safeSender = sender.trim().take(64).ifEmpty { "Bank" }
+    return mapOf(
+      "id" to parsed.smsMessageHash,
+      "createdByUid" to createdByUid,
+      "createdAt" to nowIso,
+      "updatedAt" to nowIso,
+      "deletedAt" to null,
+      "schemaVersion" to 1,
+      "amountPaise" to parsed.amountPaise,
+      "type" to parsed.type,
+      "categoryId" to null,
+      "categoryName" to null,
+      "subcategory" to null,
+      "merchant" to parsed.rawCounterparty,
+      "notes" to parsed.rawCounterparty,
+      "description" to null,
+      "transactionDate" to parsed.transactionDate,
+      "transactionAt" to parsed.transactionAt,
+      "paymentSourceId" to "src_other",
+      "paymentSourceName" to "Other",
+      "sourceType" to "other",
+      "cardLastFour" to parsed.cardLastFour,
+      "entryMethod" to "sms_auto",
+      "smsMessageHash" to parsed.smsMessageHash,
+      "sourceSms" to parsed.sourceSms,
+      "sender" to safeSender,
+      "receivedAt" to receivedAtIso,
+      "rawCounterparty" to parsed.rawCounterparty,
+      "accountSuffix" to parsed.accountSuffix,
+      "transferDirection" to parsed.transferDirection,
+      "transferDirectionLabel" to null,
+      "manuallyEdited" to false,
     )
   }
 
