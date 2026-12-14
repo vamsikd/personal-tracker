@@ -21,29 +21,6 @@ internal object SmsReaderPreferences {
   const val REVIEW_DEEP_LINK = "personaltracker://transactions?tab=review"
   const val BACKGROUND_NOTIFICATION_ID = 4901
 
-  private val OTP_BLOCKLIST = listOf(
-    "otp",
-    "one time password",
-    "one-time password",
-    "verification code",
-    "security code",
-    "login code",
-    "auth code",
-    "do not share",
-    "never share",
-    "cvv",
-  )
-
-  private val CURRENCY_AMOUNT_REGEX = Regex(
-    """(?:₹|\brs\.?|\binr\b)\s*\d[\d,]*(?:\.\d{1,2})?""",
-    RegexOption.IGNORE_CASE,
-  )
-
-  private val TRANSACTION_CUE_REGEX = Regex(
-    """\b(?:debited|credited|spent|paid|withdrawn|sent|received|transfer|transferred|upi|imps|neft|rtgs|purchase|purchased|txn|transaction|a/c|acct|card|vpa|pos|emi|autopay|mandate|refund)\b""",
-    RegexOption.IGNORE_CASE,
-  )
-
   fun isBackgroundAlertsEnabled(context: Context): Boolean {
     return context.applicationContext
       .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -115,19 +92,6 @@ internal object SmsReaderPreferences {
   }
 
   fun looksLikeFinancialTransactionSms(body: String): Boolean {
-    val trimmed = body.trim()
-    if (trimmed.length < 12) {
-      return false
-    }
-
-    val lower = trimmed.lowercase()
-    for (blocked in OTP_BLOCKLIST) {
-      if (lower.contains(blocked)) {
-        return false
-      }
-    }
-
-    return CURRENCY_AMOUNT_REGEX.containsMatchIn(trimmed) &&
-      TRANSACTION_CUE_REGEX.containsMatchIn(trimmed)
+    return SmsCoreParser.isTransactionalSms(body) && SmsCoreParser.parseAmountPaise(body) != null
   }
 }
