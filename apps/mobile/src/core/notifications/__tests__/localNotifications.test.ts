@@ -13,6 +13,7 @@ import {
   REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
   sendLocalNotification,
   setNotificationsEnabled,
+  subscribeToLocalNotificationTaps,
 } from '../localNotifications';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -39,6 +40,7 @@ jest.mock('expo-notifications', () => ({
   getPermissionsAsync: jest.fn(),
   requestPermissionsAsync: jest.fn(),
   scheduleNotificationAsync: jest.fn(),
+  addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
 }));
 
 const mockedGetPerms = jest.mocked(Notifications.getPermissionsAsync);
@@ -176,5 +178,35 @@ describe('localNotifications core wrapper', () => {
       },
       trigger: null,
     });
+  });
+
+  it('invokes deepLink callback when a local notification banner is tapped', () => {
+    let responseListener:
+      | ((res: { notification: { request: { content: { data?: Record<string, unknown> } } } }) => void)
+      | undefined;
+    const remove = jest.fn();
+    jest
+      .mocked(Notifications.addNotificationResponseReceivedListener)
+      .mockImplementation((cb) => {
+        responseListener = cb as typeof responseListener;
+        return { remove } as unknown as Notifications.EventSubscription;
+      });
+
+    const onDeepLink = jest.fn();
+    const unsub = subscribeToLocalNotificationTaps(onDeepLink);
+
+    responseListener?.({
+      notification: {
+        request: {
+          content: {
+            data: { deepLink: 'personaltracker://transactions?tab=review' },
+          },
+        },
+      },
+    });
+
+    expect(onDeepLink).toHaveBeenCalledWith('personaltracker://transactions?tab=review');
+    unsub();
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,4 +1,13 @@
 export {
+  extractDeepLinkFromRemoteMessage,
+  getOrCreateFcmDeviceId,
+  type NotificationDeepLinkRoute,
+  registerAndWatchFcmToken,
+  resolveNotificationDeepLink,
+  subscribeToFcmNotifications,
+  unregisterFcmDeviceToken,
+} from './fcmTokens';
+export {
   configureLocalNotifications,
   DEFAULT_NOTIFICATION_CHANNEL_ID,
   ensureNotificationPermissionIfUndetermined,
@@ -9,6 +18,7 @@ export {
   REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
   sendLocalNotification,
   setNotificationsEnabled,
+  subscribeToLocalNotificationTaps,
 } from './localNotifications';
 export {
   appendDismissedNotificationIds,
@@ -19,3 +29,9 @@ export {
   loadDismissedNotificationIds,
   saveDismissedNotificationIds,
 } from './notificationCenter';
+export {
+  buildSmsDraftNotificationPayload,
+  dispatchSmsDraftNotificationBestEffort,
+  formatSafeSmsDraftSummary,
+  type ModuleSpaceNotificationPayload,
+} from './notificationDispatcher';

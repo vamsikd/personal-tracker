@@ -29,7 +29,11 @@ public sealed class FirebaseFcmSender(FirebaseMessagingFactory messagingFactory)
         {
             var multicast = new MulticastMessage
             {
-                Fids = batch.Select(t => t.Token).ToList(),
+                // Standard FCM registration tokens from @react-native-firebase/messaging getToken()
+                // must be sent via Tokens (Fids targets Firebase Installation IDs only when FID opt-in is enabled).
+#pragma warning disable CS0618
+                Tokens = batch.Select(t => t.Token).ToList(),
+#pragma warning restore CS0618
                 Notification = new Notification
                 {
                     Title = message.Title,

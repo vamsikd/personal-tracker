@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  addNotificationResponseReceivedListener,
   AndroidImportance,
   getPermissionsAsync,
   PermissionStatus,
@@ -157,6 +158,20 @@ export async function sendLocalNotification(params: {
     },
     trigger: null,
   });
+}
+
+export function subscribeToLocalNotificationTaps(
+  onDeepLink: (deepLink: string) => void,
+): () => void {
+  const subscription = addNotificationResponseReceivedListener((response) => {
+    const deepLink = response.notification.request.content.data?.deepLink;
+    if (typeof deepLink === 'string' && deepLink.trim().length > 0) {
+      onDeepLink(deepLink.trim());
+    }
+  });
+  return () => {
+    subscription.remove();
+  };
 }
 
 export function resetNotificationConfigurationForTests(): void {
