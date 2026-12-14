@@ -712,6 +712,45 @@ service cloud.firestore {
         );
     }
 
+    function validDeviceTokenFields(deviceId) {
+      return request.resource.data.keys().hasAll(['token', 'platform', 'updatedAt'])
+        && request.resource.data.keys().hasOnly([
+          'token',
+          'platform',
+          'updatedAt',
+          'deviceId',
+          'createdAt',
+          'appVersion'
+        ])
+        && request.resource.data.token is string
+        && request.resource.data.token.size() >= 10
+        && request.resource.data.token.size() <= 4096
+        && request.resource.data.platform in ['android', 'ios', 'web']
+        && request.resource.data.updatedAt is string
+        && request.resource.data.updatedAt.size() >= 10
+        && request.resource.data.updatedAt.size() <= 40
+        && (
+          !('deviceId' in request.resource.data)
+          || request.resource.data.deviceId == deviceId
+        )
+        && (
+          !('createdAt' in request.resource.data)
+          || (
+            request.resource.data.createdAt is string
+            && request.resource.data.createdAt.size() >= 10
+            && request.resource.data.createdAt.size() <= 40
+          )
+        )
+        && (
+          !('appVersion' in request.resource.data)
+          || request.resource.data.appVersion == null
+          || (
+            request.resource.data.appVersion is string
+            && request.resource.data.appVersion.size() <= 32
+          )
+        );
+    }
+
     // Super-Admin one-time app onboarding allowlist (auto-deleted atomically on first sign-in)
     match /invites/{emailLower} {
       allow read, write: if isOwner();
@@ -854,6 +893,20 @@ service cloud.firestore {
           && validSmsDraftFields(docId);
         allow delete: if hasModuleWrite(targetOwnerUid, 'expenses');
       }
+
+      // Per-user FCM device registration tokens (BOW-12, ADR-0007):
+      // Strict self-only CRUD for active members; deleted on sign-out.
+      match /deviceTokens/{deviceId} {
+        allow read, delete: if isTenantOwner(targetOwnerUid);
+        allow create, update: if isTenantOwner(targetOwnerUid)
+          && validDeviceTokenFields(deviceId);
+      }
+    }
+
+    // Generic notification outbox queue (BOW-12, ADR-0007):
+    // 100% server-only (Firebase Admin SDK in notification-service); all client access denied.
+    match /notificationQueue/{notificationId} {
+      allow read, write: if false;
     }
 
     // Default deny everything else

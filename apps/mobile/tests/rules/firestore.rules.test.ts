@@ -961,4 +961,219 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
       ),
     );
   });
+
+  it('enforces BOW-12 self-only deviceTokens CRUD and server-only notificationQueue', async () => {
+    const ownerDb = authedDb(OWNER_UID, OWNER_EMAIL);
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', ALICE_UID), makeMember(ALICE_UID, ALICE_EMAIL)));
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', BOB_UID), makeMember(BOB_UID, BOB_EMAIL)));
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'members', REVOKED_UID), makeMember(REVOKED_UID, REVOKED_EMAIL, 'revoked')),
+    );
+
+    const aliceDb = authedDb(ALICE_UID, ALICE_EMAIL);
+    const bobDb = authedDb(BOB_UID, BOB_EMAIL);
+    const revokedDb = authedDb(REVOKED_UID, REVOKED_EMAIL);
+    const uninvitedDb = authedDb(UNINVITED_UID, UNINVITED_EMAIL);
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    // Grant Bob 'editor' on Alice's expenses space & seed a revoked token + server notificationQueue doc
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', ALICE_UID, 'moduleGrants', BOB_UID), {
+        granteeUid: BOB_UID,
+        email: BOB_EMAIL,
+        modules: { expenses: 'editor' },
+        grantedByUid: ALICE_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      await setDoc(doc(db, 'users', REVOKED_UID, 'deviceTokens', 'dev-revoked-1'), {
+        token: 'fcm-revoked-token-123456',
+        platform: 'android',
+        updatedAt: NOW,
+      });
+      await setDoc(doc(db, 'notificationQueue', 'notif-1'), {
+        status: 'pending',
+        moduleKey: 'expenses',
+        eventType: 'sms_draft_created',
+        createdAt: NOW,
+      });
+    });
+
+    // 1. Self-CRUD (Owner & Active Member) — minimal and full optional payloads
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'deviceTokens', 'dev-owner-1'), {
+        token: 'fcm-owner-token-123456',
+        platform: 'android',
+        updatedAt: NOW,
+      }),
+    );
+    await assertSucceeds(getDoc(doc(ownerDb, 'users', OWNER_UID, 'deviceTokens', 'dev-owner-1')));
+    await assertSucceeds(getDocs(collection(ownerDb, 'users', OWNER_UID, 'deviceTokens')));
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'users', OWNER_UID, 'deviceTokens', 'dev-owner-1'), {
+        token: 'fcm-owner-token-refreshed-123456',
+        updatedAt: '2026-12-14T11:00:00.000Z',
+      }),
+    );
+
+    await assertSucceeds(
+      setDoc(doc(aliceDb, 'users', ALICE_UID, 'deviceTokens', 'dev-alice-1'), {
+        deviceId: 'dev-alice-1',
+        token: 'fcm-alice-token-123456',
+        platform: 'android',
+        createdAt: NOW,
+        updatedAt: NOW,
+        appVersion: '0.2.0',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(aliceDb, 'users', ALICE_UID, 'deviceTokens', 'dev-alice-2'), {
+        token: 'fcm-alice-token-2-123456',
+        platform: 'ios',
+        updatedAt: NOW,
+      }),
+    );
+    await assertSucceeds(getDoc(doc(aliceDb, 'users', ALICE_UID, 'deviceTokens', 'dev-alice-1')));
+    await assertSucceeds(getDocs(collection(aliceDb, 'users', ALICE_UID, 'deviceTokens')));
+    await assertSucceeds(
+      updateDoc(doc(aliceDb, 'users', ALICE_UID, 'deviceTokens', 'dev-alice-1'), {
+        token: 'fcm-alice-token-refreshed-123456',
+        updatedAt: '2026-12-14T11:05:00.000Z',
+      }),
+    );
+    await assertSucceeds(deleteDoc(doc(aliceDb, 'users', ALICE_UID, 'deviceTokens', 'dev-alice-1')));
+    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', OWNER_UID, 'deviceTokens', 'dev-owner-1')));
+
+    // Re-create owner token so cross-user read/update/delete tests target an existing doc too
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'deviceTokens', 'dev-owner-2'), {
+        token: 'fcm-owner-token-2-123456',
+        platform: 'android',
+        updatedAt: NOW,
+      }),
+    );
+
+    // 2. Cross-user deny (including space editor Bob and Super-Admin on Alice's tokens)
+    for (const otherDb of [bobDb, ownerDb]) {
+      await assertFails(getDoc(doc(otherDb, 'users', ALICE_UID, 'deviceTokens', 'dev-alice-2')));
+      await assertFails(getDocs(collection(otherDb, 'users', ALICE_UID, 'deviceTokens')));
+      await assertFails(
+        setDoc(doc(otherDb, 'users', ALICE_UID, 'deviceTokens', 'dev-cross'), {
+          token: 'fcm-cross-token-123456',
+          platform: 'android',
+          updatedAt: NOW,
+        }),
+      );
+      await assertFails(
+        updateDoc(doc(otherDb, 'users', ALICE_UID, 'deviceTokens', 'dev-alice-2'), {
+          token: 'fcm-cross-updated-123456',
+          updatedAt: NOW,
+        }),
+      );
+      await assertFails(deleteDoc(doc(otherDb, 'users', ALICE_UID, 'deviceTokens', 'dev-alice-2')));
+    }
+
+    await assertFails(getDoc(doc(aliceDb, 'users', OWNER_UID, 'deviceTokens', 'dev-owner-2')));
+    await assertFails(getDocs(collection(aliceDb, 'users', OWNER_UID, 'deviceTokens')));
+    await assertFails(
+      setDoc(doc(aliceDb, 'users', OWNER_UID, 'deviceTokens', 'dev-cross'), {
+        token: 'fcm-cross-token-123456',
+        platform: 'android',
+        updatedAt: NOW,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(aliceDb, 'users', OWNER_UID, 'deviceTokens', 'dev-owner-2'), {
+        token: 'fcm-cross-updated-123456',
+        updatedAt: NOW,
+      }),
+    );
+    await assertFails(deleteDoc(doc(aliceDb, 'users', OWNER_UID, 'deviceTokens', 'dev-owner-2')));
+
+    // 3. Uninvited, revoked & unauthenticated deny
+    await assertFails(getDoc(doc(uninvitedDb, 'users', UNINVITED_UID, 'deviceTokens', 'dev-1')));
+    await assertFails(
+      setDoc(doc(uninvitedDb, 'users', UNINVITED_UID, 'deviceTokens', 'dev-1'), {
+        token: 'fcm-stranger-token-123456',
+        platform: 'android',
+        updatedAt: NOW,
+      }),
+    );
+
+    await assertFails(getDoc(doc(revokedDb, 'users', REVOKED_UID, 'deviceTokens', 'dev-revoked-1')));
+    await assertFails(
+      setDoc(doc(revokedDb, 'users', REVOKED_UID, 'deviceTokens', 'dev-revoked-2'), {
+        token: 'fcm-revoked-token-2-123456',
+        platform: 'android',
+        updatedAt: NOW,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(revokedDb, 'users', REVOKED_UID, 'deviceTokens', 'dev-revoked-1'), {
+        token: 'fcm-revoked-token-new-123456',
+        updatedAt: NOW,
+      }),
+    );
+    await assertFails(deleteDoc(doc(revokedDb, 'users', REVOKED_UID, 'deviceTokens', 'dev-revoked-1')));
+
+    await assertFails(getDoc(doc(anonDb, 'users', ALICE_UID, 'deviceTokens', 'dev-alice-2')));
+    await assertFails(
+      setDoc(doc(anonDb, 'users', ALICE_UID, 'deviceTokens', 'dev-anon'), {
+        token: 'fcm-anon-token-123456',
+        platform: 'android',
+        updatedAt: NOW,
+      }),
+    );
+
+    // 4. Invalid schema deny
+    const badPayloads: Record<string, unknown>[] = [
+      { platform: 'android', updatedAt: NOW }, // missing token
+      { token: 'fcm-valid-token-123456', updatedAt: NOW }, // missing platform
+      { token: 'fcm-valid-token-123456', platform: 'android' }, // missing updatedAt
+      { token: '', platform: 'android', updatedAt: NOW }, // empty token
+      { token: 'short', platform: 'android', updatedAt: NOW }, // too-short token
+      { token: 1234567890, platform: 'android', updatedAt: NOW }, // non-string token
+      { token: 'fcm-valid-token-123456', platform: 'windows', updatedAt: NOW }, // invalid platform
+      { token: 'fcm-valid-token-123456', platform: 'android', updatedAt: 'bad' }, // invalid updatedAt
+      { token: 'fcm-valid-token-123456', platform: 'android', updatedAt: 1700000000 }, // non-string updatedAt
+      {
+        deviceId: 'other-dev',
+        token: 'fcm-valid-token-123456',
+        platform: 'android',
+        updatedAt: NOW,
+      }, // mismatched deviceId
+      {
+        token: 'fcm-valid-token-123456',
+        platform: 'android',
+        updatedAt: NOW,
+        email: ALICE_EMAIL,
+      }, // unexpected extra field
+    ];
+    for (let i = 0; i < badPayloads.length; i++) {
+      await assertFails(
+        setDoc(doc(aliceDb, 'users', ALICE_UID, 'deviceTokens', 'dev-1'), badPayloads[i]),
+      );
+    }
+
+    // 5. Server-only /notificationQueue/{notificationId} deny for all clients
+    for (const clientDb of [ownerDb, aliceDb, uninvitedDb, anonDb]) {
+      await assertFails(getDoc(doc(clientDb, 'notificationQueue', 'notif-1')));
+      await assertFails(getDocs(collection(clientDb, 'notificationQueue')));
+      await assertFails(
+        setDoc(doc(clientDb, 'notificationQueue', 'notif-new'), {
+          status: 'pending',
+          moduleKey: 'expenses',
+          eventType: 'sms_draft_created',
+          createdAt: NOW,
+        }),
+      );
+      await assertFails(
+        updateDoc(doc(clientDb, 'notificationQueue', 'notif-1'), {
+          status: 'sent',
+        }),
+      );
+      await assertFails(deleteDoc(doc(clientDb, 'notificationQueue', 'notif-1')));
+    }
+  });
 });
