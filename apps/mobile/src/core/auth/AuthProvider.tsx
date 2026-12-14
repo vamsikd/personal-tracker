@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
+import { syncNativeActiveExpenseSpaceOwnerUid } from '@/core/sms';
+
 import { type AuthUser, authService } from './authService';
 
 interface AuthContextValue {
@@ -43,6 +45,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     setAuthError(null);
+    syncNativeActiveExpenseSpaceOwnerUid(null);
     try {
       await authService.signOut();
     } catch (error) {

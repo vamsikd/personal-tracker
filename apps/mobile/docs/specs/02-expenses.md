@@ -2,9 +2,9 @@
 
 - **Scope:** apps/mobile
 - **BoW:** [02-expenses.md](../bow/02-expenses.md)
-- **Related ADRs:** [ADR-0001](../../../../docs/adr/0001-phased-zero-cost-architecture.md), [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0004](../../../../docs/adr/0004-decoupled-invites-and-peer-module-sharing.md), [ADR-0005](../../../../docs/adr/0005-on-device-sms-module-and-native-capabilities.md), [ADR-0006](../../../../docs/adr/0006-shared-firestore-sms-review-queue.md)
+- **Related ADRs:** [ADR-0001](../../../../docs/adr/0001-phased-zero-cost-architecture.md), [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0004](../../../../docs/adr/0004-decoupled-invites-and-peer-module-sharing.md), [ADR-0005](../../../../docs/adr/0005-on-device-sms-module-and-native-capabilities.md), [ADR-0006](../../../../docs/adr/0006-shared-firestore-sms-review-queue.md), [ADR-0007](../../../../docs/adr/0007-background-sms-sync-and-generic-notification-service.md)
 - **Status:** Approved
-- **Last Updated:** 2026-12-07
+- **Last Updated:** 2026-12-14
 
 ## Problem & Goal
 
@@ -31,7 +31,7 @@ Logging personal and family daily expenses across UPI, credit cards, debit cards
   - **Payment Sources:** Built-in `Cash`, `Planned`, `Other` + user-configured **Credit Cards** and **Bank Accounts** (friendly name, inline Bank dropdown: `HDFC Bank`, `ICICI Bank`, `SBI`, `IDBI Bank`, `Other`; optional last-4 digits + comma-separated `smsMatchPatterns` for 3-digit masked accounts like `XX130`; active/inactive; never full card number/CVV/PIN).
   - **Budgets & Limits:** Overall monthly budget, per-category monthly limits, and configurable warning threshold % (default `80%` warning / `100%` exceeded), plus local budget-threshold notification alerts.
   - **Merchant Aliases (`/expenses/aliases`):** Standalone screen to create, edit, and delete learned shorthand/SMS-counterparty → canonical merchant & category mappings.
-  - **SMS Detection (`/expenses/sms-settings`):** Device-local scan mode (`Off` | `Manual` | `On App Open`), explicit privacy disclosure before Android `READ_SMS` prompt, available to Owner, Editor, and opt-in Viewer.
+  - **SMS Detection (`/expenses/sms-settings`):** Device-local scan mode (`Off` | `Manual` | `On Open` | `Instant`), explicit privacy disclosure before Android `READ_SMS`/`RECEIVE_SMS` prompts, available to Owner, Editor, and opt-in Viewer. In `Instant` mode, a single Kotlin `WorkManager` worker (`SmsBackgroundSyncWorker`) parses transactional SMS locally and syncs drafts directly to `users/{spaceOwnerUid}/smsDrafts/{smsMessageHash}` even when the app is closed (`BOW-11`, `ADR-0007`).
 - **Composable 7-Stage On-Device SMS Parser, 3-Tier Transfer Detection & Shared Review Queue (`ADR-0006`):**
   - Modular pure-TS pipeline (`domain/sms/`: `filter`, `amount`, `direction`, `date`, `paymentSource`, `counterparty`, `category`, `transferDetector`) filtering OTPs/promos/boilerplate locally and parsing HDFC/ICICI/SBI/IDBI UPI, card, NEFT, IMPS, and `IB FUNDS TRANSFER` formats.
   - **3-Tier Transfer Detection:** (1) Single-SMS CC bill payments & two-source cross-account detection (`From → To`), (2) 24-hour cross-SMS batch pairing across two configured Payment Sources (keeping both muted transfer cards with `From → To` direction on Line 2), and (3) learned Merchant Aliases mapped to `Transfer`.

@@ -265,7 +265,7 @@ export function SmsSettingsScreen() {
                 />
                 <Text variant="caption">
                   {activeScanMode === 'instant'
-                    ? 'Detects incoming bank SMS in real time and alerts you immediately.'
+                    ? 'Syncs incoming bank SMS directly to your shared In Review queue in the background and alerts you immediately—even when the app is closed.'
                     : activeScanMode === 'on_open'
                       ? 'Checks recent bank SMS locally when you open Expense Tracker.'
                       : 'Only scans when you tap Scan Inbox Now.'}
