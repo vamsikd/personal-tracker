@@ -47,3 +47,25 @@ jobs:
         run: |
           npm install -g firebase-tools
           pnpm --filter mobile test:rules
+
+  verify-notification-service:
+    name: Verify Notification Service (.NET 10)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore .NET dependencies
+        run: dotnet restore apps/services/notification-service/NotificationService.sln
+
+      - name: Build Notification Service (Release)
+        run: dotnet build apps/services/notification-service/NotificationService.sln --configuration Release --no-restore
+
+      - name: Run Notification Service tests
+        run: dotnet test apps/services/notification-service/NotificationService.sln --configuration Release --no-build --verbosity normal
