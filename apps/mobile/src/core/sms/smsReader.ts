@@ -10,8 +10,10 @@ import {
   isSmsReaderNativeAvailable,
   type RawSmsMessage,
   readNativeSmsInboxSince,
+  setNativeActiveExpenseSpaceOwnerUid,
   setNativeBackgroundSmsAlertsEnabled,
   setNativeNotificationsEnabled,
+  setNativeNotificationServiceUrl,
 } from '../../../modules/sms-reader';
 
 export type { IncomingBankSmsEvent, RawSmsMessage };
@@ -114,6 +116,22 @@ export function syncNativeSmsNotificationsEnabled(enabled: boolean): void {
     return;
   }
   setNativeNotificationsEnabled(enabled);
+}
+
+export function syncNativeActiveExpenseSpaceOwnerUid(ownerUid: string | null): void {
+  if (!isSmsIngestionSupported()) {
+    return;
+  }
+  const trimmed = ownerUid?.trim() ?? '';
+  setNativeActiveExpenseSpaceOwnerUid(trimmed.length > 0 ? trimmed : null);
+}
+
+export function syncNativeNotificationServiceUrl(url: string | null): void {
+  if (!isSmsIngestionSupported()) {
+    return;
+  }
+  const normalized = (url?.trim() ?? '').replace(/\/+$/, '');
+  setNativeNotificationServiceUrl(normalized.length > 0 ? normalized : null);
 }
 
 export function subscribeToIncomingBankSms(

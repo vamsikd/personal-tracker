@@ -78,6 +78,22 @@ class SmsReaderModule : Module() {
       SmsReaderPreferences.setNotificationsEnabled(context, enabled)
     }
 
+    Function("getActiveExpenseSpaceOwnerUid") {
+      SmsReaderPreferences.getActiveExpenseSpaceOwnerUid(context)
+    }
+
+    Function("setActiveExpenseSpaceOwnerUid") { ownerUid: String? ->
+      SmsReaderPreferences.setActiveExpenseSpaceOwnerUid(context, ownerUid)
+    }
+
+    Function("getNotificationServiceUrl") {
+      SmsReaderPreferences.getNotificationServiceUrl(context)
+    }
+
+    Function("setNotificationServiceUrl") { url: String? ->
+      SmsReaderPreferences.setNotificationServiceUrl(context, url)
+    }
+
     AsyncFunction("readInboxSinceAsync") { sinceMs: Double, limit: Int ->
       val granted = ContextCompat.checkSelfPermission(
         context,

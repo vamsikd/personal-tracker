@@ -18,6 +18,10 @@ interface SmsReaderNativeModule {
   isBackgroundSmsAlertsEnabled?: () => boolean;
   setBackgroundSmsAlertsEnabled?: (enabled: boolean) => void;
   setNativeNotificationsEnabled?: (enabled: boolean) => void;
+  getActiveExpenseSpaceOwnerUid?: () => string | null;
+  setActiveExpenseSpaceOwnerUid?: (ownerUid: string | null) => void;
+  getNotificationServiceUrl?: () => string | null;
+  setNotificationServiceUrl?: (url: string | null) => void;
   addListener?: (
     eventName: 'onBankSmsReceived',
     listener: (event: IncomingBankSmsEvent) => void,
@@ -64,6 +68,34 @@ export function setNativeNotificationsEnabled(enabled: boolean): void {
     return;
   }
   nativeModule.setNativeNotificationsEnabled(enabled);
+}
+
+export function getNativeActiveExpenseSpaceOwnerUid(): string | null {
+  if (!nativeModule || typeof nativeModule.getActiveExpenseSpaceOwnerUid !== 'function') {
+    return null;
+  }
+  return nativeModule.getActiveExpenseSpaceOwnerUid();
+}
+
+export function setNativeActiveExpenseSpaceOwnerUid(ownerUid: string | null): void {
+  if (!nativeModule || typeof nativeModule.setActiveExpenseSpaceOwnerUid !== 'function') {
+    return;
+  }
+  nativeModule.setActiveExpenseSpaceOwnerUid(ownerUid);
+}
+
+export function getNativeNotificationServiceUrl(): string | null {
+  if (!nativeModule || typeof nativeModule.getNotificationServiceUrl !== 'function') {
+    return null;
+  }
+  return nativeModule.getNotificationServiceUrl();
+}
+
+export function setNativeNotificationServiceUrl(url: string | null): void {
+  if (!nativeModule || typeof nativeModule.setNotificationServiceUrl !== 'function') {
+    return;
+  }
+  nativeModule.setNotificationServiceUrl(url);
 }
 
 export function addNativeBankSmsReceivedListener(
