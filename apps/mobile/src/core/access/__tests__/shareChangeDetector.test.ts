@@ -1,4 +1,8 @@
-import { detectShareChanges, resolveModuleAccess } from '../shareChangeDetector';
+import {
+  detectShareChanges,
+  resolveModuleAccess,
+  resolveNativeSmsSpaceOwnerUid,
+} from '../shareChangeDetector';
 import type { MemberDoc } from '../types';
 
 describe('detectShareChanges', () => {
@@ -194,5 +198,94 @@ describe('resolveModuleAccess (ADR-0004 decoupled personal-by-default & peer sha
       spaceOwnerUid: 'member-1',
       isSharedSpace: false,
     });
+  });
+});
+
+describe('resolveNativeSmsSpaceOwnerUid (BOW-11 background sync)', () => {
+  it('preserves cached native pref while auth is initializing or access is loading/error', () => {
+    expect(
+      resolveNativeSmsSpaceOwnerUid({
+        isInitializing: true,
+        hasUser: false,
+        status: 'loading',
+        expenseAccess: { permission: 'none', spaceOwnerUid: '', isSharedSpace: false },
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveNativeSmsSpaceOwnerUid({
+        isInitializing: false,
+        hasUser: true,
+        status: 'loading',
+        expenseAccess: { permission: 'none', spaceOwnerUid: 'u1', isSharedSpace: false },
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveNativeSmsSpaceOwnerUid({
+        isInitializing: false,
+        hasUser: true,
+        status: 'error',
+        expenseAccess: { permission: 'none', spaceOwnerUid: 'u1', isSharedSpace: false },
+      }),
+    ).toBeUndefined();
+  });
+
+  it('clears cached native pref when signed out, revoked, not-onboarded, or lacking access', () => {
+    expect(
+      resolveNativeSmsSpaceOwnerUid({
+        isInitializing: false,
+        hasUser: false,
+        status: 'loading',
+        expenseAccess: { permission: 'none', spaceOwnerUid: '', isSharedSpace: false },
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveNativeSmsSpaceOwnerUid({
+        isInitializing: false,
+        hasUser: true,
+        status: 'revoked',
+        expenseAccess: { permission: 'none', spaceOwnerUid: 'u1', isSharedSpace: false },
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveNativeSmsSpaceOwnerUid({
+        isInitializing: false,
+        hasUser: true,
+        status: 'not-onboarded',
+        expenseAccess: { permission: 'none', spaceOwnerUid: 'u1', isSharedSpace: false },
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveNativeSmsSpaceOwnerUid({
+        isInitializing: false,
+        hasUser: true,
+        status: 'active',
+        expenseAccess: { permission: 'none', spaceOwnerUid: 'u1', isSharedSpace: false },
+      }),
+    ).toBeNull();
+  });
+
+  it('returns active spaceOwnerUid for owner, editor, and opt-in viewer', () => {
+    expect(
+      resolveNativeSmsSpaceOwnerUid({
+        isInitializing: false,
+        hasUser: true,
+        status: 'active',
+        expenseAccess: { permission: 'owner', spaceOwnerUid: 'owner-1', isSharedSpace: false },
+      }),
+    ).toBe('owner-1');
+
+    expect(
+      resolveNativeSmsSpaceOwnerUid({
+        isInitializing: false,
+        hasUser: true,
+        status: 'active',
+        expenseAccess: { permission: 'viewer', spaceOwnerUid: 'shared-owner-2', isSharedSpace: true },
+      }),
+    ).toBe('shared-owner-2');
   });
 });

@@ -1,4 +1,5 @@
 import {
+  type AccessStatus,
   KNOWN_MODULES,
   type MemberDoc,
   type ModuleKey,
@@ -121,4 +122,37 @@ export function resolveModuleAccess(params: {
     spaceOwnerUid: callerUid,
     isSharedSpace: false,
   };
+}
+
+/**
+ * Resolves what `activeExpenseSpaceOwnerUid` should be synced to native Android prefs
+ * for background SMS WorkManager sync (BOW-11):
+ * - Returns `undefined` while initializing or transiently offline (`loading`/`error`) so existing
+ *   cached prefs are preserved across cold starts.
+ * - Returns `null` when signed out, unboarded, revoked, or lacking Expenses access.
+ * - Returns `spaceOwnerUid` when active with `owner`, `editor`, or `viewer` access.
+ */
+export function resolveNativeSmsSpaceOwnerUid(params: {
+  isInitializing: boolean;
+  hasUser: boolean;
+  status: AccessStatus;
+  expenseAccess: ResolvedModuleAccess;
+}): string | null | undefined {
+  if (params.isInitializing) {
+    return undefined;
+  }
+  if (!params.hasUser || params.status === 'revoked' || params.status === 'not-onboarded') {
+    return null;
+  }
+  if (params.status !== 'active') {
+    return undefined;
+  }
+  const { permission, spaceOwnerUid } = params.expenseAccess;
+  if (
+    (permission === 'owner' || permission === 'editor' || permission === 'viewer') &&
+    spaceOwnerUid
+  ) {
+    return spaceOwnerUid;
+  }
+  return null;
 }

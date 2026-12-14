@@ -17,9 +17,14 @@ import {
   DEFAULT_NOTIFICATION_CHANNEL_ID,
   sendLocalNotification,
 } from '@/core/notifications';
+import { syncNativeActiveExpenseSpaceOwnerUid } from '@/core/sms';
 
 import { inviteRepository } from './inviteRepository';
-import { detectShareChanges, resolveModuleAccess } from './shareChangeDetector';
+import {
+  detectShareChanges,
+  resolveModuleAccess,
+  resolveNativeSmsSpaceOwnerUid,
+} from './shareChangeDetector';
 import { sharingRepository } from './sharingRepository';
 import {
   type AccessStatus,
@@ -373,6 +378,18 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     },
     [effectiveMember, effectiveOutgoingShares, isOwner, user?.uid],
   );
+
+  useEffect(() => {
+    const nextOwnerUid = resolveNativeSmsSpaceOwnerUid({
+      isInitializing,
+      hasUser: Boolean(user),
+      status: effectiveStatus,
+      expenseAccess: getModuleAccess('expenses'),
+    });
+    if (nextOwnerUid !== undefined) {
+      syncNativeActiveExpenseSpaceOwnerUid(nextOwnerUid);
+    }
+  }, [effectiveStatus, getModuleAccess, isInitializing, user]);
 
   const value = useMemo<AccessContextValue>(
     () => ({
