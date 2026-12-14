@@ -57,6 +57,36 @@ public sealed class FirestoreMembershipStore(FirestoreDbFactory dbFactory) : IMe
             return null;
         }
 
+        return MapModuleGrant(spaceOwnerUid, snapshot);
+    }
+
+    public async Task<IReadOnlyList<ModuleGrantRecord>> ListModuleGrantsAsync(
+        string spaceOwnerUid,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(spaceOwnerUid))
+        {
+            return [];
+        }
+
+        var querySnapshot = await dbFactory
+            .GetDb()
+            .Collection("users")
+            .Document(spaceOwnerUid)
+            .Collection("moduleGrants")
+            .GetSnapshotAsync(cancellationToken);
+
+        var grants = new List<ModuleGrantRecord>(querySnapshot.Documents.Count);
+        foreach (var document in querySnapshot.Documents)
+        {
+            grants.Add(MapModuleGrant(spaceOwnerUid, document));
+        }
+
+        return grants;
+    }
+
+    private static ModuleGrantRecord MapModuleGrant(string spaceOwnerUid, Google.Cloud.Firestore.DocumentSnapshot snapshot)
+    {
         var modules = new Dictionary<string, string>(StringComparer.Ordinal);
         if (snapshot.TryGetValue<Dictionary<string, object>>("modules", out var rawModules) && rawModules is not null)
         {
@@ -69,6 +99,6 @@ public sealed class FirestoreMembershipStore(FirestoreDbFactory dbFactory) : IMe
             }
         }
 
-        return new ModuleGrantRecord(spaceOwnerUid, granteeUid, modules);
+        return new ModuleGrantRecord(spaceOwnerUid, snapshot.Id, modules);
     }
 }

@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using NotificationService.Api.Endpoints;
 using NotificationService.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -14,6 +16,7 @@ builder.Services.AddProblemDetails();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
 });
 
 builder.Services.AddNotificationServiceInfrastructure();
@@ -37,6 +40,8 @@ apiV1.MapGet("/me", (ClaimsPrincipal user) =>
 
     return TypedResults.Ok(new CurrentUserResponse(uid));
 });
+
+app.MapNotificationEndpoints();
 
 app.Run();
 

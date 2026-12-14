@@ -24,4 +24,5 @@ public sealed record NotificationRequest(
     string ModuleKey,
     string EventType,
     NotificationTarget Target,
-    NotificationMessage Notification);
+    NotificationMessage Notification,
+    DateTimeOffset? ScheduledAt = null);

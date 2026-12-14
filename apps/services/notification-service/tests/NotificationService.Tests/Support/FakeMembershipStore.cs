@@ -35,4 +35,14 @@ public sealed class FakeMembershipStore : IMembershipStore
         _grants.TryGetValue((spaceOwnerUid, granteeUid), out var grant);
         return Task.FromResult(grant);
     }
+
+    public Task<IReadOnlyList<ModuleGrantRecord>> ListModuleGrantsAsync(
+        string spaceOwnerUid,
+        CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<ModuleGrantRecord> list = _grants.Values
+            .Where(g => string.Equals(g.SpaceOwnerUid, spaceOwnerUid, StringComparison.Ordinal))
+            .ToArray();
+        return Task.FromResult(list);
+    }
 }
