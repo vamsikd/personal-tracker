@@ -4,7 +4,7 @@ import { PortalHost } from '@rn-primitives/portal';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
@@ -12,12 +12,18 @@ import { CardSkeleton, ConfirmDialog, ErrorBanner } from '@/components/feedback'
 import { AppLockOverlay } from '@/components/shell';
 import { AccessProvider, MODULE_LABELS, useAccess } from '@/core/access';
 import { AuthProvider, useAuth } from '@/core/auth';
+import { getEnvConfigResult } from '@/core/config';
 import {
   configureLocalNotifications,
   ensureNotificationPermissionIfUndetermined,
+  registerAndWatchFcmToken,
+  resolveNotificationDeepLink,
+  subscribeToFcmNotifications,
+  subscribeToLocalNotificationTaps,
 } from '@/core/notifications';
 import { createQueryClient, setupQueryFocusManager } from '@/core/query/queryClient';
 import { AppLockProvider } from '@/core/security';
+import { syncNativeNotificationServiceUrl } from '@/core/sms';
 import { ThemeProvider, useTheme } from '@/core/theme';
 
 function AccessGateNavigator() {
@@ -34,11 +40,46 @@ function AccessGateNavigator() {
     acknowledgeShareChanges,
   } = useAccess();
   const [dismissedIncomingId, setDismissedIncomingId] = useState<string | null>(null);
+  const pendingDeepLinkRef = useRef<string | null>(null);
+  const isRouteReadyForDeepLinkRef = useRef(false);
 
   const segmentList: readonly string[] = segments;
   const inAuthGroup = segmentList[0] === '(auth)';
   const authLeaf = segmentList[1];
   const onSharingScreen = segmentList[0] === 'module-sharing';
+
+  useEffect(() => {
+    const handleDeepLink = (deepLink: string) => {
+      if (isRouteReadyForDeepLinkRef.current) {
+        const route = resolveNotificationDeepLink(deepLink);
+        if (route) {
+          router.push(route);
+        }
+        return;
+      }
+      pendingDeepLinkRef.current = deepLink;
+    };
+
+    const unsubFcm = subscribeToFcmNotifications(handleDeepLink);
+    const unsubLocal = subscribeToLocalNotificationTaps(handleDeepLink);
+    return () => {
+      unsubFcm();
+      unsubLocal();
+    };
+  }, [router]);
+
+  useEffect(() => {
+    const ready = !isInitializing && status === 'active' && Boolean(user) && !inAuthGroup;
+    isRouteReadyForDeepLinkRef.current = ready;
+    if (ready && pendingDeepLinkRef.current) {
+      const link = pendingDeepLinkRef.current;
+      pendingDeepLinkRef.current = null;
+      const route = resolveNotificationDeepLink(link);
+      if (route) {
+        router.push(route);
+      }
+    }
+  }, [inAuthGroup, isInitializing, router, status, user]);
 
   useEffect(() => {
     if (isInitializing) {
@@ -65,10 +106,39 @@ function AccessGateNavigator() {
   }, [authLeaf, inAuthGroup, isInitializing, router, status, user]);
 
   useEffect(() => {
-    if (status === 'active' && user) {
-      void ensureNotificationPermissionIfUndetermined();
+    if (isInitializing) {
+      return;
     }
-  }, [status, user]);
+
+    if (!user || status !== 'active') {
+      if (!user || status === 'revoked') {
+        syncNativeNotificationServiceUrl(null);
+      }
+      return;
+    }
+
+    const envResult = getEnvConfigResult();
+    syncNativeNotificationServiceUrl(
+      envResult.ok ? (envResult.config.notificationServiceUrl ?? null) : null,
+    );
+
+    void ensureNotificationPermissionIfUndetermined();
+
+    let cancelled = false;
+    let unsubscribeRefresh: (() => void) | undefined;
+    void registerAndWatchFcmToken(user.uid).then((cleanup) => {
+      if (cancelled) {
+        cleanup();
+      } else {
+        unsubscribeRefresh = cleanup;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribeRefresh?.();
+    };
+  }, [isInitializing, status, user]);
 
   const shareChangeSummary = useMemo(() => {
     if (pendingShareChanges.length === 0) {

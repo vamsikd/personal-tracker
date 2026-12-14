@@ -1,6 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
-import { syncNativeActiveExpenseSpaceOwnerUid } from '@/core/sms';
+import { unregisterFcmDeviceToken } from '@/core/notifications';
+import {
+  syncNativeActiveExpenseSpaceOwnerUid,
+  syncNativeNotificationServiceUrl,
+} from '@/core/sms';
 
 import { type AuthUser, authService } from './authService';
 
@@ -45,13 +49,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     setAuthError(null);
+    const currentUid = user?.uid ?? null;
     syncNativeActiveExpenseSpaceOwnerUid(null);
+    syncNativeNotificationServiceUrl(null);
+    await unregisterFcmDeviceToken(currentUid);
     try {
       await authService.signOut();
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : 'Unable to sign out.');
     }
-  }, []);
+  }, [user?.uid]);
 
   const getIdToken = useCallback(
     (forceRefresh = false) => authService.getIdToken(forceRefresh),

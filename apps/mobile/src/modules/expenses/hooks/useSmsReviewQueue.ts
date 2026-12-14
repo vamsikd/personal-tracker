@@ -2,8 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef } from 'react';
 import { AppState } from 'react-native';
 
+import { useAuth } from '@/core/auth';
+import { getEnvConfigResult } from '@/core/config';
 import { repositories } from '@/core/di';
 import {
+  dispatchSmsDraftNotificationBestEffort,
+  formatSafeSmsDraftSummary,
   getNotificationsEnabled,
   REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
   sendLocalNotification,
@@ -35,6 +39,7 @@ import {
 
 export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
   const queryClient = useQueryClient();
+  const { getIdToken } = useAuth();
   const { userUid, spaceOwnerUid, permission, canRead, canWrite } = useExpenseSpace();
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
@@ -137,6 +142,8 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
         }
       }
 
+      const existingDraftHashes = new Set(existingDrafts.map((draft) => draft.smsMessageHash));
+
       const result = await localSmsQueueRepository.scanDeviceInbox({
         actorUid: userUid,
         permission,
@@ -150,6 +157,30 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
 
       if (result.draftsToWrite.length > 0) {
         await repositories.expenses.upsertSmsDrafts(spaceOwnerUid, result.draftsToWrite);
+
+        const envResult = getEnvConfigResult();
+        const notificationServiceUrl = envResult.ok
+          ? envResult.config.notificationServiceUrl
+          : undefined;
+        if (notificationServiceUrl) {
+          const newlyAddedDrafts = result.draftsToWrite.filter(
+            (draft) => !existingDraftHashes.has(draft.smsMessageHash),
+          );
+          if (newlyAddedDrafts.length > 0) {
+            void Promise.allSettled(
+              newlyAddedDrafts.map((draft) =>
+                dispatchSmsDraftNotificationBestEffort({
+                  serviceUrl: notificationServiceUrl,
+                  getIdToken: () => getIdToken(false),
+                  spaceOwnerUid,
+                  senderUid: userUid,
+                  smsMessageHash: draft.smsMessageHash,
+                  safeSummary: formatSafeSmsDraftSummary(draft),
+                }),
+              ),
+            );
+          }
+        }
       }
 
       if (result.addedCount > 0) {
