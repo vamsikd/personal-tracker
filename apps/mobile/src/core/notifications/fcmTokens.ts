@@ -4,7 +4,6 @@ import {
   getInitialNotification,
   getMessaging,
   getToken,
-  onMessage,
   onNotificationOpenedApp,
   onTokenRefresh,
   type RemoteMessage,
@@ -15,11 +14,7 @@ import { Platform } from 'react-native';
 import { getFirebaseFirestore } from '@/core/firebase';
 import { generateId } from '@/core/utils';
 
-import {
-  ensureNotificationPermissionIfUndetermined,
-  REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
-  sendLocalNotification,
-} from './localNotifications';
+import { ensureNotificationPermissionIfUndetermined } from './localNotifications';
 
 const FCM_DEVICE_ID_STORAGE_KEY = 'personal-tracker.notifications.fcmDeviceId.v1';
 const DEFAULT_EXPENSES_REVIEW_DEEP_LINK = 'personaltracker://transactions?tab=review';
@@ -183,8 +178,8 @@ export function extractDeepLinkFromRemoteMessage(message: RemoteMessage): string
 }
 
 /**
- * Subscribes to foreground FCM messages (presenting a local banner with deepLink data)
- * and background/killed notification taps, invoking `onDeepLink` with the target URI.
+ * Subscribes to background/killed FCM notification taps without posting foreground OS banners,
+ * invoking `onDeepLink` with the target URI.
  */
 export function subscribeToFcmNotifications(onDeepLink: (deepLink: string) => void): () => void {
   if (!isSupportedPushPlatform()) {
@@ -211,21 +206,6 @@ export function subscribeToFcmNotifications(onDeepLink: (deepLink: string) => vo
     }
   };
 
-  const unsubscribeForeground = onMessage(messaging, (message) => {
-    const title = message.notification?.title;
-    const body = message.notification?.body;
-    if (!title || !body) {
-      return;
-    }
-    const deepLink = extractDeepLinkFromRemoteMessage(message);
-    void sendLocalNotification({
-      title,
-      body,
-      channelId: REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
-      data: deepLink ? { deepLink } : {},
-    }).catch(() => undefined);
-  });
-
   const unsubscribeOpened = onNotificationOpenedApp(messaging, handleOpenedMessage);
 
   void getInitialNotification(messaging)
@@ -234,7 +214,6 @@ export function subscribeToFcmNotifications(onDeepLink: (deepLink: string) => vo
 
   return () => {
     disposed = true;
-    unsubscribeForeground();
     unsubscribeOpened();
   };
 }
