@@ -51,9 +51,7 @@ jest.mock('@/core/utils', () => ({
 }));
 
 jest.mock('../localNotifications', () => ({
-  REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID: 'personal-tracker-review-v2',
   ensureNotificationPermissionIfUndetermined: jest.fn(),
-  sendLocalNotification: jest.fn().mockResolvedValue('local-id-1'),
 }));
 
 const mockedGetItem = jest.mocked(AsyncStorage.getItem);
@@ -66,7 +64,6 @@ const mockedOnMessage = jest.mocked(Messaging.onMessage);
 const mockedOnOpened = jest.mocked(Messaging.onNotificationOpenedApp);
 const mockedGetInitial = jest.mocked(Messaging.getInitialNotification);
 const mockedEnsurePerm = jest.mocked(LocalNotifications.ensureNotificationPermissionIfUndetermined);
-const mockedSendLocal = jest.mocked(LocalNotifications.sendLocalNotification);
 
 describe('fcmTokens', () => {
   const originalOS = Platform.OS;
@@ -183,13 +180,8 @@ describe('fcmTokens', () => {
     expect(extractDeepLinkFromRemoteMessage({ data: {} })).toBeNull();
   });
 
-  it('routes foreground banners, background opens, and killed-state launches without duplicate messageIds', async () => {
-    let foregroundListener: ((msg: Messaging.RemoteMessage) => void) | undefined;
+  it('routes background opens and killed-state launches without duplicate messageIds or foreground banners', async () => {
     let openedListener: ((msg: Messaging.RemoteMessage) => void) | undefined;
-    mockedOnMessage.mockImplementation((_m, cb) => {
-      foregroundListener = cb;
-      return jest.fn();
-    });
     mockedOnOpened.mockImplementation((_m, cb) => {
       openedListener = cb;
       return jest.fn();
@@ -208,6 +200,7 @@ describe('fcmTokens', () => {
 
     expect(onDeepLink).toHaveBeenCalledTimes(1);
     expect(onDeepLink).toHaveBeenCalledWith('personaltracker://transactions?tab=review');
+    expect(mockedOnMessage).not.toHaveBeenCalled();
 
     // Duplicate messageId ignored
     openedListener?.({
@@ -222,19 +215,6 @@ describe('fcmTokens', () => {
       data: { deepLink: 'personaltracker://transactions?tab=review' },
     });
     expect(onDeepLink).toHaveBeenCalledTimes(2);
-
-    // Foreground message presents local notification with deepLink data
-    foregroundListener?.({
-      messageId: 'msg-fg-3',
-      notification: { title: 'New transaction to review', body: 'New expense ₹450 at Swiggy to review' },
-      data: { deepLink: 'personaltracker://transactions?tab=review' },
-    });
-    expect(mockedSendLocal).toHaveBeenCalledWith({
-      title: 'New transaction to review',
-      body: 'New expense ₹450 at Swiggy to review',
-      channelId: 'personal-tracker-review-v2',
-      data: { deepLink: 'personaltracker://transactions?tab=review' },
-    });
 
     unsub();
   });

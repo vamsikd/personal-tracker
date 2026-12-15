@@ -8,9 +8,6 @@ import { repositories } from '@/core/di';
 import {
   dispatchSmsDraftNotificationBestEffort,
   formatSafeSmsDraftSummary,
-  getNotificationsEnabled,
-  REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
-  sendLocalNotification,
 } from '@/core/notifications';
 import {
   canUseSmsIngestion,
@@ -77,7 +74,6 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
 
     let initialized = false;
     let previousCount = 0;
-    const seenHashes = new Set<string>();
 
     const unsubscribe = subscribe(spaceOwnerUid, (drafts) => {
       queryClient.setQueryData<SmsDraft[]>(expenseQueryKeys.smsDrafts(spaceOwnerUid), drafts);
@@ -85,17 +81,7 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
       if (!initialized) {
         initialized = true;
         previousCount = drafts.length;
-        for (const d of drafts) {
-          seenHashes.add(d.smsMessageHash);
-        }
         return;
-      }
-
-      const newlyAddedByOtherMember = drafts.filter(
-        (d) => !seenHashes.has(d.smsMessageHash) && d.createdByUid !== userUid,
-      );
-      for (const d of drafts) {
-        seenHashes.add(d.smsMessageHash);
       }
 
       if (drafts.length < previousCount) {
@@ -103,26 +89,12 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
         void queryClient.invalidateQueries({ queryKey: expenseQueryKeys.all(spaceOwnerUid) });
       }
       previousCount = drafts.length;
-
-      if (newlyAddedByOtherMember.length > 0) {
-        const count = newlyAddedByOtherMember.length;
-        void getNotificationsEnabled().then((allowed) => {
-          if (!allowed) {
-            return;
-          }
-          void sendLocalNotification({
-            title: `${count} new ${count === 1 ? 'transaction' : 'transactions'} to review`,
-            body: 'A member of your shared space synced new bank SMS drafts.',
-            channelId: REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
-          }).catch(() => undefined);
-        });
-      }
     });
 
     return () => {
       unsubscribe();
     };
-  }, [canRead, options.enableAutoScan, queryClient, spaceOwnerUid, userUid]);
+  }, [canRead, options.enableAutoScan, queryClient, spaceOwnerUid]);
 
   const scanMutation = useMutation({
     mutationFn: async () => {
@@ -180,17 +152,6 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
               ),
             );
           }
-        }
-      }
-
-      if (result.addedCount > 0) {
-        const notificationsAllowed = await getNotificationsEnabled();
-        if (notificationsAllowed) {
-          await sendLocalNotification({
-            title: `${result.addedCount} new ${result.addedCount === 1 ? 'expense' : 'expenses'} detected`,
-            body: 'Review and approve detected bank SMS transactions in Expense Tracker.',
-            channelId: REVIEW_QUEUE_NOTIFICATION_CHANNEL_ID,
-          }).catch(() => undefined);
         }
       }
 
