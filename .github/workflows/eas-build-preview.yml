@@ -3,7 +3,7 @@ name: EAS Preview APK Build
 on:
   push:
     tags:
-      - "v*.*.*"
+      - "mobile/v*.*.*"
 
 concurrency:
   group: eas-build-${{ github.ref }}
