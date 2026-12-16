@@ -115,22 +115,23 @@ Reason about each finding with the user before creating an issue—never log eve
    - Owner vs. `viewer` / `editor` permissions (if applicable) and deployed Firestore rules
 3. **Wait for explicit user sign-off** before closing out.
 4. Cut a **Release-Prep PR** from `main` (e.g., `chore/release-vX.Y.Z-bow-nn`) that:
-   - Bumps `version` in **both** `apps/mobile/package.json` and `apps/mobile/app.config.ts` (e.g., `0.1.0` -> `0.2.0`).
-   - Increments integer `android.versionCode` in `apps/mobile/app.config.ts` (required by Android for clean upgrades; `eas.json` uses `"appVersionSource": "local"`, and `app.config.ts` defaults to `1` when omitted, so `0.2.0` sets `versionCode: 2`).
-   - Moves `BOW-NN` in [docs/book-of-work.md](../../../docs/book-of-work.md) from **Active & Planned Workboard** to **Completed Work** with today's date (`YYYY-MM-DD`).
-5. Wait for green CI (`ci.yml`), squash-merge to `main`, and close the GitHub Feature Issue (`gh issue close <feature-num> --comment "Completed in vX.Y.Z"`).
+   - **R8 Release-Candidate Gate for Native Changes:** Whenever the release includes native, Gradle, ProGuard, or Expo config plugin changes (i.e., Phase 1 ran, or any files under `apps/mobile/modules/**/android/**`, `apps/mobile/plugins/**`, or native deps in `apps/mobile/package.json` changed), cut a prerelease candidate first (`X.Y.Z-rc.1`, incrementing `android.versionCode`, tagged `mobile/vX.Y.Z-rc.1`), sideload the R8-minified preview APK, and smoke-test cold start + core native flows on a physical Android device before cutting the final `X.Y.Z` release (`versionCode + 1`, tagged `mobile/vX.Y.Z`) for family devices. Pure JS/TS releases with zero native/Gradle changes may go directly to `X.Y.Z` after Dev Client E2E to conserve ₹0 EAS monthly build quota.
+   - Bumps `version` in **both** `apps/mobile/package.json` and `apps/mobile/app.config.ts` (e.g., `0.1.0` -> `0.2.0`, or `0.3.1-rc.1` -> `0.3.1`).
+   - Increments integer `android.versionCode` monotonically in `apps/mobile/app.config.ts` (required by Android for clean upgrades; `eas.json` uses `"appVersionSource": "local"`, and `app.config.ts` defaults to `1` when omitted, so `0.2.0` sets `versionCode: 2`). Never reuse or force-move a previously pushed release tag; always increment patch/`-rc.N` and `android.versionCode`.
+   - When promoting final `X.Y.Z` (or on a direct pure-JS release), moves `BOW-NN` in [docs/book-of-work.md](../../../docs/book-of-work.md) from **Active & Planned Workboard** to **Completed Work** with today's date (`YYYY-MM-DD`).
+5. Wait for green CI (`ci.yml`), squash-merge to `main`, and close the GitHub Feature Issue on final release (`gh issue close <feature-num> --comment "Completed in mobile/vX.Y.Z"`).
 
 ## Phase 4 — Tag, Push & Preview APK Build
 
 1. Pull merged `main` and confirm `HEAD` is clean and CI is green.
-2. **Explicit Confirmation Gate:** Confirm the exact annotated tag (`vX.Y.Z`) and commit SHA with the user **before** pushing, because pushing any `v*.*.*` tag immediately triggers `.github/workflows/eas-build-preview.yml` (EAS free-tier build).
+2. **Explicit Confirmation Gate:** Confirm the exact annotated tag (`mobile/vX.Y.Z` or `mobile/vX.Y.Z-rc.1`) and commit SHA with the user **before** pushing, because pushing any `mobile/v*.*.*` or `mobile/v*.*.*-*` tag immediately triggers `.github/workflows/eas-build-preview.yml` (EAS free-tier build).
 3. Create and push the annotated tag using PowerShell-safe commands:
    ```powershell
-   git tag -a vX.Y.Z -m "Release vX.Y.Z — BOW-NN: <Title>"
-   git push origin vX.Y.Z
+   git tag -a mobile/vX.Y.Z -m "Release mobile/vX.Y.Z — BOW-NN: <Title>"
+   git push origin mobile/vX.Y.Z
    ```
 4. Monitor the triggered GitHub Actions run (`gh run list --workflow eas-build-preview.yml`, then `gh run watch <run-id>`) and share the resulting EAS preview APK build link.
-5. Remind the user to sideload via USB `adb install -r` per [apk-build-sideload.md](../../../docs/runbooks/apk-build-sideload.md) and smoke-test the preview APK.
+5. Remind the user to sideload via `adb install -r` per [apk-build-sideload.md](../../../docs/runbooks/apk-build-sideload.md) and smoke-test the preview APK (especially cold start and native flows on `-rc.1` before promoting to final `mobile/vX.Y.Z`).
 
 ## Guardrails & References
 
