@@ -547,4 +547,44 @@ describe('SMS Transfer Detection: Tier 1 single-SMS & Tier 2 batch pairing', () 
     expect(paired[0]?.categoryId).toBe('cat_transfer');
     expect(paired[0]?.transferDirectionLabel).toBe('ICICI Savings → SBI Salary');
   });
+
+  it('pairs a pending credit draft against a confirmed transfer debit using transferDirection (without sourceSms)', () => {
+    const pendingCredit = makeDraft({
+      smsMessageHash: 'h_late_cc_credit_1234',
+      amountPaise: 1500000,
+      type: 'income',
+      transactionDate: '2026-12-07',
+      paymentSourceId: 'hdfc_4521',
+      paymentSourceName: 'HDFC Regalia',
+      sourceSms: 'Rs. 15,000 credited to HDFC Card 4521 on 07-Dec-2026.',
+    });
+    const confirmedTransferDebit: Expense = {
+      id: 'trf_out_1',
+      createdByUid: 'u1',
+      createdAt: '2026-12-07T08:00:00.000Z',
+      updatedAt: '2026-12-07T08:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      amountPaise: 1500000,
+      type: 'transfer',
+      transferDirection: 'out',
+      categoryId: 'cat_transfer',
+      categoryName: 'Transfer',
+      merchant: 'HDFC CARD',
+      notes: 'HDFC CARD',
+      transactionDate: '2026-12-07',
+      paymentSourceId: 'icici_bank',
+      paymentSourceName: 'ICICI Savings',
+      sourceType: 'bank_account',
+      cardLastFour: '4821',
+      entryMethod: 'sms_auto',
+      smsMessageHash: 'h_already_approved_trf_out',
+    };
+
+    const paired = detectPairedTransfers([pendingCredit], [confirmedTransferDebit]);
+    expect(paired[0]?.type).toBe('transfer');
+    expect(paired[0]?.categoryId).toBe('cat_transfer');
+    expect(paired[0]?.transferDirection).toBe('in');
+    expect(paired[0]?.transferDirectionLabel).toBe('ICICI Savings → HDFC Regalia');
+  });
 });

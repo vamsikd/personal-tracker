@@ -10,6 +10,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -719,10 +720,68 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
         doc(ownerDb, 'users', OWNER_UID, 'expenses', 'inv-1'),
         makeExpense('inv-1', OWNER_UID, {
           type: 'investment',
+          investmentDirection: 'out',
           categoryId: 'cat_mutual_funds',
           categoryName: 'Mutual Funds',
         }),
       ),
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'inv-redeem-1'),
+        makeExpense('inv-redeem-1', OWNER_UID, {
+          type: 'investment',
+          investmentDirection: 'in',
+          categoryId: 'cat_mutual_funds',
+          categoryName: 'Mutual Funds',
+        }),
+      ),
+    );
+
+    // Invalid investmentDirection or investmentDirection on non-investment fails
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'inv-bad-dir'),
+        makeExpense('inv-bad-dir', OWNER_UID, {
+          type: 'investment',
+          investmentDirection: 'sideways',
+        }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-bad-inv-dir'),
+        makeExpense('exp-bad-inv-dir', OWNER_UID, {
+          type: 'expense',
+          investmentDirection: 'out',
+        }),
+      ),
+    );
+
+    // sourceSms is rejected on expenses (create and update), while remaining valid on smsDrafts
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-with-sms'),
+        makeExpense('exp-with-sms', OWNER_UID, {
+          sourceSms: 'Rs. 250 spent at BigBasket',
+        }),
+      ),
+    );
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(
+        doc(ctx.firestore(), 'users', OWNER_UID, 'expenses', 'exp-legacy-sms'),
+        makeExpense('exp-legacy-sms', OWNER_UID, {
+          sourceSms: 'Legacy raw SMS',
+        }),
+      );
+    });
+    // Soft-deleting a legacy expense strips sourceSms cleanly via deleteField()
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'users', OWNER_UID, 'expenses', 'exp-legacy-sms'), {
+        deletedAt: NOW,
+        updatedAt: NOW,
+        sourceSms: deleteField(),
+      }),
     );
 
     // Description > 240 chars fails

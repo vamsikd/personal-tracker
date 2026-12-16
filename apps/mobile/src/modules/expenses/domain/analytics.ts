@@ -5,6 +5,7 @@ import {
   type CategoryIconKey,
   type Expense,
   type ExpenseCategory,
+  getTransactionInvestmentDirection,
   type PaymentSource,
 } from './types';
 
@@ -81,6 +82,8 @@ export interface MonthlySummary {
   oneTimeRefundPaise: number;
   oneTimeNetExpensePaise: number;
   totalIncomePaise: number;
+  investmentSentPaise: number;
+  investmentReceivedPaise: number;
   totalInvestmentPaise: number;
   writtenOffPaise: number;
   totalTransferPaise: number;
@@ -225,7 +228,8 @@ export function computeMonthlySummary(
   let oneTimeGrossExpensePaise = 0;
   let oneTimeRefundPaise = 0;
   let totalIncomePaise = 0;
-  let totalInvestmentPaise = 0;
+  let investmentSentPaise = 0;
+  let investmentReceivedPaise = 0;
   let totalTransferPaise = 0;
 
   const catSpendMap = new Map<string, { name: string; amountPaise: number; count: number }>();
@@ -290,7 +294,11 @@ export function computeMonthlySummary(
     } else if (item.type === 'income') {
       totalIncomePaise += item.amountPaise;
     } else if (item.type === 'investment') {
-      totalInvestmentPaise += item.amountPaise;
+      if (getTransactionInvestmentDirection(item) === 'in') {
+        investmentReceivedPaise += item.amountPaise;
+      } else {
+        investmentSentPaise += item.amountPaise;
+      }
     } else if (item.type === 'transfer') {
       totalTransferPaise += item.amountPaise;
     } else if (item.type === 'advance' && item.advanceDirection === 'given') {
@@ -325,6 +333,7 @@ export function computeMonthlySummary(
     }
   }
 
+  const totalInvestmentPaise = investmentSentPaise - investmentReceivedPaise;
   const regularNetExpensePaise = Math.max(0, regularGrossExpensePaise - regularRefundPaise);
   const oneTimeNetExpensePaise = Math.max(0, oneTimeGrossExpensePaise - oneTimeRefundPaise);
   const netExpensePaise = regularNetExpensePaise + oneTimeNetExpensePaise;
@@ -457,6 +466,8 @@ export function computeMonthlySummary(
     oneTimeRefundPaise,
     oneTimeNetExpensePaise,
     totalIncomePaise,
+    investmentSentPaise,
+    investmentReceivedPaise,
     totalInvestmentPaise,
     writtenOffPaise,
     totalTransferPaise,
@@ -559,7 +570,11 @@ export function groupExpensesByDate(expenses: readonly Expense[]): DateGroupedEx
             : item.amountPaise;
           netFlowPaise -= personalSharePaise;
         } else if (item.type === 'investment') {
-          netFlowPaise -= item.amountPaise;
+          if (getTransactionInvestmentDirection(item) === 'in') {
+            netFlowPaise += item.amountPaise;
+          } else {
+            netFlowPaise -= item.amountPaise;
+          }
         } else if (item.type === 'income') {
           netFlowPaise += item.amountPaise;
         } else if (item.type === 'refund' && !item.linkedTransactionId) {
@@ -699,12 +714,16 @@ export interface InvestmentRolloverCategoryItem {
   categoryName: string;
   icon: CategoryIconKey;
   colorToken: CategoryColorToken;
+  sentPaise: number;
+  receivedPaise: number;
   actualPaise: number;
   sharePct: number;
   transactionCount: number;
 }
 
 export interface InvestmentRolloverGroup {
+  sentPaise: number;
+  receivedPaise: number;
   actualPaise: number;
   budgetPaise: number | null;
   netBalancePaise: number | null;
@@ -754,9 +773,13 @@ export function computeCategoryRolloverReport(
   const regSpendMap = new Map<string, { name: string; amountPaise: number; count: number }>();
   const regRefundMap = new Map<string, { amountPaise: number; count: number }>();
 
-  let investmentTotal = 0;
+  let investmentSent = 0;
+  let investmentReceived = 0;
   let investmentTxnCount = 0;
-  const invCatMap = new Map<string, { name: string; amountPaise: number; count: number }>();
+  const invCatMap = new Map<
+    string,
+    { name: string; sentPaise: number; receivedPaise: number; count: number }
+  >();
 
   let oneTimeGross = 0;
   let oneTimeRefund = 0;
@@ -817,13 +840,19 @@ export function computeCategoryRolloverReport(
         });
       }
     } else if (item.type === 'investment') {
-      investmentTotal += item.amountPaise;
+      const isCredit = getTransactionInvestmentDirection(item) === 'in';
+      if (isCredit) {
+        investmentReceived += item.amountPaise;
+      } else {
+        investmentSent += item.amountPaise;
+      }
       investmentTxnCount += 1;
       const resolvedName = categoryById.get(item.categoryId)?.name ?? item.categoryName;
       const prev = invCatMap.get(item.categoryId);
       invCatMap.set(item.categoryId, {
         name: resolvedName,
-        amountPaise: (prev?.amountPaise ?? 0) + item.amountPaise,
+        sentPaise: (prev?.sentPaise ?? 0) + (isCredit ? 0 : item.amountPaise),
+        receivedPaise: (prev?.receivedPaise ?? 0) + (isCredit ? item.amountPaise : 0),
         count: (prev?.count ?? 0) + 1,
       });
     }
@@ -907,30 +936,47 @@ export function computeCategoryRolloverReport(
       return a.categoryName.localeCompare(b.categoryName);
     });
 
+  const investmentTotal = investmentSent - investmentReceived;
   const invBudgetPaise = budgetConfig?.monthlyInvestmentTargetPaise ?? null;
+  const totalAbsCategoryNet = Array.from(invCatMap.values()).reduce(
+    (sum, data) => sum + Math.abs(data.sentPaise - data.receivedPaise),
+    0,
+  );
   const invCategories: InvestmentRolloverCategoryItem[] = Array.from(invCatMap.entries())
     .map(([categoryId, data]) => {
       const catMeta = categoryById.get(categoryId);
+      const actualPaise = data.sentPaise - data.receivedPaise;
       return {
         categoryId,
         categoryName: data.name,
         icon: catMeta?.icon ?? 'trending-up',
         colorToken: catMeta?.colorToken ?? 'emerald',
-        actualPaise: data.amountPaise,
+        sentPaise: data.sentPaise,
+        receivedPaise: data.receivedPaise,
+        actualPaise,
         sharePct:
-          investmentTotal > 0 ? Math.round((data.amountPaise / investmentTotal) * 100) : 0,
+          totalAbsCategoryNet > 0
+            ? Math.round((Math.abs(actualPaise) / totalAbsCategoryNet) * 100)
+            : 0,
         transactionCount: data.count,
       };
     })
-    .sort((a, b) => b.actualPaise - a.actualPaise || a.categoryName.localeCompare(b.categoryName));
+    .sort(
+      (a, b) =>
+        Math.abs(b.actualPaise) - Math.abs(a.actualPaise) ||
+        b.sentPaise - a.sentPaise ||
+        a.categoryName.localeCompare(b.categoryName),
+    );
 
   const investments: InvestmentRolloverGroup = {
+    sentPaise: investmentSent,
+    receivedPaise: investmentReceived,
     actualPaise: investmentTotal,
     budgetPaise: invBudgetPaise,
     netBalancePaise: invBudgetPaise !== null ? invBudgetPaise - investmentTotal : null,
     utilizationPct:
       invBudgetPaise !== null && invBudgetPaise > 0
-        ? Math.round((investmentTotal / invBudgetPaise) * 100)
+        ? Math.max(0, Math.round((investmentTotal / invBudgetPaise) * 100))
         : null,
     transactionCount: investmentTxnCount,
     categories: invCategories,

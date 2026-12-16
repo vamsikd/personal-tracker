@@ -1275,4 +1275,113 @@ describe('expense analytics & schema', () => {
 
     expect(computePendingReceivablesPaise(all)).toBe(0);
   });
+
+  it('tracks Sent (debit) and Received (credit) investment directions across summary, savings, daily flow, and rollover', () => {
+    const categories = mergeWithDefaultCategories([], 'u1');
+    const budget: BudgetConfig = {
+      id: 'budgets',
+      createdByUid: 'u1',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      monthlyLimitPaise: 500_000,
+      monthlyInvestmentTargetPaise: 600_000, // ₹6,000 target
+      warningThresholdPct: 80,
+      categoryLimits: {
+        cat_groceries: 500_000,
+      },
+    };
+
+    const items: Expense[] = [
+      makeExpense({
+        id: 'inc_1',
+        type: 'income',
+        amountPaise: 1_000_000, // ₹10,000
+        categoryId: 'cat_salary',
+        categoryName: 'Salary',
+        transactionDate: '2026-12-01',
+      }),
+      makeExpense({
+        id: 'exp_1',
+        type: 'expense',
+        amountPaise: 100_000, // ₹1,000
+        categoryId: 'cat_groceries',
+        categoryName: 'Groceries',
+        transactionDate: '2026-12-02',
+      }),
+      makeExpense({
+        id: 'inv_sip',
+        type: 'investment',
+        investmentDirection: 'out',
+        amountPaise: 500_000, // ₹5,000 invested
+        categoryId: 'cat_inv_mutual_funds',
+        categoryName: 'Mutual Funds',
+        transactionDate: '2026-12-05',
+      }),
+      makeExpense({
+        id: 'inv_legacy',
+        type: 'investment',
+        amountPaise: 100_000, // ₹1,000 legacy investment (omitted direction => Sent)
+        categoryId: 'cat_inv_gold',
+        categoryName: 'Gold',
+        transactionDate: '2026-12-05',
+      }),
+      makeExpense({
+        id: 'inv_redeem',
+        type: 'investment',
+        investmentDirection: 'in',
+        amountPaise: 250_000, // ₹2,500 Mutual Fund redemption
+        categoryId: 'cat_inv_mutual_funds',
+        categoryName: 'Mutual Funds',
+        transactionDate: '2026-12-10',
+      }),
+    ];
+
+    const summary = computeMonthlySummary(items, budget, categories);
+    expect(summary.investmentSentPaise).toBe(600_000);
+    expect(summary.investmentReceivedPaise).toBe(250_000);
+    expect(summary.totalInvestmentPaise).toBe(350_000); // ₹6,000 - ₹2,500 = ₹3,500 net
+    // Savings = ₹10,000 - ₹1,000 - ₹3,500 = ₹5,500
+    expect(summary.savingsPaise).toBe(550_000);
+
+    const rollover = computeCategoryRolloverReport(items, budget, categories);
+    expect(rollover.investments.sentPaise).toBe(600_000);
+    expect(rollover.investments.receivedPaise).toBe(250_000);
+    expect(rollover.investments.actualPaise).toBe(350_000);
+    expect(rollover.investments.netBalancePaise).toBe(250_000); // ₹6,000 target - ₹3,500 net
+    expect(rollover.investments.utilizationPct).toBe(58);
+    expect(rollover.investments.categories).toEqual([
+      expect.objectContaining({
+        categoryId: 'cat_inv_mutual_funds',
+        sentPaise: 500_000,
+        receivedPaise: 250_000,
+        actualPaise: 250_000,
+      }),
+      expect.objectContaining({
+        categoryId: 'cat_inv_gold',
+        sentPaise: 100_000,
+        receivedPaise: 0,
+        actualPaise: 100_000,
+      }),
+    ]);
+
+    const grouped = groupExpensesByDate(items);
+    expect(grouped.find((g) => g.date === '2026-12-05')?.netFlowPaise).toBe(-600_000);
+    expect(grouped.find((g) => g.date === '2026-12-10')?.netFlowPaise).toBe(250_000);
+
+    // Net-negative investment month (redeemed more than invested) boosts savings
+    const netRedeemSummary = computeMonthlySummary(
+      [items[0]!, items[4]!],
+      budget,
+      categories,
+    );
+    expect(netRedeemSummary.investmentSentPaise).toBe(0);
+    expect(netRedeemSummary.investmentReceivedPaise).toBe(250_000);
+    expect(netRedeemSummary.totalInvestmentPaise).toBe(-250_000);
+    expect(netRedeemSummary.savingsPaise).toBe(1_250_000);
+
+    expect(resolveTransactionAmountSign('investment', null, null, 'out')).toBe('minus');
+    expect(resolveTransactionAmountSign('investment', null, null, 'in')).toBe('plus');
+  });
 });

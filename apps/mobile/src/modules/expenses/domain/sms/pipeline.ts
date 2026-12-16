@@ -104,6 +104,7 @@ export function parseFinancialSms(params: {
     suggestedCategoryId,
     suggestedCategoryName,
     suggestedMerchantName: resolved.suggestedMerchantName,
+    investmentDirection: type === 'investment' ? (parseSmsCashFlowDirection(body) ?? 'out') : null,
     transferDirection: type === 'transfer' ? parseSmsCashFlowDirection(body) : null,
     transferDirectionLabel: singleSmsTransfer.transferDirectionLabel,
     normalizedSms: normalizeSmsForHash(body),
@@ -146,10 +147,11 @@ export function reconcileSmsDraft(params: {
         reparsed.type !== 'refund' &&
         !reparsed.transferDirectionLabel;
 
+      const resolvedType = keepPersistedTransfer ? 'transfer' : reparsed.type;
       return {
         ...draft,
         amountPaise: reparsed.amountPaise,
-        type: keepPersistedTransfer ? 'transfer' : reparsed.type,
+        type: resolvedType,
         merchant: reparsed.merchant,
         notes: reparsed.merchant,
         rawCounterparty: reparsed.rawCounterparty,
@@ -161,8 +163,15 @@ export function reconcileSmsDraft(params: {
         paymentSourceId: reparsed.paymentSourceId,
         paymentSourceName: reparsed.paymentSourceName,
         sourceType: reparsed.sourceType,
+        investmentDirection:
+          resolvedType === 'investment'
+            ? (reparsed.investmentDirection ??
+              draft.investmentDirection ??
+              parseSmsCashFlowDirection(draft.sourceSms) ??
+              'out')
+            : null,
         transferDirection:
-          (keepPersistedTransfer ? 'transfer' : reparsed.type) === 'transfer'
+          resolvedType === 'transfer'
             ? (reparsed.transferDirection ??
               draft.transferDirection ??
               parseSmsCashFlowDirection(draft.sourceSms))

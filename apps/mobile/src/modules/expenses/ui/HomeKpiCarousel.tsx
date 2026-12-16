@@ -72,7 +72,10 @@ export function HomeKpiCarousel({
 
   const isOverBudget = (summary.remainingBudgetPaise ?? 0) < 0;
 
-  const outflowAllocatedPaise = summary.netExpensePaise + summary.totalInvestmentPaise;
+  const outflowAllocatedPaise = Math.max(
+    0,
+    summary.netExpensePaise + summary.totalInvestmentPaise,
+  );
   const incomePaise = summary.totalIncomePaise;
   const cashFlowPct =
     incomePaise > 0 ? Math.round((outflowAllocatedPaise / incomePaise) * 100) : null;
@@ -213,7 +216,18 @@ export function HomeKpiCarousel({
                         Investments
                       </Text>
                     </View>
-                    <AmountText paise={summary.totalInvestmentPaise} abbreviate size="md" sign="none" />
+                    <AmountText
+                      paise={summary.totalInvestmentPaise}
+                      abbreviate
+                      size="md"
+                      sign="auto"
+                      tone={summary.totalInvestmentPaise < 0 ? 'income' : 'default'}
+                    />
+                    {summary.investmentReceivedPaise > 0 ? (
+                      <Text variant="caption" tabular numberOfLines={1} className="text-[11px]">
+                        {`Sent ${formatPaise(summary.investmentSentPaise, { abbreviate: true })} · Recv ${formatPaise(summary.investmentReceivedPaise, { abbreviate: true })}`}
+                      </Text>
+                    ) : null}
                   </View>
                 </View>
 

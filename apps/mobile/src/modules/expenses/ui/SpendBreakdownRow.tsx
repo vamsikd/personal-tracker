@@ -216,7 +216,7 @@ export function RolloverListRow({
               {title}
             </Text>
             <View className="flex-row items-center gap-1">
-              <AmountText paise={actualPaise} round size="md" sign="none" />
+              <AmountText paise={actualPaise} round size="md" sign="auto" />
               {onPress ? <ChevronRight size={15} color={palette.mutedForeground} /> : null}
             </View>
           </View>

@@ -419,12 +419,13 @@ service cloud.firestore {
             && request.resource.data.smsMessageHash.size() <= 128
           )
         )
+        && !('sourceSms' in request.resource.data)
         && (
-          !('sourceSms' in request.resource.data)
-          || request.resource.data.sourceSms == null
+          !('investmentDirection' in request.resource.data)
+          || request.resource.data.investmentDirection == null
           || (
-            request.resource.data.sourceSms is string
-            && request.resource.data.sourceSms.size() <= 600
+            request.resource.data.type == 'investment'
+            && request.resource.data.investmentDirection in ['out', 'in']
           )
         )
         && (
@@ -700,6 +701,11 @@ service cloud.firestore {
             request.resource.data.transferDirectionLabel is string
             && request.resource.data.transferDirectionLabel.size() <= 120
           )
+        )
+        && (
+          !('investmentDirection' in request.resource.data)
+          || request.resource.data.investmentDirection == null
+          || request.resource.data.investmentDirection in ['out', 'in']
         )
         && (
           !('transferDirection' in request.resource.data)

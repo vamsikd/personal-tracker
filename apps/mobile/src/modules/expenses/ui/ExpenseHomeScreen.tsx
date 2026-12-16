@@ -29,6 +29,7 @@ import {
   computePendingReceivablesPaise,
   computeSafeToSpendPerDayPaise,
   getTransactionAdvanceDirection,
+  getTransactionInvestmentDirection,
   getTransactionTransferDirection,
   isReceivableParentTransaction,
   resolveTransactionAmountSign,
@@ -393,9 +394,11 @@ export function ExpenseHomeScreen() {
               >
                 <View>
                   {latestBySource.map(({ source, latestExpense }, index) => {
+                    const invDir = getTransactionInvestmentDirection(latestExpense);
                     const isIncoming =
                       latestExpense.type === 'income' ||
                       latestExpense.type === 'refund' ||
+                      (latestExpense.type === 'investment' && invDir === 'in') ||
                       (latestExpense.type === 'advance' &&
                         latestExpense.advanceDirection === 'received');
                     const isTransfer = latestExpense.type === 'transfer';
@@ -467,6 +470,7 @@ export function ExpenseHomeScreen() {
                                   latestExpense.type,
                                   getTransactionTransferDirection(latestExpense),
                                   getTransactionAdvanceDirection(latestExpense),
+                                  invDir,
                                 )}
                                 tone={
                                   isTransfer || isSettledReceivable

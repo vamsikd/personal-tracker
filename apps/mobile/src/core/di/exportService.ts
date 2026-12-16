@@ -61,6 +61,7 @@ export function formatExpensesBundleAsCsv(bundle: ExpensesExportBundle): string 
     'Payment Source',
     'Card Last 4',
     'Advance Direction',
+    'Investment Direction',
     'Counterparty',
     'Receivable Status',
     'Linked Transaction ID',
@@ -82,6 +83,7 @@ export function formatExpensesBundleAsCsv(bundle: ExpensesExportBundle): string 
     item.paymentSourceName,
     item.cardLastFour,
     item.type === 'advance' ? item.advanceDirection : null,
+    item.type === 'investment' ? (item.investmentDirection ?? 'out') : null,
     (item.type === 'expense' || item.type === 'advance') && item.receivable
       ? item.receivable.counterpartyName
       : null,

@@ -5,6 +5,7 @@ import {
   EXPENSE_SCHEMA_VERSION,
   type ExpenseCategory,
   type ExpenseType,
+  type InvestmentDirection,
   type PaymentSource,
   type PaymentSourceType,
   type TransferDirection,
@@ -340,12 +341,16 @@ export function resolveTransactionAmountSign(
   type: ExpenseType,
   transferDirection?: TransferDirection | null,
   advanceDirection?: 'given' | 'received' | null,
+  investmentDirection?: InvestmentDirection | null,
 ): 'plus' | 'minus' | 'none' {
   if (type === 'income' || type === 'refund') {
     return 'plus';
   }
   if (type === 'advance') {
     return advanceDirection === 'received' ? 'plus' : 'minus';
+  }
+  if (type === 'investment') {
+    return investmentDirection === 'in' ? 'plus' : 'minus';
   }
   if (type === 'transfer') {
     if (transferDirection === 'in') {

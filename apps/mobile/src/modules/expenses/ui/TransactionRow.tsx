@@ -9,6 +9,7 @@ import {
   type ExpenseCategory,
   getExpenseTimestamp,
   getTransactionAdvanceDirection,
+  getTransactionInvestmentDirection,
   getTransactionTransferDirection,
   resolveTransactionAmountSign,
 } from '../domain';
@@ -46,13 +47,26 @@ export function TransactionRow({
   const categoryLabel = category?.name ?? expense.categoryName;
   const subtitle = `${categoryLabel} · ${sourceLabel}`;
 
-  const isIncoming = expense.type === 'income' || expense.type === 'refund' || isAdvanceReceived;
+  const invDir = getTransactionInvestmentDirection(expense);
+  const isInvestment = expense.type === 'investment';
+  const isInvestmentIn = isInvestment && invDir === 'in';
+  const isIncoming =
+    expense.type === 'income' ||
+    expense.type === 'refund' ||
+    isAdvanceReceived ||
+    isInvestmentIn;
   const isTransfer = expense.type === 'transfer';
   const isMutedRow = isTransfer || isSettledReceivable;
-  const isInvestment = expense.type === 'investment';
   const expenseTimestamp = getExpenseTimestamp(expense);
   const timeLabel = formatDisplayTime(expenseTimestamp);
-  const typeTag = expense.type === 'refund' ? 'Refund' : isInvestment ? 'Invest' : null;
+  const typeTag =
+    expense.type === 'refund'
+      ? 'Refund'
+      : isInvestment
+        ? isInvestmentIn
+          ? 'Redeem'
+          : 'Invest'
+        : null;
   const secondaryRightLabel = showDate
     ? formatDisplayDateTime(expense.transactionDate, expenseTimestamp)
     : typeTag && timeLabel
@@ -87,6 +101,7 @@ export function TransactionRow({
             expense.type,
             getTransactionTransferDirection(expense),
             getTransactionAdvanceDirection(expense),
+            invDir,
           )}
           tone={
             isMutedRow
