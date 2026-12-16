@@ -7,6 +7,7 @@ import {
   extractDeepLinkFromRemoteMessage,
   getOrCreateFcmDeviceId,
   registerAndWatchFcmToken,
+  registerFcmDeviceToken,
   resolveNotificationDeepLink,
   subscribeToFcmNotifications,
   unregisterFcmDeviceToken,
@@ -52,6 +53,7 @@ jest.mock('@/core/utils', () => ({
 
 jest.mock('../localNotifications', () => ({
   ensureNotificationPermissionIfUndetermined: jest.fn(),
+  getNotificationPermissionStatus: jest.fn(),
 }));
 
 const mockedGetItem = jest.mocked(AsyncStorage.getItem);
@@ -64,6 +66,7 @@ const mockedOnMessage = jest.mocked(Messaging.onMessage);
 const mockedOnOpened = jest.mocked(Messaging.onNotificationOpenedApp);
 const mockedGetInitial = jest.mocked(Messaging.getInitialNotification);
 const mockedEnsurePerm = jest.mocked(LocalNotifications.ensureNotificationPermissionIfUndetermined);
+const mockedGetPermStatus = jest.mocked(LocalNotifications.getNotificationPermissionStatus);
 
 describe('fcmTokens', () => {
   const originalOS = Platform.OS;
@@ -74,6 +77,7 @@ describe('fcmTokens', () => {
     mockedGetItem.mockResolvedValue(null);
     mockedSetItem.mockResolvedValue();
     mockedEnsurePerm.mockResolvedValue('granted');
+    mockedGetPermStatus.mockResolvedValue('granted');
     mockedGetToken.mockResolvedValue('fcm-token-long-enough-123456');
     mockedGetInitial.mockResolvedValue(null);
   });
@@ -134,6 +138,25 @@ describe('fcmTokens', () => {
     expect(mockedGetToken).not.toHaveBeenCalled();
     expect(mockedSetDoc).not.toHaveBeenCalled();
     cleanup();
+  });
+
+  it('registers FCM token on demand when permission is already granted and skips otherwise', async () => {
+    await registerFcmDeviceToken('alice-uid-1');
+
+    expect(mockedEnsurePerm).not.toHaveBeenCalled();
+    expect(mockedSetDoc).toHaveBeenCalledWith(
+      { path: 'users/alice-uid-1/deviceTokens/device-uuid-1234' },
+      expect.objectContaining({
+        deviceId: 'device-uuid-1234',
+        token: 'fcm-token-long-enough-123456',
+      }),
+    );
+
+    jest.clearAllMocks();
+    mockedGetPermStatus.mockResolvedValueOnce('denied');
+    await registerFcmDeviceToken('alice-uid-1');
+    expect(mockedGetToken).not.toHaveBeenCalled();
+    expect(mockedSetDoc).not.toHaveBeenCalled();
   });
 
   it('deletes users/{uid}/deviceTokens/{deviceId} on sign-out and no-ops when deviceId is missing', async () => {

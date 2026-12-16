@@ -13,18 +13,22 @@ import {
   Separator,
   Toggle,
 } from '@/components/ui';
+import { useAuth } from '@/core/auth';
 import {
   getNotificationPermissionStatus,
   getNotificationsEnabled,
   type NotificationPermissionStatus,
+  registerFcmDeviceToken,
   requestNotificationPermission,
   setNotificationsEnabled,
+  unregisterFcmDeviceToken,
 } from '@/core/notifications';
 import { useTheme } from '@/core/theme';
 
 export default function NotificationsScreen() {
   const router = useRouter();
   const { palette } = useTheme();
+  const { user } = useAuth();
   const [osStatus, setOsStatus] = useState<NotificationPermissionStatus>('undetermined');
   const [enabledPref, setEnabledPref] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -58,6 +62,9 @@ export default function NotificationsScreen() {
       if (!next) {
         await setNotificationsEnabled(false);
         setEnabledPref(false);
+        if (user?.uid) {
+          void unregisterFcmDeviceToken(user.uid);
+        }
         return;
       }
 
@@ -66,6 +73,9 @@ export default function NotificationsScreen() {
       if (nextStatus === 'granted') {
         await setNotificationsEnabled(true);
         setEnabledPref(true);
+        if (user?.uid) {
+          void registerFcmDeviceToken(user.uid);
+        }
       } else {
         await setNotificationsEnabled(false);
         setEnabledPref(false);

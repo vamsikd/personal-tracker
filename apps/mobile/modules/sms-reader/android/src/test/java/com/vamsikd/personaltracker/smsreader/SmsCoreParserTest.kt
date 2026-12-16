@@ -125,7 +125,7 @@ class SmsCoreParserTest {
       roles = listOf("owner", "editor"),
       excludeUid = "sender-2",
       title = "New transaction to review",
-      body = "New expense ₹450 at SWIGGY to review",
+      body = "Vamsi spent ₹450 at SWIGGY",
       deepLink = SmsReaderPreferences.REVIEW_DEEP_LINK,
     )
 
@@ -145,7 +145,49 @@ class SmsCoreParserTest {
 
     val notification = payload.getJSONObject("notification")
     assertEquals("New transaction to review", notification.getString("title"))
-    assertEquals("New expense ₹450 at SWIGGY to review", notification.getString("body"))
+    assertEquals("Vamsi spent ₹450 at SWIGGY", notification.getString("body"))
     assertEquals(SmsReaderPreferences.REVIEW_DEEP_LINK, notification.getString("deepLink"))
+  }
+
+  @Test
+  fun formatsActorDisplayNameSummaries() {
+    assertEquals("Vamsi", SmsCoreParser.extractActorFirstName("Vamsi Krishna"))
+    assertEquals("Vamsi", SmsCoreParser.extractActorFirstName("D Vamsi Krishna"))
+    assertEquals("Vamsi", SmsCoreParser.extractActorFirstName("D. Vamsi Krishna"))
+    assertNull(SmsCoreParser.extractActorFirstName("   "))
+    assertNull(SmsCoreParser.extractActorFirstName(null))
+
+    assertEquals(
+      "Vamsi spent ₹13,728.56 at AGODA",
+      SmsCoreParser.formatSafeSummary("expense", 1372856L, "AGODA", "D Vamsi Krishna"),
+    )
+    assertEquals(
+      "Spent ₹13,728.56 at AGODA",
+      SmsCoreParser.formatSafeSummary("expense", 1372856L, "AGODA", null),
+    )
+    assertEquals(
+      "Vamsi received ₹50,000 from ACME CORP",
+      SmsCoreParser.formatSafeSummary("income", 5000000L, "ACME CORP", "Vamsi Krishna"),
+    )
+    assertEquals(
+      "Received ₹50,000 from ACME CORP",
+      SmsCoreParser.formatSafeSummary("income", 5000000L, "ACME CORP", null),
+    )
+    assertEquals(
+      "Vamsi got a ₹450 refund from SWIGGY",
+      SmsCoreParser.formatSafeSummary("refund", 45000L, "SWIGGY", "Vamsi"),
+    )
+    assertEquals(
+      "Refund of ₹450 from SWIGGY",
+      SmsCoreParser.formatSafeSummary("refund", 45000L, "SWIGGY", null),
+    )
+    assertEquals(
+      "Vamsi transferred ₹5,000",
+      SmsCoreParser.formatSafeSummary("transfer", 500000L, null, "Vamsi"),
+    )
+    assertEquals(
+      "Transferred ₹5,000",
+      SmsCoreParser.formatSafeSummary("transfer", 500000L, null, null),
+    )
   }
 }

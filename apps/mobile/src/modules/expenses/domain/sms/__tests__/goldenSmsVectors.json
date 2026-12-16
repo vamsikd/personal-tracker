@@ -13,7 +13,7 @@
     "expectedAccountSuffix": "4521",
     "expectedCardLastFour": "4521",
     "expectedCounterparty": "SWIGGY",
-    "expectedSafeSummary": "New expense ₹450 at SWIGGY to review"
+    "expectedSafeSummary": "Spent ₹450 at SWIGGY"
   },
   {
     "id": "icici-upi-3digit-account",
@@ -29,7 +29,7 @@
     "expectedAccountSuffix": "130",
     "expectedCardLastFour": null,
     "expectedCounterparty": "SRI AYYAPPA STORE",
-    "expectedSafeSummary": "New expense ₹1,250.50 at SRI AYYAPPA STORE to review"
+    "expectedSafeSummary": "Spent ₹1,250.50 at SRI AYYAPPA STORE"
   },
   {
     "id": "salary-bank-credit",
@@ -45,7 +45,7 @@
     "expectedAccountSuffix": "4521",
     "expectedCardLastFour": "4521",
     "expectedCounterparty": "ACME CORP",
-    "expectedSafeSummary": "New income ₹50,000 from ACME CORP to review"
+    "expectedSafeSummary": "Received ₹50,000 from ACME CORP"
   },
   {
     "id": "neft-narration-credit",
@@ -61,7 +61,7 @@
     "expectedAccountSuffix": "4521",
     "expectedCardLastFour": "4521",
     "expectedCounterparty": "PRIYA SHARMA",
-    "expectedSafeSummary": "New income ₹2,400 from PRIYA SHARMA to review"
+    "expectedSafeSummary": "Received ₹2,400 from PRIYA SHARMA"
   },
   {
     "id": "merchant-refund",
@@ -77,7 +77,7 @@
     "expectedAccountSuffix": "4521",
     "expectedCardLastFour": "4521",
     "expectedCounterparty": "SWIGGY",
-    "expectedSafeSummary": "New refund ₹450 from SWIGGY to review"
+    "expectedSafeSummary": "Refund of ₹450 from SWIGGY"
   },
   {
     "id": "cc-bill-payment-in",
@@ -93,7 +93,7 @@
     "expectedAccountSuffix": "4521",
     "expectedCardLastFour": "4521",
     "expectedCounterparty": "your HDFC Credit Card ending 4521",
-    "expectedSafeSummary": "New transfer ₹10,000 to review"
+    "expectedSafeSummary": "Transferred ₹10,000"
   },
   {
     "id": "own-account-self-transfer-out",
@@ -109,7 +109,7 @@
     "expectedAccountSuffix": "4521",
     "expectedCardLastFour": "4521",
     "expectedCounterparty": null,
-    "expectedSafeSummary": "New transfer ₹15,000 to review"
+    "expectedSafeSummary": "Transferred ₹15,000"
   },
   {
     "id": "date-year-wraparound",
@@ -125,7 +125,7 @@
     "expectedAccountSuffix": null,
     "expectedCardLastFour": null,
     "expectedCounterparty": "METRO",
-    "expectedSafeSummary": "New expense ₹300 at METRO to review"
+    "expectedSafeSummary": "Spent ₹300 at METRO"
   },
   {
     "id": "boilerplate-stripping",
@@ -141,7 +141,7 @@
     "expectedAccountSuffix": null,
     "expectedCardLastFour": null,
     "expectedCounterparty": "ZOMATO",
-    "expectedSafeSummary": "New expense ₹899 at ZOMATO to review"
+    "expectedSafeSummary": "Spent ₹899 at ZOMATO"
   },
   {
     "id": "fallback-received-date",
@@ -157,7 +157,7 @@
     "expectedAccountSuffix": null,
     "expectedCardLastFour": null,
     "expectedCounterparty": "CORNER CAFE",
-    "expectedSafeSummary": "New expense ₹199 at CORNER CAFE to review"
+    "expectedSafeSummary": "Spent ₹199 at CORNER CAFE"
   },
   {
     "id": "reject-otp",
