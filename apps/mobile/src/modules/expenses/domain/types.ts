@@ -31,6 +31,9 @@ export type ReceivableStatus = (typeof RECEIVABLE_STATUSES)[number];
 export const TRANSFER_DIRECTIONS = ['in', 'out'] as const;
 export type TransferDirection = (typeof TRANSFER_DIRECTIONS)[number];
 
+export const INVESTMENT_DIRECTIONS = ['out', 'in'] as const;
+export type InvestmentDirection = (typeof INVESTMENT_DIRECTIONS)[number];
+
 export const PAYMENT_SOURCE_TYPES = [
   'credit_card',
   'debit_card',
@@ -130,8 +133,6 @@ export interface BaseTransaction extends BaseEntity {
   cardLastFour: string | null;
   entryMethod: EntryMethod;
   smsMessageHash: string | null;
-  /** Optional original bank SMS text (auto-populated for SMS-detected / pasted expenses). */
-  sourceSms?: string | null;
 }
 
 export interface ExpenseTransaction extends BaseTransaction {
@@ -145,6 +146,8 @@ export interface IncomeTransaction extends BaseTransaction {
 
 export interface InvestmentTransaction extends BaseTransaction {
   type: 'investment';
+  /** Cash-flow direction for `investment` entries (`'out'` = Sent/Invested debit, `'in'` = Received/Redeemed credit). */
+  investmentDirection?: InvestmentDirection | null;
 }
 
 export interface TransferTransaction extends BaseTransaction {
@@ -180,12 +183,17 @@ export function getTransactionTransferDirection(tx: Transaction): TransferDirect
   return tx.type === 'transfer' ? (tx.transferDirection ?? null) : null;
 }
 
+export function getTransactionInvestmentDirection(tx: Transaction): InvestmentDirection | null {
+  return tx.type === 'investment' ? (tx.investmentDirection ?? 'out') : null;
+}
+
 export function getTransactionAdvanceDirection(tx: Transaction): AdvanceDirection | null {
   return tx.type === 'advance' ? tx.advanceDirection : null;
 }
 
 export interface BuildTransactionInput extends BaseTransaction {
   type: TransactionType;
+  investmentDirection?: InvestmentDirection | null;
   transferDirection?: TransferDirection | null;
   advanceDirection?: AdvanceDirection | null;
   receivable?: ReceivableDetails | null;
@@ -215,7 +223,6 @@ export function buildTransaction(input: BuildTransactionInput): Transaction {
     cardLastFour: input.cardLastFour,
     entryMethod: input.entryMethod,
     smsMessageHash: input.smsMessageHash,
-    ...(input.sourceSms !== undefined ? { sourceSms: input.sourceSms } : {}),
   };
 
   switch (input.type) {
@@ -228,7 +235,13 @@ export function buildTransaction(input: BuildTransactionInput): Transaction {
     case 'income':
       return { ...base, type: 'income' };
     case 'investment':
-      return { ...base, type: 'investment' };
+      return {
+        ...base,
+        type: 'investment',
+        ...(input.investmentDirection !== undefined
+          ? { investmentDirection: input.investmentDirection }
+          : {}),
+      };
     case 'transfer':
       return {
         ...base,
@@ -321,6 +334,7 @@ export interface SmsDraft extends BaseEntity {
   receivedAt: string; // ISO timestamp for display time & 24h transfer pairing
   rawCounterparty: string | null;
   accountSuffix: string | null;
+  investmentDirection?: InvestmentDirection | null;
   transferDirection?: TransferDirection | null;
   transferDirectionLabel: string | null;
   /** True once a user manually edits category or payment source inline so rescans preserve their choice. */
@@ -357,6 +371,8 @@ export interface ParsedSmsTransaction {
   suggestedCategoryId: string | null;
   suggestedCategoryName: string | null;
   suggestedMerchantName: string | null;
+  /** Cash-flow direction (`'out'` | `'in'`) for investment SMS entries. */
+  investmentDirection?: InvestmentDirection | null;
   /** Cash-flow direction (`'in'` | `'out'`) for transfer SMS entries. */
   transferDirection?: TransferDirection | null;
   /** Optional `From → To` direction label when a single SMS names both source and destination accounts. */
@@ -428,7 +444,6 @@ export const baseTransactionSchema = baseEntitySchema.extend({
     .nullable(),
   entryMethod: z.enum(ENTRY_METHODS),
   smsMessageHash: z.string().trim().min(16).max(128).nullable(),
-  sourceSms: z.string().trim().max(600).nullable().optional(),
 });
 
 export const transactionSchema = z
@@ -442,6 +457,7 @@ export const transactionSchema = z
     }),
     baseTransactionSchema.extend({
       type: z.literal('investment'),
+      investmentDirection: z.enum(INVESTMENT_DIRECTIONS).nullable().optional(),
     }),
     baseTransactionSchema.extend({
       type: z.literal('transfer'),
@@ -550,6 +566,7 @@ export const smsDraftSchema = baseEntitySchema.extend({
     .string()
     .regex(/^\d{3,4}$/, 'Account suffix must be 3 or 4 digits')
     .nullable(),
+  investmentDirection: z.enum(INVESTMENT_DIRECTIONS).nullable().optional(),
   transferDirection: z.enum(TRANSFER_DIRECTIONS).nullable().optional(),
   transferDirectionLabel: z.string().trim().max(120).nullable(),
   manuallyEdited: z.boolean().optional(),

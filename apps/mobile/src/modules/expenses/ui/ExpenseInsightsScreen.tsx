@@ -602,30 +602,71 @@ export function ExpenseInsightsScreen() {
                     backLabel="All Categories"
                     onBack={() => setCategoryDrilldown(null)}
                     summary={
-                      <RolloverListRow
-                        icon={
-                          <CategoryBadge
-                            icon="trending-up"
-                            colorToken="emerald"
-                            size="sm"
-                          />
-                        }
-                        title="Investments"
-                        subtitle={
-                          rollover.investments.budgetPaise !== null
-                            ? `${formatTxnCount(rollover.investments.transactionCount)} · Budget ${formatPaise(rollover.investments.budgetPaise, { round: true, spaced: true })}`
-                            : `${formatTxnCount(rollover.investments.transactionCount)} · Budget NA`
-                        }
-                        actualPaise={rollover.investments.actualPaise}
-                        netBalancePaise={rollover.investments.netBalancePaise}
-                        netToneMode="neutral"
-                        progressPct={
-                          rollover.investments.budgetPaise !== null
-                            ? (rollover.investments.utilizationPct ?? 0)
-                            : null
-                        }
-                        barColor={palette.primary}
-                      />
+                      <View className="gap-2.5">
+                        <RolloverListRow
+                          icon={
+                            <CategoryBadge
+                              icon="trending-up"
+                              colorToken="emerald"
+                              size="sm"
+                            />
+                          }
+                          title="Investments"
+                          subtitle={[
+                            formatTxnCount(rollover.investments.transactionCount),
+                            rollover.investments.budgetPaise !== null
+                              ? `Budget ${formatPaise(rollover.investments.budgetPaise, { round: true, spaced: true })}`
+                              : 'Budget NA',
+                            ...(rollover.investments.receivedPaise > 0
+                              ? [
+                                  `Sent ${formatPaise(rollover.investments.sentPaise, { round: true, spaced: true })} · Recv ${formatPaise(rollover.investments.receivedPaise, { round: true, spaced: true })}`,
+                                ]
+                              : []),
+                          ].join(' · ')}
+                          actualPaise={rollover.investments.actualPaise}
+                          netBalancePaise={rollover.investments.netBalancePaise}
+                          netToneMode="neutral"
+                          progressPct={
+                            rollover.investments.budgetPaise !== null
+                              ? (rollover.investments.utilizationPct ?? 0)
+                              : null
+                          }
+                          barColor={palette.primary}
+                        />
+                        <View className="flex-row items-center rounded-xl border border-border bg-muted/60 px-2.5 py-2">
+                          <View className="flex-1 items-center gap-0.5">
+                            <Text variant="caption">Sent (Debit)</Text>
+                            <AmountText
+                              paise={rollover.investments.sentPaise}
+                              round
+                              size="sm"
+                              sign="none"
+                            />
+                          </View>
+                          <View className="mx-2 h-7 w-px bg-border" />
+                          <View className="flex-1 items-center gap-0.5">
+                            <Text variant="caption">Received (Credit)</Text>
+                            <AmountText
+                              paise={rollover.investments.receivedPaise}
+                              round
+                              size="sm"
+                              sign="none"
+                              tone={rollover.investments.receivedPaise > 0 ? 'income' : 'muted'}
+                            />
+                          </View>
+                          <View className="mx-2 h-7 w-px bg-border" />
+                          <View className="flex-1 items-center gap-0.5">
+                            <Text variant="caption">Net</Text>
+                            <AmountText
+                              paise={rollover.investments.actualPaise}
+                              round
+                              size="sm"
+                              sign="auto"
+                              tone={rollover.investments.actualPaise < 0 ? 'income' : 'default'}
+                            />
+                          </View>
+                        </View>
+                      </View>
                     }
                     middleContent={
                       rollover.investments.categories.length > 0 ? (
@@ -666,7 +707,11 @@ export function ExpenseInsightsScreen() {
                                       />
                                     }
                                     title={invCat.categoryName}
-                                    subtitle={`${formatTxnCount(invCat.transactionCount)} · ${invCat.sharePct}% of investments`}
+                                    subtitle={
+                                      invCat.receivedPaise > 0
+                                        ? `${formatTxnCount(invCat.transactionCount)} · Sent ${formatPaise(invCat.sentPaise, { round: true, spaced: true })} · Recv ${formatPaise(invCat.receivedPaise, { round: true, spaced: true })}`
+                                        : `${formatTxnCount(invCat.transactionCount)} · ${invCat.sharePct}% of investments`
+                                    }
                                     actualPaise={invCat.actualPaise}
                                     netFallbackLabel={isSelected ? 'Filtered' : ''}
                                     progressPct={invCat.sharePct}
@@ -890,11 +935,17 @@ export function ExpenseInsightsScreen() {
                             />
                           }
                           title="Investments"
-                          subtitle={
+                          subtitle={[
+                            formatTxnCount(rollover.investments.transactionCount),
                             rollover.investments.budgetPaise !== null
-                              ? `${formatTxnCount(rollover.investments.transactionCount)} · Budget ${formatPaise(rollover.investments.budgetPaise, { round: true, spaced: true })}`
-                              : `${formatTxnCount(rollover.investments.transactionCount)} · Budget NA`
-                          }
+                              ? `Budget ${formatPaise(rollover.investments.budgetPaise, { round: true, spaced: true })}`
+                              : 'Budget NA',
+                            ...(rollover.investments.receivedPaise > 0
+                              ? [
+                                  `Sent ${formatPaise(rollover.investments.sentPaise, { round: true, spaced: true })} · Recv ${formatPaise(rollover.investments.receivedPaise, { round: true, spaced: true })}`,
+                                ]
+                              : []),
+                          ].join(' · ')}
                           actualPaise={rollover.investments.actualPaise}
                           netBalancePaise={rollover.investments.netBalancePaise}
                           netToneMode="neutral"

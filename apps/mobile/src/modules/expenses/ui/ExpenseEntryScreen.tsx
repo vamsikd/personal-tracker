@@ -82,11 +82,13 @@ import {
   formatLocalDateIso,
   getLinkedTransactionId,
   getReceivableStatusPresentation,
+  type InvestmentDirection,
   isOneTimeCategory,
   isReceivableParentTransaction,
   normalizeAliasKey,
   type ParsedSmsTransaction,
   parseFinancialSms,
+  parseSmsCashFlowDirection,
   type ReceivableDetails,
   recognizeMerchantAndCategory,
   resolveExpenseTypeForCategory,
@@ -125,6 +127,7 @@ interface EntryPrefill {
   categoryId: string | null;
   date: string;
   receivedAt: string | null;
+  investmentDirection: InvestmentDirection | null;
   transferDirection: TransferDirection | null;
   advanceDirection: AdvanceDirection | null;
   linkedTransactionId: string | null;
@@ -182,6 +185,7 @@ export function ExpenseEntryScreen() {
     prefillCategoryId?: string;
     prefillDate?: string;
     prefillReceivedAt?: string;
+    prefillInvestmentDirection?: string;
     prefillTransferDirection?: string;
     prefillAdvanceDirection?: string;
     prefillLinkedTransactionId?: string;
@@ -212,6 +216,12 @@ export function ExpenseEntryScreen() {
         categoryId: firstParam(params.prefillCategoryId) ?? null,
         date: firstParam(params.prefillDate) ?? formatLocalDateIso(new Date()),
         receivedAt: firstParam(params.prefillReceivedAt) ?? null,
+        investmentDirection:
+          firstParam(params.prefillInvestmentDirection) === 'in'
+            ? 'in'
+            : firstParam(params.prefillInvestmentDirection) === 'out'
+              ? 'out'
+              : null,
         transferDirection:
           firstParam(params.prefillTransferDirection) === 'in'
             ? 'in'
@@ -296,6 +306,11 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [type, setType] = useState<ExpenseType>(
     existing?.type ?? prefill?.type ?? 'expense',
   );
+  const [investmentDirection, setInvestmentDirection] = useState<InvestmentDirection>(
+    (existing?.type === 'investment' ? (existing.investmentDirection ?? 'out') : null) ??
+      prefill?.investmentDirection ??
+      'out',
+  );
   const [transferDirection, setTransferDirection] = useState<TransferDirection>(
     (existing?.type === 'transfer' ? existing.transferDirection : null) ??
       prefill?.transferDirection ??
@@ -373,9 +388,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [smsMessageHash, setSmsMessageHash] = useState<string | null>(
     existing?.smsMessageHash ?? prefill?.draftHash ?? null,
   );
-  const [sourceSmsInput, setSourceSmsInput] = useState<string>(
-    existing?.sourceSms ?? prefill?.sourceSms ?? '',
-  );
+  const [sourceSmsInput, setSourceSmsInput] = useState<string>(prefill?.sourceSms ?? '');
   const [pendingDraftHash, setPendingDraftHash] = useState<string | null>(
     prefill?.draftHash ?? null,
   );
@@ -780,6 +793,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       description: trimmedDescription.length > 0 ? trimmedDescription.slice(0, 240) : null,
       transactionDate,
       transactionAt,
+      investmentDirection: type === 'investment' ? investmentDirection : undefined,
       transferDirection: type === 'transfer' ? transferDirection : null,
       advanceDirection: type === 'advance' ? advanceDirection : undefined,
       receivable:
@@ -802,7 +816,6 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       cardLastFour: selectedSource?.lastFourDigits ?? cardLastFour,
       entryMethod,
       smsMessageHash,
-      sourceSms: sourceSmsInput.trim().length > 0 ? sourceSmsInput.trim().slice(0, 600) : null,
     });
 
     Keyboard.dismiss();
@@ -843,6 +856,10 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     setFormError(null);
     setAmountInput(String(parsed.amountPaise / 100));
     setType(parsed.type);
+    setInvestmentDirection(
+      parsed.investmentDirection ??
+        (parsed.type === 'income' || parsed.type === 'refund' ? 'in' : 'out'),
+    );
     setTransferDirection(
       parsed.transferDirection ??
         (parsed.type === 'income' || parsed.type === 'refund' ? 'in' : 'out'),
@@ -912,6 +929,8 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           notes: parsedPaste.merchant,
           transactionDate: parsedPaste.transactionDate,
           transactionAt: combineLocalDateAndTimeIso(parsedPaste.transactionDate, nowIso),
+          investmentDirection:
+            parsedPaste.type === 'investment' ? (parsedPaste.investmentDirection ?? 'out') : undefined,
           transferDirection:
             parsedPaste.type === 'transfer' ? (parsedPaste.transferDirection ?? null) : null,
           paymentSourceId: parsedPaste.paymentSourceId,
@@ -920,7 +939,6 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           cardLastFour: parsedPaste.cardLastFour,
           entryMethod: 'sms_paste',
           smsMessageHash: hash,
-          sourceSms: pastedSms.trim().length > 0 ? pastedSms.trim().slice(0, 600) : null,
         }),
       );
       router.back();
@@ -1309,6 +1327,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                             const inferredDir: AdvanceDirection =
                               prevType === 'income' ||
                               prevType === 'refund' ||
+                              (prevType === 'investment' && investmentDirection === 'in') ||
                               (prevType === 'transfer' && transferDirection === 'in')
                                 ? 'received'
                                 : 'given';
@@ -1323,6 +1342,16 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                           }
                           return;
                         }
+                        if (nextType === 'investment' && prevType !== 'investment') {
+                          setInvestmentDirection(
+                            prevType === 'income' ||
+                              prevType === 'refund' ||
+                              (prevType === 'transfer' && transferDirection === 'in') ||
+                              (prevType === 'advance' && advanceDirection === 'received')
+                              ? 'in'
+                              : 'out',
+                          );
+                        }
                         const nextKind = categoryKindForExpenseType(nextType);
                         const currentCat = categories.find((c) => c.id === effectiveCategoryId);
                         if (nextType === 'transfer') {
@@ -1330,7 +1359,12 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                           setCategoryTouched(true);
                           if (prevType !== 'transfer') {
                             setTransferDirection(
-                              prevType === 'income' || prevType === 'refund' ? 'in' : 'out',
+                              prevType === 'income' ||
+                                prevType === 'refund' ||
+                                (prevType === 'investment' && investmentDirection === 'in') ||
+                                (prevType === 'advance' && advanceDirection === 'received')
+                                ? 'in'
+                                : 'out',
                             );
                           }
                         } else if (!currentCat || currentCat.kind !== nextKind || currentCat.id === ADVANCE_CATEGORY_ID) {
@@ -1696,6 +1730,42 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                     </View>
                   ) : null}
 
+                  {type === 'investment' ? (
+                    <View className="gap-1">
+                      <Text variant="caption" className="font-medium">
+                        Direction
+                      </Text>
+                      <SegmentedControl<InvestmentDirection>
+                        accessibilityLabel="Investment direction"
+                        value={investmentDirection}
+                        disabled={readOnly}
+                        onChange={setInvestmentDirection}
+                        options={[
+                          {
+                            value: 'out',
+                            label: 'Sent',
+                            renderIcon: (selected) => (
+                              <ArrowUpRight
+                                size={14}
+                                color={selected ? palette.primary : palette.mutedForeground}
+                              />
+                            ),
+                          },
+                          {
+                            value: 'in',
+                            label: 'Received',
+                            renderIcon: (selected) => (
+                              <ArrowDownLeft
+                                size={14}
+                                color={selected ? palette.primary : palette.mutedForeground}
+                              />
+                            ),
+                          },
+                        ]}
+                      />
+                    </View>
+                  ) : null}
+
                   {type === 'transfer' ? (
                     <View className="gap-1">
                       <Text variant="caption" className="font-medium">
@@ -1941,16 +2011,19 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                     <Text variant="caption" className="font-medium">
                       Description (optional)
                     </Text>
-                    <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
+                    <View className="min-h-[88px] flex-row items-start rounded-xl border border-input bg-muted px-3 py-2">
                       <TextInput
                         value={descriptionInput}
                         onChangeText={setDescriptionInput}
                         editable={!readOnly}
+                        multiline
+                        numberOfLines={3}
+                        textAlignVertical="top"
                         maxLength={240}
                         placeholder="Add extra context or memo..."
                         placeholderTextColor={palette.mutedForeground}
-                        style={{ color: palette.foreground }}
-                        className="flex-1 py-2 text-[15px]"
+                        style={{ color: palette.foreground, minHeight: 72 }}
+                        className="flex-1 text-[15px] leading-5"
                       />
                       {!readOnly && descriptionInput.length > 0 ? (
                         <Pressable
@@ -1996,7 +2069,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                       />
                     </>
                   ) : null}
-                  {sourceSmsInput.trim().length > 0 ? (
+                  {!isEditing && sourceSmsInput.trim().length > 0 ? (
                     <View className="gap-1">
                       <View className="flex-row items-center justify-between gap-2">
                         <View className="flex-row items-center gap-1">
@@ -2005,7 +2078,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                           </Text>
                           <InfoTip
                             title="Source SMS"
-                            message="Read-only original bank SMS text attached for quick reference. Auto-filled when approving from In Review or Paste SMS, and visible to members in a shared space."
+                            message="Read-only original bank SMS shown while reviewing or pasting. Never saved on the confirmed transaction."
                           />
                         </View>
                         <Pressable
@@ -2061,7 +2134,9 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                                 ? 'Save Return'
                                 : 'Save Advance'
                               : type === 'investment'
-                                ? 'Save Investment'
+                                ? investmentDirection === 'in'
+                                  ? 'Save Redemption'
+                                  : 'Save Investment'
                                 : type === 'income'
                                   ? 'Save Income'
                                   : type === 'transfer'
@@ -2145,6 +2220,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         paymentSourceId: parsedPaste.paymentSourceId,
                         paymentSourceName: parsedPaste.paymentSourceName,
                         cardLastFour: parsedPaste.cardLastFour,
+                        investmentDirection: parsedPaste.investmentDirection ?? null,
                         transferDirection: parsedPaste.transferDirection ?? null,
                         transferDirectionLabel: parsedPaste.transferDirectionLabel ?? null,
                       }}
@@ -2204,9 +2280,16 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
               prev
                 ? (() => {
                     const nextType = resolveExpenseTypeForCategory(prev.type, cat.id, cat.kind);
+                    const pasteSmsBody = pastedSms.trim();
                     return {
                       ...prev,
                       type: nextType,
+                      investmentDirection:
+                        nextType === 'investment'
+                          ? (prev.investmentDirection ??
+                            (pasteSmsBody ? parseSmsCashFlowDirection(pasteSmsBody) : null) ??
+                            (prev.type === 'income' || prev.type === 'refund' ? 'in' : 'out'))
+                          : null,
                       transferDirection:
                         nextType === 'transfer'
                           ? (prev.transferDirection ??

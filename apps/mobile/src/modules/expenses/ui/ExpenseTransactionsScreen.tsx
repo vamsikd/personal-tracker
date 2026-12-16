@@ -51,6 +51,7 @@ import {
   getTransactionAdvanceDirection,
   groupExpensesByDate,
   isReceivableParentTransaction,
+  parseSmsCashFlowDirection,
   type ReceivableStatus,
   resolveExpenseTypeForCategory,
   type SmsDraft,
@@ -319,6 +320,8 @@ export function ExpenseTransactionsScreen() {
           description: draft.description ?? null,
           transactionDate: draft.transactionDate,
           transactionAt: draft.receivedAt,
+          investmentDirection:
+            draft.type === 'investment' ? (draft.investmentDirection ?? 'out') : undefined,
           transferDirection: draft.type === 'transfer' ? (draft.transferDirection ?? null) : null,
           paymentSourceId: draft.paymentSourceId,
           paymentSourceName: draft.paymentSourceName,
@@ -326,7 +329,6 @@ export function ExpenseTransactionsScreen() {
           cardLastFour: draft.cardLastFour,
           entryMethod: 'sms_auto',
           smsMessageHash: draft.smsMessageHash,
-          sourceSms: draft.sourceSms ?? null,
         }),
       });
     } catch (err) {
@@ -353,6 +355,9 @@ export function ExpenseTransactionsScreen() {
         ...(draft.categoryId ? { prefillCategoryId: draft.categoryId } : {}),
         prefillDate: draft.transactionDate,
         prefillReceivedAt: draft.receivedAt,
+        ...(draft.investmentDirection
+          ? { prefillInvestmentDirection: draft.investmentDirection }
+          : {}),
         ...(draft.transferDirection ? { prefillTransferDirection: draft.transferDirection } : {}),
         prefillSourceId: draft.paymentSourceId ?? 'src_other',
         ...(draft.cardLastFour ? { prefillLastFour: draft.cardLastFour } : {}),
@@ -370,6 +375,12 @@ export function ExpenseTransactionsScreen() {
     setCategoryPickerDraft(null);
     setReviewError(null);
     const nextType = resolveExpenseTypeForCategory(draft.type, categoryId, categoryKind);
+    const nextInvestmentDirection =
+      nextType === 'investment'
+        ? (draft.investmentDirection ??
+          (draft.sourceSms ? parseSmsCashFlowDirection(draft.sourceSms) : null) ??
+          (draft.type === 'income' || draft.type === 'refund' ? 'in' : 'out'))
+        : null;
     const nextDirection =
       nextType === 'transfer'
         ? (draft.transferDirection ??
@@ -382,6 +393,7 @@ export function ExpenseTransactionsScreen() {
         type: nextType,
         categoryId,
         categoryName,
+        investmentDirection: nextInvestmentDirection,
         transferDirection: nextDirection,
         transferDirectionLabel: nextDirectionLabel,
         manuallyEdited: true,
@@ -769,6 +781,7 @@ export function ExpenseTransactionsScreen() {
                             paymentSourceId: draft.paymentSourceId,
                             paymentSourceName: draft.paymentSourceName,
                             cardLastFour: draft.cardLastFour,
+                            investmentDirection: draft.investmentDirection ?? null,
                             transferDirection: draft.transferDirection ?? null,
                             transferDirectionLabel: draft.transferDirectionLabel ?? null,
                           }}

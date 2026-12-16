@@ -18,6 +18,7 @@ import { formatDisplayDateTime } from '@/core/utils';
 
 import {
   type ExpenseType,
+  type InvestmentDirection,
   resolveTransactionAmountSign,
   type TransferDirection,
 } from '../domain';
@@ -34,6 +35,8 @@ export interface SmsReviewItem {
   paymentSourceId: string | null;
   paymentSourceName: string;
   cardLastFour: string | null;
+  /** Optional cash-flow direction (`'out'` | `'in'`) for investment items. */
+  investmentDirection?: InvestmentDirection | null;
   /** Optional cash-flow direction (`'in'` | `'out'`) for transfer items so `+` / `−` stays visible. */
   transferDirection?: TransferDirection | null;
   /** Optional `From → To` direction label shown on Line 2 for detected transfers (replaces category). */
@@ -70,9 +73,10 @@ export function SmsDraftReviewRow({
   onPressSource,
 }: SmsDraftReviewRowProps) {
   const { palette } = useTheme();
-  const isIncoming = item.type === 'income' || item.type === 'refund';
-  const isTransfer = item.type === 'transfer';
   const isInvestment = item.type === 'investment';
+  const isInvestmentIn = isInvestment && item.investmentDirection === 'in';
+  const isIncoming = item.type === 'income' || item.type === 'refund' || isInvestmentIn;
+  const isTransfer = item.type === 'transfer';
 
   const sourceLabel = item.paymentSourceName || 'Other';
 
@@ -128,7 +132,12 @@ export function SmsDraftReviewRow({
           </Text>
           <AmountText
             paise={item.amountPaise}
-            sign={resolveTransactionAmountSign(item.type, item.transferDirection)}
+            sign={resolveTransactionAmountSign(
+              item.type,
+              item.transferDirection,
+              undefined,
+              item.investmentDirection,
+            )}
             tone={isIncoming ? 'income' : isTransfer ? 'muted' : isInvestment ? 'default' : 'expense'}
           />
         </View>

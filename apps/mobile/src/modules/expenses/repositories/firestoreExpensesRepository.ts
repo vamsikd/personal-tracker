@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -376,7 +377,7 @@ export const firestoreExpensesRepository: ExpensesRepository = {
             updatedAt,
           );
           const batch = writeBatch(db);
-          batch.update(ref, { deletedAt: updatedAt, updatedAt });
+          batch.update(ref, { deletedAt: updatedAt, updatedAt, sourceSms: deleteField() });
           batch.set(doc(db, 'users', spaceOwnerUid, 'expenses', updatedParent.id), updatedParent);
           await batch.commit();
           return;
@@ -386,6 +387,7 @@ export const firestoreExpensesRepository: ExpensesRepository = {
       await updateDoc(ref, {
         deletedAt: updatedAt,
         updatedAt,
+        sourceSms: deleteField(),
       });
     } catch (error) {
       throw mapFirestoreError(error, 'Unable to delete expense.');

@@ -1,6 +1,7 @@
 import {
   buildTransaction,
   EXPENSE_SCHEMA_VERSION,
+  getTransactionInvestmentDirection,
   getTransactionTransferDirection,
   receivableDetailsSchema,
   type Transaction,
@@ -33,7 +34,8 @@ describe('Transaction discriminated union & ReceivableDetails', () => {
     const items: Transaction[] = [
       buildTransaction({ ...BASE, id: 't-exp', type: 'expense', description: 'Weekly veggies' }),
       buildTransaction({ ...BASE, id: 't-inc', type: 'income', categoryId: 'cat_salary', categoryName: 'Salary' }),
-      buildTransaction({ ...BASE, id: 't-inv', type: 'investment', categoryId: 'cat_mutual_funds', categoryName: 'Mutual Funds' }),
+      buildTransaction({ ...BASE, id: 't-inv', type: 'investment', categoryId: 'cat_mutual_funds', categoryName: 'Mutual Funds', investmentDirection: 'out' }),
+      buildTransaction({ ...BASE, id: 't-inv-in', type: 'investment', categoryId: 'cat_mutual_funds', categoryName: 'Mutual Funds', investmentDirection: 'in' }),
       buildTransaction({
         ...BASE,
         id: 't-trf',
@@ -70,14 +72,20 @@ describe('Transaction discriminated union & ReceivableDetails', () => {
       if (item.type === 'advance') {
         expect(item.advanceDirection).toBe('given');
       }
+      if (item.type === 'investment') {
+        expect(getTransactionInvestmentDirection(item)).toBe(item.id === 't-inv-in' ? 'in' : 'out');
+      } else {
+        expect(getTransactionInvestmentDirection(item)).toBeNull();
+      }
     }
   });
 
-  it('parses legacy Firestore expense documents without description/receivable and with transferDirection: null', () => {
+  it('parses legacy Firestore expense documents without description/receivable and strips sourceSms', () => {
     const legacyDoc = {
       ...BASE,
       type: 'expense',
       transferDirection: null,
+      sourceSms: 'Rs. 1,500 spent on UPI',
     };
 
     const parsed = transactionSchema.safeParse(legacyDoc);
@@ -85,6 +93,18 @@ describe('Transaction discriminated union & ReceivableDetails', () => {
     if (parsed.success && parsed.data.type === 'expense') {
       expect(parsed.data.description).toBeUndefined();
       expect(parsed.data.receivable).toBeUndefined();
+      expect('sourceSms' in parsed.data).toBe(false);
+    }
+
+    const legacyInv = transactionSchema.safeParse({
+      ...BASE,
+      type: 'investment',
+      categoryId: 'cat_inv_mutual_funds',
+      categoryName: 'Mutual Funds',
+    });
+    expect(legacyInv.success).toBe(true);
+    if (legacyInv.success && legacyInv.data.type === 'investment') {
+      expect(getTransactionInvestmentDirection(legacyInv.data)).toBe('out');
     }
   });
 

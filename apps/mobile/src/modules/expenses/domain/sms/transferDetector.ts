@@ -56,15 +56,20 @@ function inferExpenseFlowPolarity(expense: Expense): FlowPolarity | null {
   if (expense.type === 'refund') {
     return null;
   }
-  const body = expense.sourceSms?.trim() ?? '';
-  if (body.length === 0) {
+  if (expense.type === 'transfer') {
+    if (expense.transferDirection === 'in') {
+      return 'inflow';
+    }
+    if (expense.transferDirection === 'out') {
+      return 'outflow';
+    }
     return null;
   }
-  if (DEBIT_VERB_REGEX.test(body)) {
-    return 'outflow';
+  if (expense.type === 'investment') {
+    return (expense.investmentDirection ?? 'out') === 'in' ? 'inflow' : 'outflow';
   }
-  if (CREDIT_VERB_REGEX.test(body)) {
-    return 'inflow';
+  if (expense.type === 'advance') {
+    return expense.advanceDirection === 'received' ? 'inflow' : 'outflow';
   }
   return null;
 }
