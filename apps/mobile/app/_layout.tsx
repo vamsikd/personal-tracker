@@ -15,7 +15,6 @@ import { AuthProvider, useAuth } from '@/core/auth';
 import { getEnvConfigResult } from '@/core/config';
 import {
   configureLocalNotifications,
-  ensureNotificationPermissionIfUndetermined,
   registerAndWatchFcmToken,
   resolveNotificationDeepLink,
   subscribeToFcmNotifications,
@@ -122,17 +121,17 @@ function AccessGateNavigator() {
       envResult.ok ? (envResult.config.notificationServiceUrl ?? null) : null,
     );
 
-    void ensureNotificationPermissionIfUndetermined();
-
     let cancelled = false;
     let unsubscribeRefresh: (() => void) | undefined;
-    void registerAndWatchFcmToken(user.uid).then((cleanup) => {
-      if (cancelled) {
-        cleanup();
-      } else {
-        unsubscribeRefresh = cleanup;
-      }
-    });
+    void registerAndWatchFcmToken(user.uid)
+      .then((cleanup) => {
+        if (cancelled) {
+          cleanup();
+        } else {
+          unsubscribeRefresh = cleanup;
+        }
+      })
+      .catch(() => undefined);
 
     return () => {
       cancelled = true;

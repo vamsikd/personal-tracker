@@ -1,18 +1,36 @@
 import {
   buildSmsDraftNotificationPayload,
   dispatchSmsDraftNotificationBestEffort,
+  extractActorFirstName,
   formatSafeSmsDraftSummary,
 } from '../notificationDispatcher';
 
 describe('notificationDispatcher', () => {
-  it('formats safe non-PII summaries matching Kotlin SmsCoreParser', () => {
+  it('extracts actor first name cleanly including single-letter initials', () => {
+    expect(extractActorFirstName('Vamsi Krishna')).toBe('Vamsi');
+    expect(extractActorFirstName('D Vamsi Krishna')).toBe('Vamsi');
+    expect(extractActorFirstName('D. Vamsi Krishna')).toBe('Vamsi');
+    expect(extractActorFirstName('   ')).toBeNull();
+    expect(extractActorFirstName(null)).toBeNull();
+  });
+
+  it('formats safe non-PII summaries matching Kotlin SmsCoreParser with and without actor name', () => {
     expect(
       formatSafeSmsDraftSummary({
         type: 'expense',
         amountPaise: 45000,
         merchant: 'Swiggy',
       }),
-    ).toBe('New expense ₹450 at Swiggy to review');
+    ).toBe('Spent ₹450 at Swiggy');
+
+    expect(
+      formatSafeSmsDraftSummary({
+        type: 'expense',
+        amountPaise: 1372856,
+        merchant: 'AGODA',
+        actorDisplayName: 'D Vamsi Krishna',
+      }),
+    ).toBe('Vamsi spent ₹13,728.56 at AGODA');
 
     expect(
       formatSafeSmsDraftSummary({
@@ -20,7 +38,33 @@ describe('notificationDispatcher', () => {
         amountPaise: 125050,
         rawCounterparty: 'ACME Corp',
       }),
-    ).toBe('New income ₹1,250.50 from ACME Corp to review');
+    ).toBe('Received ₹1,250.50 from ACME Corp');
+
+    expect(
+      formatSafeSmsDraftSummary({
+        type: 'income',
+        amountPaise: 125050,
+        rawCounterparty: 'ACME Corp',
+        actorDisplayName: 'Vamsi Krishna',
+      }),
+    ).toBe('Vamsi received ₹1,250.50 from ACME Corp');
+
+    expect(
+      formatSafeSmsDraftSummary({
+        type: 'refund',
+        amountPaise: 45000,
+        merchant: 'Swiggy',
+      }),
+    ).toBe('Refund of ₹450 from Swiggy');
+
+    expect(
+      formatSafeSmsDraftSummary({
+        type: 'refund',
+        amountPaise: 45000,
+        merchant: 'Swiggy',
+        actorDisplayName: 'Vamsi',
+      }),
+    ).toBe('Vamsi got a ₹450 refund from Swiggy');
 
     expect(
       formatSafeSmsDraftSummary({
@@ -28,7 +72,16 @@ describe('notificationDispatcher', () => {
         amountPaise: 500000,
         merchant: 'Self',
       }),
-    ).toBe('New transfer ₹5,000 to review');
+    ).toBe('Transferred ₹5,000');
+
+    expect(
+      formatSafeSmsDraftSummary({
+        type: 'transfer',
+        amountPaise: 500000,
+        merchant: 'Self',
+        actorDisplayName: 'Vamsi',
+      }),
+    ).toBe('Vamsi transferred ₹5,000');
   });
 
   it('builds moduleSpace payload with identical idempotencyKey as Kotlin worker', () => {
@@ -36,7 +89,7 @@ describe('notificationDispatcher', () => {
       spaceOwnerUid: 'owner-uid-1',
       senderUid: 'alice-uid-1',
       smsMessageHash: 'abc123hash',
-      safeSummary: 'New expense ₹450 at Swiggy to review',
+      safeSummary: 'Vamsi spent ₹450 at Swiggy',
     });
 
     expect(payload).toEqual({
@@ -52,7 +105,7 @@ describe('notificationDispatcher', () => {
       },
       notification: {
         title: 'New transaction to review',
-        body: 'New expense ₹450 at Swiggy to review',
+        body: 'Vamsi spent ₹450 at Swiggy',
         deepLink: 'personaltracker://transactions?tab=review',
       },
     });

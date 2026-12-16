@@ -36,7 +36,7 @@ import {
 
 export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
   const queryClient = useQueryClient();
-  const { getIdToken } = useAuth();
+  const { user, getIdToken } = useAuth();
   const { userUid, spaceOwnerUid, permission, canRead, canWrite } = useExpenseSpace();
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
@@ -147,7 +147,10 @@ export function useSmsReviewQueue(options: { enableAutoScan?: boolean } = {}) {
                   spaceOwnerUid,
                   senderUid: userUid,
                   smsMessageHash: draft.smsMessageHash,
-                  safeSummary: formatSafeSmsDraftSummary(draft),
+                  safeSummary: formatSafeSmsDraftSummary({
+                    ...draft,
+                    actorDisplayName: user?.displayName,
+                  }),
                 }),
               ),
             );

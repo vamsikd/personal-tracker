@@ -347,25 +347,77 @@ internal object SmsCoreParser {
     }
   }
 
-  fun formatSafeSummary(type: String, amountPaise: Long, counterparty: String?): String {
+  private const val MAX_ACTOR_NAME_CHARS = 24
+
+  fun extractActorFirstName(displayName: String?): String? {
+    val trimmed = displayName?.trim() ?: return null
+    if (trimmed.isEmpty()) {
+      return null
+    }
+    val parts = trimmed.split(WHITESPACE_REGEX)
+    val first = parts.firstOrNull() ?: ""
+    val candidate = if (parts.size >= 2 && first.trimEnd('.').length == 1) {
+      parts[1]
+    } else {
+      first
+    }
+    val bounded = candidate.take(MAX_ACTOR_NAME_CHARS).trim()
+    return bounded.ifEmpty { null }
+  }
+
+  fun formatSafeSummary(
+    type: String,
+    amountPaise: Long,
+    counterparty: String?,
+    actorDisplayName: String? = null,
+  ): String {
     val amountText = formatPaiseCompact(amountPaise)
     val safeCounterparty = counterparty?.trim()?.takeIf { it.isNotEmpty() }
+    val actor = extractActorFirstName(actorDisplayName)
     return when (type) {
-      "income" -> if (safeCounterparty != null) {
-        "New income $amountText from $safeCounterparty to review"
+      "income" -> if (actor != null) {
+        if (safeCounterparty != null) {
+          "$actor received $amountText from $safeCounterparty"
+        } else {
+          "$actor received $amountText"
+        }
       } else {
-        "New income $amountText to review"
+        if (safeCounterparty != null) {
+          "Received $amountText from $safeCounterparty"
+        } else {
+          "Received $amountText"
+        }
       }
-      "refund" -> if (safeCounterparty != null) {
-        "New refund $amountText from $safeCounterparty to review"
+      "refund" -> if (actor != null) {
+        if (safeCounterparty != null) {
+          "$actor got a $amountText refund from $safeCounterparty"
+        } else {
+          "$actor got a $amountText refund"
+        }
       } else {
-        "New refund $amountText to review"
+        if (safeCounterparty != null) {
+          "Refund of $amountText from $safeCounterparty"
+        } else {
+          "Refund of $amountText"
+        }
       }
-      "transfer" -> "New transfer $amountText to review"
-      else -> if (safeCounterparty != null) {
-        "New expense $amountText at $safeCounterparty to review"
+      "transfer" -> if (actor != null) {
+        "$actor transferred $amountText"
       } else {
-        "New expense $amountText to review"
+        "Transferred $amountText"
+      }
+      else -> if (actor != null) {
+        if (safeCounterparty != null) {
+          "$actor spent $amountText at $safeCounterparty"
+        } else {
+          "$actor spent $amountText"
+        }
+      } else {
+        if (safeCounterparty != null) {
+          "Spent $amountText at $safeCounterparty"
+        } else {
+          "Spent $amountText"
+        }
       }
     }
   }

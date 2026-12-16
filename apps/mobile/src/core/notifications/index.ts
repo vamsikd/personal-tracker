@@ -3,6 +3,7 @@ export {
   getOrCreateFcmDeviceId,
   type NotificationDeepLinkRoute,
   registerAndWatchFcmToken,
+  registerFcmDeviceToken,
   resolveNotificationDeepLink,
   subscribeToFcmNotifications,
   unregisterFcmDeviceToken,
@@ -32,6 +33,7 @@ export {
 export {
   buildSmsDraftNotificationPayload,
   dispatchSmsDraftNotificationBestEffort,
+  extractActorFirstName,
   formatSafeSmsDraftSummary,
   type ModuleSpaceNotificationPayload,
 } from './notificationDispatcher';

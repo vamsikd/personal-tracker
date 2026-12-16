@@ -14,7 +14,10 @@ import { Platform } from 'react-native';
 import { getFirebaseFirestore } from '@/core/firebase';
 import { generateId } from '@/core/utils';
 
-import { ensureNotificationPermissionIfUndetermined } from './localNotifications';
+import {
+  ensureNotificationPermissionIfUndetermined,
+  getNotificationPermissionStatus,
+} from './localNotifications';
 
 const FCM_DEVICE_ID_STORAGE_KEY = 'personal-tracker.notifications.fcmDeviceId.v1';
 const DEFAULT_EXPENSES_REVIEW_DEEP_LINK = 'personaltracker://transactions?tab=review';
@@ -68,6 +71,33 @@ async function writeDeviceToken(uid: string, deviceId: string, token: string): P
     updatedAt: new Date().toISOString(),
     appVersion,
   });
+}
+
+/**
+ * Registers the current FCM token under `users/{uid}/deviceTokens/{deviceId}` without prompting
+ * when notification permission is already granted (e.g. immediately after toggling Notifications ON).
+ */
+export async function registerFcmDeviceToken(uid: string): Promise<void> {
+  if (!uid || !isSupportedPushPlatform()) {
+    return;
+  }
+
+  const permission = await getNotificationPermissionStatus();
+  if (permission !== 'granted') {
+    return;
+  }
+
+  const deviceId = await getOrCreateFcmDeviceId();
+  const messaging = getMessaging();
+
+  try {
+    const token = await getToken(messaging);
+    if (token) {
+      await writeDeviceToken(uid, deviceId, token);
+    }
+  } catch {
+    // Non-blocking: offline or Play Services unavailability should never break caller UX.
+  }
 }
 
 /**

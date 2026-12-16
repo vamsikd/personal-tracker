@@ -84,10 +84,19 @@ class SmsBackgroundSyncWorker(
     }
 
     // Step 3: Post local summary notification on this phone (all roles, including viewer).
+    val actorDisplayName = user.displayName?.takeIf { it.isNotBlank() }
+      ?: user.providerData.firstOrNull { !it.displayName.isNullOrBlank() }?.displayName
+    val notificationSummary = SmsCoreParser.formatSafeSummary(
+      type = parsed.type,
+      amountPaise = parsed.amountPaise,
+      counterparty = parsed.rawCounterparty,
+      actorDisplayName = actorDisplayName,
+    )
+
     SmsLocalNotifier.postReviewNotification(
       context = applicationContext,
       title = "New transaction to review",
-      body = parsed.safeSummary,
+      body = notificationSummary,
     )
 
     // Step 4: Best-effort generic notification service call when configured (BOW-12).
@@ -100,7 +109,7 @@ class SmsBackgroundSyncWorker(
         spaceOwnerUid = spaceOwnerUid,
         senderUid = user.uid,
         smsMessageHash = parsed.smsMessageHash,
-        safeSummary = parsed.safeSummary,
+        safeSummary = notificationSummary,
       )
     }
 

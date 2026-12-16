@@ -21,31 +21,62 @@ export interface ModuleSpaceNotificationPayload {
   };
 }
 
+const MAX_ACTOR_NAME_CHARS = 24;
+
+export function extractActorFirstName(displayName: string | null | undefined): string | null {
+  const trimmed = displayName?.trim() ?? '';
+  if (!trimmed) {
+    return null;
+  }
+
+  const parts = trimmed.split(/\s+/);
+  const first = parts[0] ?? '';
+  const candidate =
+    parts.length >= 2 && first.replace(/\.+$/, '').length === 1
+      ? (parts[1] ?? first)
+      : first;
+  const bounded = candidate.slice(0, MAX_ACTOR_NAME_CHARS).trim();
+  return bounded.length > 0 ? bounded : null;
+}
+
 export function formatSafeSmsDraftSummary(draft: {
   type: string;
   amountPaise: number;
   merchant?: string | null;
   rawCounterparty?: string | null;
+  actorDisplayName?: string | null;
 }): string {
   const amountText = formatPaise(draft.amountPaise, { compact: true });
   const counterparty = (draft.merchant ?? draft.rawCounterparty ?? '').trim();
+  const actor = extractActorFirstName(draft.actorDisplayName);
 
   if (draft.type === 'income') {
+    if (actor) {
+      return counterparty
+        ? `${actor} received ${amountText} from ${counterparty}`
+        : `${actor} received ${amountText}`;
+    }
     return counterparty
-      ? `New income ${amountText} from ${counterparty} to review`
-      : `New income ${amountText} to review`;
+      ? `Received ${amountText} from ${counterparty}`
+      : `Received ${amountText}`;
   }
   if (draft.type === 'refund') {
+    if (actor) {
+      return counterparty
+        ? `${actor} got a ${amountText} refund from ${counterparty}`
+        : `${actor} got a ${amountText} refund`;
+    }
     return counterparty
-      ? `New refund ${amountText} from ${counterparty} to review`
-      : `New refund ${amountText} to review`;
+      ? `Refund of ${amountText} from ${counterparty}`
+      : `Refund of ${amountText}`;
   }
   if (draft.type === 'transfer') {
-    return `New transfer ${amountText} to review`;
+    return actor ? `${actor} transferred ${amountText}` : `Transferred ${amountText}`;
   }
-  return counterparty
-    ? `New expense ${amountText} at ${counterparty} to review`
-    : `New expense ${amountText} to review`;
+  if (actor) {
+    return counterparty ? `${actor} spent ${amountText} at ${counterparty}` : `${actor} spent ${amountText}`;
+  }
+  return counterparty ? `Spent ${amountText} at ${counterparty}` : `Spent ${amountText}`;
 }
 
 export function buildSmsDraftNotificationPayload(params: {

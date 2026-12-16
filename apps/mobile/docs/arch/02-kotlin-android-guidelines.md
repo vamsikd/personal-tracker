@@ -38,7 +38,7 @@ Follow **"lean native core, rich TypeScript enrichment"**—keep Android Kotlin 
 ## 4. Cross-Language Parity & Release/R8 Safety
 
 - **Shared golden parity vectors:** Whenever Kotlin mirrors TypeScript logic (such as core SMS field extraction and SHA-256 `smsMessageHash`), validate both implementations against the exact same anonymized JSON golden test vectors (`JUnit` in Kotlin + `Jest` in TypeScript) so hashes and extracted amounts/dates never drift.
-- **R8 / ProGuard safety:** Release APKs run R8 minification (`enableMinifyInReleaseBuilds`). Prefer `org.json.JSONObject` / explicit `Map` construction over reflection-based JSON mappers, or add explicit `-keep` rules in ProGuard configuration for any reflected data classes. R8 Full Mode also strips reflective no-arg/worker constructors unless explicitly kept (`<init>()`) in `consumer-rules.pro` (e.g., Room `RoomDatabase` / `WorkDatabase_Impl`, `ListenableWorker`, and `androidx.startup.Initializer`), so any native/Gradle change must be smoke-tested on a release-minified `-rc.1` preview APK before final tagging.
+- **R8 / ProGuard safety:** Release APKs run R8 minification (`enableMinifyInReleaseBuilds`). Prefer `org.json.JSONObject` / explicit `Map` construction over reflection-based JSON mappers, or add explicit `-keep` rules in ProGuard configuration for any reflected data classes. R8 Full Mode also strips reflective no-arg/worker constructors unless explicitly kept (`<init>()`) in `consumer-rules.pro` (e.g., Room `RoomDatabase` / `WorkDatabase_Impl`, `ListenableWorker`, and `androidx.startup.Initializer`), so any native/Gradle change must be smoke-tested on the release-minified preview APK on your own phone before distributing to family devices.
 
 ---
 
