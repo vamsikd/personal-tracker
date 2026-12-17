@@ -2,9 +2,9 @@
 
 - **Scope:** apps/mobile
 - **BoW:** [02-expenses.md](../bow/02-expenses.md)
-- **Related ADRs:** [ADR-0001](../../../../docs/adr/0001-phased-zero-cost-architecture.md), [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0004](../../../../docs/adr/0004-decoupled-invites-and-peer-module-sharing.md), [ADR-0005](../../../../docs/adr/0005-on-device-sms-module-and-native-capabilities.md), [ADR-0006](../../../../docs/adr/0006-shared-firestore-sms-review-queue.md), [ADR-0007](../../../../docs/adr/0007-background-sms-sync-and-generic-notification-service.md)
+- **Related ADRs:** [ADR-0001](../../../../docs/adr/0001-phased-zero-cost-architecture.md), [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0004](../../../../docs/adr/0004-decoupled-invites-and-peer-module-sharing.md), [ADR-0005](../../../../docs/adr/0005-on-device-sms-module-and-native-capabilities.md), [ADR-0006](../../../../docs/adr/0006-shared-firestore-sms-review-queue.md), [ADR-0007](../../../../docs/adr/0007-background-sms-sync-and-generic-notification-service.md), [ADR-0008](../../../../docs/adr/0008-gmail-apps-script-email-ingestion-and-cross-channel-dedupe.md)
 - **Status:** Approved
-- **Last Updated:** 2026-12-14
+- **Last Updated:** 2026-12-17
 
 ## Problem & Goal
 
@@ -32,14 +32,16 @@ Logging personal and family daily expenses across UPI, credit cards, debit cards
   - **Budgets & Limits:** Overall monthly budget, per-category monthly limits, and configurable warning threshold % (default `80%` warning / `100%` exceeded), plus local budget-threshold notification alerts.
   - **Merchant Aliases (`/expenses/aliases`):** Standalone screen to create, edit, and delete learned shorthand/SMS-counterparty → canonical merchant & category mappings.
   - **SMS Detection (`/expenses/sms-settings`):** Device-local scan mode (`Off` | `Manual` | `On Open` | `Instant`), explicit privacy disclosure before Android `READ_SMS`/`RECEIVE_SMS` prompts, available to Owner, Editor, and opt-in Viewer. In `Instant` mode, a single Kotlin `WorkManager` worker (`SmsBackgroundSyncWorker`) parses transactional SMS locally and syncs drafts directly to `users/{spaceOwnerUid}/smsDrafts/{smsMessageHash}` even when the app is closed (`BOW-11`, `ADR-0007`).
-- **Composable 7-Stage On-Device SMS Parser, 3-Tier Transfer Detection & Shared Review Queue (`ADR-0006`):**
-  - Modular pure-TS pipeline (`domain/sms/`: `filter`, `amount`, `direction`, `date`, `paymentSource`, `counterparty`, `category`, `transferDetector`) filtering OTPs/promos/boilerplate locally and parsing HDFC/ICICI/SBI/IDBI UPI, card, NEFT, IMPS, and `IB FUNDS TRANSFER` formats.
-  - **3-Tier Transfer Detection:** (1) Single-SMS CC bill payments & two-source cross-account detection (`From → To`), (2) 24-hour cross-SMS batch pairing across two configured Payment Sources (keeping both muted transfer cards with `From → To` direction on Line 2), and (3) learned Merchant Aliases mapped to `Transfer`.
-  - **Shared Firestore Staging Queue (`users/{spaceOwnerUid}/smsDrafts/{smsMessageHash}`):** Ephemeral invite-queue lifecycle—approving atomically creates `expenses/{id}` and hard-deletes the draft; dismissing atomically appends the opaque hash to `expenseConfig/dismissedSms` (bounded 500-hash ring buffer) and hard-deletes the draft. Viewers may scan and submit/refresh their own drafts (`createdByUid == auth.uid`) but cannot approve, edit, or delete.
+  - **Email Detection (`/expenses/email-settings`, `BOW-13`, `ADR-0008`):** Available to Owner, Editor, and opt-in Viewer. Members choose a target Expense Space and Gmail label (default `Transactions`), generate/rotate/revoke a personal `<uid>.<secret>` ingest key (only `SHA-256(secret)` stored in `users/{uid}/emailIngestConfig/default`), and copy a pre-filled ~45-line Google Apps Script. The co-hosted `.NET 10` Cloud Run `EmailIngestion` endpoint (`POST /api/v1/ingest/email`) cleans HTML, discards OTPs/promos/statements, parses core fields + `transactionRef` (UTR/RRN), runs 2-tier cross-channel deduplication against `dismissedSms`, `smsDrafts`, and `expenses`, writes `email_auto` drafts to `users/{spaceOwnerUid}/smsDrafts/{hash}`, and dispatches in-process FCM notifications.
+- **Composable 7-Stage On-Device SMS Parser, 3-Tier Transfer Detection, Cross-Channel Deduplication & Shared Review Queue (`ADR-0006`, `ADR-0008`):**
+  - Modular pure-TS pipeline (`domain/sms/`: `filter`, `amount`, `direction`, `date`, `paymentSource`, `counterparty`, `category`, `transferDetector`) filtering OTPs/promos/boilerplate locally and parsing HDFC/ICICI/SBI/IDBI/Axis/Kotak UPI, card, NEFT, IMPS, and `IB FUNDS TRANSFER` formats alongside `transactionRef` (UTR/RRN) extraction.
+  - **Symmetric 2-Tier Cross-Channel Deduplication (SMS <-> Email):** Both Cloud Run email ingestion and TS SMS scanning suppress cross-channel duplicates via Tier 1 (exact `transactionRef` UTR/RRN match) and Tier 2 (tight fuzzy `amountPaise + type + accountSuffix/cardLastFour + ±30 min` window).
+  - **3-Tier Transfer Detection:** (1) Single-SMS CC bill payments & two-source cross-account detection (`From → To`), (2) 24-hour cross-SMS/Email batch pairing across two configured Payment Sources (keeping both muted transfer cards with `From → To` direction on Line 2), and (3) learned Merchant Aliases mapped to `Transfer`.
+  - **Shared Firestore Staging Queue (`users/{spaceOwnerUid}/smsDrafts/{smsMessageHash}`):** Ephemeral invite-queue lifecycle—approving atomically creates `expenses/{id}` and hard-deletes the draft; dismissing atomically appends the opaque hash to `expenseConfig/dismissedSms` (bounded 500-hash ring buffer) and hard-deletes the draft. Viewers may scan SMS or ingest emails and submit/refresh their own drafts (`createdByUid == auth.uid`) but cannot approve, edit, or delete.
 - **Home Dashboard:** Month switcher, pending SMS review banner (when drafts > 0), SVG monthly budget progress ring + 3-up KPI strip (`Expenses`, `Income`, `Savings`, rounded whole rupees), Category Budgets progress list, Recent Transactions (latest 5), and floating `+` FAB.
 - **Transactions Feed (`All` | `In Review`):**
-  - **All:** Search (merchant/notes), filter icon with active count + dismissible filter chips (`BottomSheet` for Type, Category, Payment Source, Entry Method), date-grouped sections with whole-rupee daily net flow, tap to edit/delete.
-  - **In Review:** Shared Firestore queue with `Scan`, swipe-right **Approve**, swipe-left **Delete**, tap to edit (read-only list + `Scan` for Viewers).
+  - **All:** Search (merchant/notes), filter icon with active count + dismissible filter chips (`BottomSheet` for Type, Category, Payment Source, Entry Method including `Email`), date-grouped sections with whole-rupee daily net flow, tap to edit/delete.
+  - **In Review:** Shared Firestore queue with `Scan`, subtle `Email` vs `SMS` badge, swipe-right **Approve**, swipe-left **Delete**, tap to edit (read-only list + `Scan` for Viewers).
 - **Insights (Analytics):** `TabBar` (`Overview` | `Categories` | `Trends`), month selector, Spend/Income/Net KPIs + vs-previous-month delta, SVG donut chart + legend, 5-month bar trend, 2-level **Categories** drill-down (with Android back support), payment-source breakdown, and top merchants—computed in-memory (zero Cloud Functions).
 - **Sharing & Global Data Export:** Full `owner`/`editor`/`viewer` enforcement in UI and `firestore.rules`; wire Expenses module data into `src/core/export/` and activate **Settings → Data Export** (JSON/CSV via native share sheet).
 
@@ -67,8 +69,9 @@ All Firestore entities extend `BaseEntity` (`id` UUIDv4, `createdByUid`, `create
 | `Expense` | `paymentSourceName` | `string` | Denormalized label (`'Other'` when unspecified; `<= 60` chars) |
 | `Expense` | `sourceType` | `enum` | `'credit_card' \| 'debit_card' \| 'bank_account' \| 'upi' \| 'cash' \| 'other'` |
 | `Expense` | `cardLastFour` | `string \| null` | Optional 4 digits (`^\d{4}$`) preserved from SMS even if source is `'other'` |
-| `Expense` | `entryMethod` | `enum` | `'manual' \| 'sms_auto' \| 'sms_paste'` |
-| `Expense` | `smsMessageHash` | `string \| null` | Optional SHA-256 hex digest of normalized SMS for duplicate detection |
+| `Expense` | `entryMethod` | `enum` | `'manual' \| 'sms_auto' \| 'sms_paste' \| 'email_auto'` |
+| `Expense` | `smsMessageHash` | `string \| null` | Optional SHA-256 hex digest of normalized SMS/email snippet for duplicate detection |
+| `Expense` | `transactionRef` | `string \| null` | Optional 12-digit UTR/RRN/IMPS/NEFT reference (`<= 64` chars) for cross-channel dedupe |
 | `ExpenseCategory` | `name` | `string` | `1..40` chars |
 | `ExpenseCategory` | `kind` | `enum` | `'expense' \| 'income'` |
 | `ExpenseCategory` | `icon` | `string` | Curated `lucide-react-native` icon key |
@@ -87,6 +90,11 @@ All Firestore entities extend `BaseEntity` (`id` UUIDv4, `createdByUid`, `create
 | `BudgetConfig` | `monthlyLimitPaise` | `int \| null` | Overall monthly limit (`> 0` or `null` when unset) |
 | `BudgetConfig` | `warningThresholdPct` | `int` | `50..99` (default `80`) |
 | `BudgetConfig` | `categoryLimits` | `Record<string, int>` | Map of `categoryId -> positive integer paise` |
+| `EmailIngestConfig` | `tokenHash` | `string` | 64-char SHA-256 hex digest of member ingest secret (`users/{uid}/emailIngestConfig/default`) |
+| `EmailIngestConfig` | `targetSpaceOwnerUid` | `string` | Target Expense Space owner UID (`owner` or granted `viewer`/`editor`) |
+| `EmailIngestConfig` | `gmailLabel` | `string` | Gmail label queried by Apps Script (default `'Transactions'`) |
+| `EmailIngestConfig` | `isEnabled` | `boolean` | Enables/disables Apps Script ingestion for this member |
+| `EmailIngestConfig` | `lastSyncedAt` | `string \| null` | Optional UTC ISO timestamp of last Cloud Run ingest call |
 | `LocalSmsDraft` *(device-only)* | `messageHash` | `string` | SHA-256 hex digest (local dedupe key; never synced to Firestore while pending) |
 | `LocalSmsDraft` *(device-only)* | `sender` | `string` | SMS sender address (e.g., `AD-HDFCBK`) |
 | `LocalSmsDraft` *(device-only)* | `receivedAt` | `string` | UTC ISO 8601 from Android inbox |
@@ -148,6 +156,7 @@ All screens handle Loading (`CardSkeleton`), Empty (`EmptyState`), Error/Offline
 | **Payment Sources Config** | `/expenses/payment-sources` | Configure credit cards, debit cards, bank accounts (last-4 matching) | `+ Add Payment Source` | *"Add your credit or debit cards (last 4 digits only) for automatic SMS matching."* |
 | **Budgets Config** | `/expenses/budgets` | Set overall monthly limit, per-category limits, and warning threshold % | `Save Budgets` | *"No monthly budget set yet. Enter a limit to track progress on Home."* |
 | **SMS & Aliases Config** | `/expenses/sms-settings` | Choose SMS scan mode (`Off` \| `Manual` \| `On app open`), manage `READ_SMS` permission, view/delete learned merchant aliases | Toggle scan mode / delete alias | *"No learned aliases yet. Confirm a shorthand while adding an expense to save one."* |
+| **Email Detection** | `/expenses/email-settings` | Configure target Expense Space & Gmail label, generate/rotate/revoke Apps Script sync key, copy pre-filled script, view sync health | `Generate Sync Key` / `Copy Apps Script` | *"Generate a sync key to forward labeled bank alert emails into your In Review queue."* |
 | **Global Data Export** | `/settings` → export sheet | Export Expense Tracker data (JSON or CSV) via native share sheet | `Export JSON` / `Export CSV` | *"No expense records to export yet."* |
 
 ## Security & Data
@@ -159,10 +168,12 @@ All screens handle Loading (`CardSkeleton`), Empty (`EmptyState`), Error/Offline
   - `users/{ownerUid}/paymentSources/{docId}`
   - `users/{ownerUid}/merchantAliases/{docId}`
   - `users/{ownerUid}/expenseConfig/{docId}` (`budgets` and `dismissedSms` 500-hash ring buffer)
+  - `users/{uid}/emailIngestConfig/default` (self-only hashed Apps Script sync key + target space + Gmail label)
 - **Sharing & Permissions:** Shareable via `users/{ownerUid}/moduleGrants/{granteeUid}.modules.expenses` (`viewer` / `editor`) plus tenant owner (`isTenantOwner(targetOwnerUid)`). Uninvited/non-granted users are denied by default.
 - **Rule validations:**
-  - `expenses`: `validBaseEntityCreate`/`Update` + `amountPaise is int && amountPaise > 0`, valid `type` enum, non-empty `categoryId` & `categoryName`, `transactionDate` matches `YYYY-MM-DD`, valid `sourceType` (including `'planned'`) & `entryMethod`, optional `cardLastFour` is null or 4 digits, optional `sourceSms` ≤ 600 chars, immutable `id`/`createdByUid`/`createdAt`.
-  - `smsDrafts`: `read` & `create` (with `createdByUid == auth.uid`) allowed for `hasModuleRead` so Viewers can opt in to scan bank SMS; `update` restricted to `hasModuleWrite` or own `createdByUid`; `delete` restricted strictly to `hasModuleWrite` (Owner & Editor).
+  - `expenses`: `validBaseEntityCreate`/`Update` + `amountPaise is int && amountPaise > 0`, valid `type` enum, non-empty `categoryId` & `categoryName`, `transactionDate` matches `YYYY-MM-DD`, valid `sourceType` (including `'planned'`) & `entryMethod` (including `'email_auto'`), optional `cardLastFour` is null or 4 digits, optional `transactionRef` ≤ 64 chars, optional `sourceSms` ≤ 600 chars, immutable `id`/`createdByUid`/`createdAt`.
+  - `smsDrafts`: `read` & `create` (with `createdByUid == auth.uid`) allowed for `hasModuleRead` so Viewers can opt in to scan bank SMS or ingest emails; `update` restricted to `hasModuleWrite` or own `createdByUid`; `delete` restricted strictly to `hasModuleWrite` (Owner & Editor).
+  - `emailIngestConfig/default`: strict self-only CRUD (`isTenantOwner(targetOwnerUid)`), validating 64-char hex `tokenHash`, `gmailLabel` bounds, and `targetSpaceOwnerUid` access.
   - `expenseCategories`, `paymentSources` (with optional `smsMatchPatterns` list ≤ 10), `merchantAliases`, `expenseConfig` (`budgets` & `dismissedSms` ≤ 500 hashes): `hasModuleRead` / `hasModuleWrite` + field length/type bounds.
 - **Export:** `src/core/export/` aggregates `expenses`, `expenseCategories`, `paymentSources`, `merchantAliases`, and `budgets` for the active `spaceOwnerUid` into downloadable/shareable JSON (full fidelity) and CSV (transactions ledger with `en-IN` formatted rupees + raw paise).
 
