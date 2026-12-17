@@ -17,7 +17,7 @@ internal object SmsReaderPreferences {
 
   const val REVIEW_CHANNEL_ID = "personal-tracker-review-v2"
   const val REVIEW_CHANNEL_NAME = "Expense Review Queue"
-  const val NOTIFICATION_ACCENT_COLOR = 0xFF3B82F6.toInt()
+  const val NOTIFICATION_ACCENT_COLOR = 0xFF01A687.toInt()
   const val REVIEW_DEEP_LINK = "personaltracker://transactions?tab=review"
   const val BACKGROUND_NOTIFICATION_ID = 4901
 
