@@ -15,7 +15,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
-      backgroundColor: '#0B0F14',
+      monochromeImage: './assets/adaptive-icon-monochrome.png',
+      backgroundColor: '#122028',
     },
   },
   plugins: [
@@ -26,7 +27,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-notifications',
       {
         icon: './assets/notification-icon.png',
-        color: '#3B82F6',
+        color: '#01A687',
       },
     ],
     [
