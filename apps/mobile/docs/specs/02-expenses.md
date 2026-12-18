@@ -4,7 +4,7 @@
 - **BoW:** [02-expenses.md](../bow/02-expenses.md)
 - **Related ADRs:** [ADR-0001](../../../../docs/adr/0001-phased-zero-cost-architecture.md), [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0004](../../../../docs/adr/0004-decoupled-invites-and-peer-module-sharing.md), [ADR-0005](../../../../docs/adr/0005-on-device-sms-module-and-native-capabilities.md), [ADR-0006](../../../../docs/adr/0006-shared-firestore-sms-review-queue.md), [ADR-0007](../../../../docs/adr/0007-background-sms-sync-and-generic-notification-service.md), [ADR-0008](../../../../docs/adr/0008-gmail-apps-script-email-ingestion-and-cross-channel-dedupe.md)
 - **Status:** Approved
-- **Last Updated:** 2026-12-17
+- **Last Updated:** 2026-12-18
 
 ## Problem & Goal
 
@@ -28,7 +28,7 @@ Logging personal and family daily expenses across UPI, credit cards, debit cards
 - **Fast Entry (`Manual` | `Paste SMS`):** Numeric ₹ input, live deterministic merchant/category recognition (user aliases → built-in Indian dictionary → keywords → manual), one-tap *"Remember alias?"* learning (mapping raw SMS counterparty → clean note & category), `@react-native-community/datetimepicker` defaulting to today, optional payment source (`Other` default), and explicit **Parse SMS** preview reusing `SmsDraftReviewRow`.
 - **Expense Settings (4th bottom tab `/(tabs)/expense-settings`, module-scoped & shared as module data):**
   - **Categories:** Curated Indian expense & income defaults (sorted alphabetically) + custom category create, rename, icon/color selection, and active/inactive toggle (never hard-delete used categories).
-  - **Payment Sources:** Built-in `Cash`, `Planned`, `Other` + user-configured **Credit Cards** and **Bank Accounts** (friendly name, inline Bank dropdown: `HDFC Bank`, `ICICI Bank`, `SBI`, `IDBI Bank`, `Other`; optional last-4 digits + comma-separated `smsMatchPatterns` for 3-digit masked accounts like `XX130`; active/inactive; never full card number/CVV/PIN).
+  - **Payment Sources:** Built-in `Cash`, `Other` + user-configured **Credit Cards** and **Bank Accounts** (friendly name, inline Bank dropdown: `HDFC Bank`, `ICICI Bank`, `SBI`, `IDBI Bank`, `Other`; optional last-4 digits + comma-separated `smsMatchPatterns` for 3-digit masked accounts like `XX130`; optional `creditLimitPaise` on Credit Cards for Available-to-Swipe tracking; active/inactive; never full card number/CVV/PIN).
   - **Budgets & Limits:** Overall monthly budget, per-category monthly limits, and configurable warning threshold % (default `80%` warning / `100%` exceeded), plus local budget-threshold notification alerts.
   - **Merchant Aliases (`/expenses/aliases`):** Standalone screen to create, edit, and delete learned shorthand/SMS-counterparty → canonical merchant & category mappings.
   - **SMS Detection (`/expenses/sms-settings`):** Device-local scan mode (`Off` | `Manual` | `On Open` | `Instant`), explicit privacy disclosure before Android `READ_SMS`/`RECEIVE_SMS` prompts, available to Owner, Editor, and opt-in Viewer. In `Instant` mode, a single Kotlin `WorkManager` worker (`SmsBackgroundSyncWorker`) parses transactional SMS locally and syncs drafts directly to `users/{spaceOwnerUid}/smsDrafts/{smsMessageHash}` even when the app is closed (`BOW-11`, `ADR-0007`).
@@ -42,15 +42,18 @@ Logging personal and family daily expenses across UPI, credit cards, debit cards
 - **Transactions Feed (`All` | `In Review`):**
   - **All:** Search (merchant/notes), filter icon with active count + dismissible filter chips (`BottomSheet` for Type, Category, Payment Source, Entry Method including `Email`), date-grouped sections with whole-rupee daily net flow, tap to edit/delete.
   - **In Review:** Shared Firestore queue with `Scan`, subtle `Email` vs `SMS` badge, swipe-right **Approve**, swipe-left **Delete**, tap to edit (read-only list + `Scan` for Viewers).
-- **Insights (Analytics):** `TabBar` (`Overview` | `Categories` | `Trends`), month selector, Spend/Income/Net KPIs + vs-previous-month delta, SVG donut chart + legend, 5-month bar trend, 2-level **Categories** drill-down (with Android back support), payment-source breakdown, and top merchants—computed in-memory (zero Cloud Functions).
-- **Sharing & Global Data Export:** Full `owner`/`editor`/`viewer` enforcement in UI and `firestore.rules`; wire Expenses module data into `src/core/export/` and activate **Settings → Data Export** (JSON/CSV via native share sheet).
+- **Insights (Analytics & Month-End Reconciliation — `BOW-14`):** `TabBar` (`Accounts` [default] | `Categories` | `Allocations`), month selector, and all-client in-memory computation (zero Cloud Functions):
+  - **Accounts:** Segmented toggle between **`Account Ledger`** (full real-money statement view per Bank Account, Credit Card, and `Cash` using unified signed formula `Closing = Opening + Inflows − Outflows` at full `amountPaise` across all 6 transaction types, Credit Cards as negative outstanding due + optional `creditLimitPaise` Available-to-Swipe bar, chronological running-balance drill-down, pre-filled `+ Add Missing`, bulk per-month Opening Balances sheet, and warning banners for `Other` exclusions or missing `transferDirection`) and **`Spend Only`** (expenses + advances-given breakdown, clearly labeled as spend-only).
+  - **Categories:** Monthly Net Balance & Rollover report (`Regular`, `Investments`, `One-Time`) with 2-level drill-down (and Android hardware back support).
+  - **Allocations:** Hybrid Virtual Sinking-Fund buckets (`category`-linked, `investment`-linked, and `standalone` e.g. Buffer Savings) computing `Closing = Opening + Contribution − ActualUsed + Adjustment`, per-month opening/contribution-override/manual-adjustment editing, and a top **Month-End Reconciliation Equation Card** (`Bank & Cash − CC Due + Pending Receivables (as of month-end) = Real Net Position` vs `Total Allocations` → `Balanced ✓` / `Unallocated` / `Over-allocated`), plus a shared **Close Month → Carry to Next Month** preview sheet.
+- **Sharing & Global Data Export:** Full `owner`/`editor`/`viewer` enforcement in UI and `firestore.rules`; wire Expenses module data (including `allocationBuckets` and `monthlySnapshots` in JSON export) into `src/core/export/` and activate **Settings → Data Export** (JSON/CSV via native share sheet).
 
 ### Out of Scope
 
 - Cloud Functions, server-side `monthlySummaries` aggregation, or Android Room DB.
 - Syncing raw SMS text or pending unapproved SMS drafts to Firestore.
-- Recurring/scheduled transactions, subscriptions, split-expense balances ("who owes whom"), investment/loan tracking, or multi-currency conversion.
-- Subcategories, drag-to-reorder categories, credit-limit/billing-cycle utilization tracking, receipt photo uploads, AI/Gemini categorization fallback (`BOW-05`), and weekly/yearly budget periods.
+- Recurring/scheduled transactions, subscriptions, investment/loan tracking, or multi-currency conversion.
+- Drag-to-reorder categories, credit card billing-cycle dates / due-date reminders, paired two-leg manual transfer auto-creation, CSV/PDF bank statement auto-import, multi-month Net Worth / Allocation growth trend charts, receipt photo uploads, AI/Gemini categorization fallback (`BOW-05`), and weekly/yearly budget periods.
 
 ## Domain Model
 
@@ -81,7 +84,23 @@ All Firestore entities extend `BaseEntity` (`id` UUIDv4, `createdByUid`, `create
 | `PaymentSource` | `institutionName` | `string \| null` | Optional bank/issuer name (`<= 50` chars) |
 | `PaymentSource` | `sourceType` | `enum` | `'credit_card' \| 'debit_card' \| 'bank_account' \| 'upi' \| 'cash' \| 'other'` |
 | `PaymentSource` | `lastFourDigits` | `string \| null` | Optional `^\d{4}$` (never full card number, CVV, or PIN) |
+| `PaymentSource` | `creditLimitPaise` | `int \| null` | Optional positive integer paise (`> 0`) for Credit Card Available-to-Swipe (`BOW-14`) |
 | `PaymentSource` | `isActive` | `boolean` | Soft-disable when closed/replaced |
+| `AllocationBucket` | `name` | `string` | Virtual sinking-fund bucket name (`1..40` chars, `BOW-14`) |
+| `AllocationBucket` | `kind` | `enum` | `'category' \| 'investment' \| 'standalone'` |
+| `AllocationBucket` | `linkedCategoryId` | `string \| null` | Target expense category ID when `kind === 'category'` (unique across active buckets) |
+| `AllocationBucket` | `defaultMonthlyAllocationPaise` | `int \| null` | Optional default monthly allocation (`>= 0` integer paise) |
+| `AllocationBucket` | `icon` | `string` | Curated `lucide-react-native` icon key |
+| `AllocationBucket` | `colorToken` | `string` | Curated semantic/chart palette key |
+| `AllocationBucket` | `isActive` | `boolean` | Soft-disable instead of hard-deleting historical buckets |
+| `AllocationBucket` | `sortOrder` | `int` | Display order (`>= 0`) |
+| `MonthlyBalanceSnapshot` | `id` | `string` | `YYYY-MM` month key (`id === monthKey`, `BOW-14`) |
+| `MonthlyBalanceSnapshot` | `accountOpeningsPaise` | `Record<string, int>` | Map of `paymentSourceId -> signed integer paise` (CC due stored negative) |
+| `MonthlyBalanceSnapshot` | `allocationOpeningsPaise` | `Record<string, int>` | Map of `allocationBucketId -> signed integer paise` |
+| `MonthlyBalanceSnapshot` | `allocationContributionOverridesPaise` | `Record<string, int>` | Per-month non-negative contribution overrides (`bucketId -> int >= 0`) |
+| `MonthlyBalanceSnapshot` | `allocationAdjustmentsPaise` | `Record<string, int>` | Per-month manual `+/−` signed adjustments (`bucketId -> int`) |
+| `MonthlyBalanceSnapshot` | `closedAt` | `string \| null` | Optional UTC ISO timestamp stamped on Close Month carry-forward |
+| `MonthlyBalanceSnapshot` | `closedByUid` | `string \| null` | Auth UID of member who closed the month |
 | `MerchantAlias` | `alias` | `string` | User shorthand (`1..50` chars, e.g., `BB`) |
 | `MerchantAlias` | `normalizedAlias` | `string` | Lowercase trimmed key (`id` / lookup key, e.g., `bb`) |
 | `MerchantAlias` | `merchantName` | `string` | Canonical merchant name (`1..60` chars, e.g., `BigBasket`) |
@@ -138,6 +157,18 @@ export interface ExpensesRepository {
 
   getBudgetConfig(spaceOwnerUid: string): Promise<BudgetConfig | null>;
   saveBudgetConfig(spaceOwnerUid: string, config: BudgetConfig): Promise<BudgetConfig>;
+
+  // Virtual Allocations & Monthly Balance Snapshots (BOW-14)
+  listAllocationBuckets(spaceOwnerUid: string): Promise<AllocationBucket[]>;
+  upsertAllocationBucket(spaceOwnerUid: string, bucket: AllocationBucket): Promise<AllocationBucket>;
+  getMonthlySnapshot(spaceOwnerUid: string, monthKey: string): Promise<MonthlyBalanceSnapshot | null>;
+  listMonthlySnapshots(spaceOwnerUid: string): Promise<MonthlyBalanceSnapshot[]>;
+  saveMonthlySnapshot(spaceOwnerUid: string, snapshot: MonthlyBalanceSnapshot): Promise<MonthlyBalanceSnapshot>;
+  closeMonthAndCarryForward(
+    spaceOwnerUid: string,
+    currentMonthSnapshot: MonthlyBalanceSnapshot,
+    nextMonthSnapshot: MonthlyBalanceSnapshot,
+  ): Promise<{ current: MonthlyBalanceSnapshot; next: MonthlyBalanceSnapshot }>;
 }
 ```
 
@@ -149,11 +180,11 @@ All screens handle Loading (`CardSkeleton`), Empty (`EmptyState`), Error/Offline
 | :----- | :---- | :------ | :------------- | :--------------- |
 | **Home (Dashboard)** | `/(tabs)/index` | Monthly budget ring, Expenses/Income/Savings KPIs, category budget bars, pending SMS banner, latest 5 transactions | Floating `+ Add Expense` button; top-bar sliders icon → Expense Settings | *"No expenses recorded for [Month]. Tap + Add Expense or scan SMS to get started."* |
 | **Transactions** | `/(tabs)/transactions` | Searchable, filterable, date-grouped transaction ledger | Tap `+ Add Expense` or tap row to edit/delete | *"No matching transactions. Adjust your filters or add a new entry."* |
-| **Insights** | `/(tabs)/insights` | `Overview` (KPIs + SVG donut + 5-month bar trend + budget health), `Categories`, and `Trends` (payment sources + top merchants) | Switch month or sub-tab | *"Add expenses for [Month] to see category breakdowns and spending trends."* |
+| **Insights** | `/(tabs)/insights` | `Accounts` (Account Statement ledger + `Spend Only` toggle + Opening Balances), `Categories` (Budget vs Actual rollover + 2-level drill-down), and `Allocations` (Virtual sinking-fund buckets + Month-End Balance Sheet Reconciliation + Close Month carry-forward) | Switch month, open account statement, edit openings, or close month | *"Add transactions or configure accounts/allocations for [Month] to reconcile."* |
 | **Add / Edit Transaction** | `/expenses/entry` | Fast 3-mode entry (`Manual` \| `Paste SMS` \| `From SMS` review queue) and editing existing entries | `Save Expense` / `Approve & Save` | `From SMS`: *"No pending SMS drafts. Tap Scan Now to check recent bank messages."* |
 | **Expense Settings** | `/expenses/settings` | Hub linking Categories, Payment Sources, Budgets & Limits, and SMS & Aliases *(owner/editor only)* | Navigate to sub-config screens | N/A (grouped hub) |
 | **Categories Config** | `/expenses/categories` | Manage default & custom expense/income categories | `+ Add Category` / toggle active | Built-in defaults always present |
-| **Payment Sources Config** | `/expenses/payment-sources` | Configure credit cards, debit cards, bank accounts (last-4 matching) | `+ Add Payment Source` | *"Add your credit or debit cards (last 4 digits only) for automatic SMS matching."* |
+| **Payment Sources Config** | `/expenses/payment-sources` | Configure credit cards (incl. optional `Credit Limit`), debit cards, bank accounts (last-4 matching) | `+ Add Payment Source` | *"Add your credit or debit cards (last 4 digits only) for automatic SMS matching."* |
 | **Budgets Config** | `/expenses/budgets` | Set overall monthly limit, per-category limits, and warning threshold % | `Save Budgets` | *"No monthly budget set yet. Enter a limit to track progress on Home."* |
 | **SMS & Aliases Config** | `/expenses/sms-settings` | Choose SMS scan mode (`Off` \| `Manual` \| `On app open`), manage `READ_SMS` permission, view/delete learned merchant aliases | Toggle scan mode / delete alias | *"No learned aliases yet. Confirm a shorthand while adding an expense to save one."* |
 | **Email Detection** | `/expenses/email-settings` | Configure target Expense Space & Gmail label, generate/rotate/revoke Apps Script sync key, copy pre-filled script, view sync health | `Generate Sync Key` / `Copy Apps Script` | *"Generate a sync key to forward labeled bank alert emails into your In Review queue."* |
@@ -168,14 +199,16 @@ All screens handle Loading (`CardSkeleton`), Empty (`EmptyState`), Error/Offline
   - `users/{ownerUid}/paymentSources/{docId}`
   - `users/{ownerUid}/merchantAliases/{docId}`
   - `users/{ownerUid}/expenseConfig/{docId}` (`budgets` and `dismissedSms` 500-hash ring buffer)
+  - `users/{ownerUid}/allocationBuckets/{docId}` (virtual sinking-fund buckets, `BOW-14`)
+  - `users/{ownerUid}/monthlySnapshots/{YYYY-MM}` (per-month opening/override/adjustment & close snapshots, `BOW-14`)
   - `users/{uid}/emailIngestConfig/default` (self-only hashed Apps Script sync key + target space + Gmail label)
 - **Sharing & Permissions:** Shareable via `users/{ownerUid}/moduleGrants/{granteeUid}.modules.expenses` (`viewer` / `editor`) plus tenant owner (`isTenantOwner(targetOwnerUid)`). Uninvited/non-granted users are denied by default.
 - **Rule validations:**
   - `expenses`: `validBaseEntityCreate`/`Update` + `amountPaise is int && amountPaise > 0`, valid `type` enum, non-empty `categoryId` & `categoryName`, `transactionDate` matches `YYYY-MM-DD`, valid `sourceType` (including `'planned'`) & `entryMethod` (including `'email_auto'`), optional `cardLastFour` is null or 4 digits, optional `transactionRef` ≤ 64 chars, optional `sourceSms` ≤ 600 chars, immutable `id`/`createdByUid`/`createdAt`.
   - `smsDrafts`: `read` & `create` (with `createdByUid == auth.uid`) allowed for `hasModuleRead` so Viewers can opt in to scan bank SMS or ingest emails; `update` restricted to `hasModuleWrite` or own `createdByUid`; `delete` restricted strictly to `hasModuleWrite` (Owner & Editor).
   - `emailIngestConfig/default`: strict self-only CRUD (`isTenantOwner(targetOwnerUid)`), validating 64-char hex `tokenHash`, `gmailLabel` bounds, and `targetSpaceOwnerUid` access.
-  - `expenseCategories`, `paymentSources` (with optional `smsMatchPatterns` list ≤ 10), `merchantAliases`, `expenseConfig` (`budgets` & `dismissedSms` ≤ 500 hashes): `hasModuleRead` / `hasModuleWrite` + field length/type bounds.
-- **Export:** `src/core/export/` aggregates `expenses`, `expenseCategories`, `paymentSources`, `merchantAliases`, and `budgets` for the active `spaceOwnerUid` into downloadable/shareable JSON (full fidelity) and CSV (transactions ledger with `en-IN` formatted rupees + raw paise).
+  - `expenseCategories`, `paymentSources` (with optional `smsMatchPatterns` list ≤ 10 and optional positive integer `creditLimitPaise`), `merchantAliases`, `expenseConfig` (`budgets` & `dismissedSms` ≤ 500 hashes), `allocationBuckets`, and `monthlySnapshots` (`YYYY-MM` doc ID, bounded integer paise maps, immutable `id`/`createdByUid`/`createdAt`): `hasModuleRead` / `hasModuleWrite` + field length/type bounds.
+- **Export:** `src/core/export/` aggregates `expenses`, `expenseCategories`, `paymentSources`, `merchantAliases`, `budgets`, `allocationBuckets`, and `monthlySnapshots` for the active `spaceOwnerUid` into downloadable/shareable JSON (full fidelity) and CSV (transactions ledger with `en-IN` formatted rupees + raw paise).
 
 ## Acceptance Criteria
 
