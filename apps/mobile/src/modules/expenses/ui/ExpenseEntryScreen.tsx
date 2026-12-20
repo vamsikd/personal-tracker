@@ -71,6 +71,7 @@ import {
   buildTransaction,
   categoryKindForExpenseType,
   computeReceivableRemainingPaise,
+  DATE_ONLY_REGEX,
   deriveReceivableStatus,
   type EntryMethod,
   EXPENSE_SCHEMA_VERSION,
@@ -202,8 +203,17 @@ export function ExpenseEntryScreen() {
   const rawPrefillAdvanceDir = firstParam(params.prefillAdvanceDirection);
   const rawPrefillLinkedId = firstParam(params.prefillLinkedTransactionId) ?? null;
   const rawPrefillCounterparty = firstParam(params.prefillCounterparty) ?? null;
+  const rawPrefillSourceId = firstParam(params.prefillSourceId);
+  const rawPrefillDate = firstParam(params.prefillDate);
+  const validPrefillDate =
+    rawPrefillDate && DATE_ONLY_REGEX.test(rawPrefillDate) ? rawPrefillDate : null;
   const hasPrefill = Boolean(
-    draftHash || rawPrefillType || rawPrefillAdvanceDir || rawPrefillLinkedId,
+    draftHash ||
+      rawPrefillType ||
+      rawPrefillAdvanceDir ||
+      rawPrefillLinkedId ||
+      rawPrefillSourceId ||
+      validPrefillDate,
   );
 
   const prefill: EntryPrefill | null = hasPrefill
@@ -214,7 +224,7 @@ export function ExpenseEntryScreen() {
         merchant: firstParam(params.prefillMerchant) ?? '',
         rawCounterparty: firstParam(params.prefillRawCounterparty) ?? null,
         categoryId: firstParam(params.prefillCategoryId) ?? null,
-        date: firstParam(params.prefillDate) ?? formatLocalDateIso(new Date()),
+        date: validPrefillDate ?? formatLocalDateIso(new Date()),
         receivedAt: firstParam(params.prefillReceivedAt) ?? null,
         investmentDirection:
           firstParam(params.prefillInvestmentDirection) === 'in'
@@ -236,7 +246,7 @@ export function ExpenseEntryScreen() {
               : null,
         linkedTransactionId: rawPrefillLinkedId,
         counterpartyName: rawPrefillCounterparty,
-        paymentSourceId: firstParam(params.prefillSourceId) ?? 'src_other',
+        paymentSourceId: rawPrefillSourceId ?? 'src_other',
         cardLastFour: firstParam(params.prefillLastFour) ?? null,
         sourceSms: firstParam(params.prefillSourceSms) ?? '',
       }
@@ -261,7 +271,7 @@ export function ExpenseEntryScreen() {
           ? `${existingQuery.data.id}-${existingQuery.data.updatedAt}`
           : (prefill?.draftHash ??
               prefill?.linkedTransactionId ??
-              `new-${prefill?.type ?? ''}-${initialMode}`)
+              `new-${prefill?.type ?? ''}-${prefill?.paymentSourceId ?? ''}-${prefill?.date ?? ''}-${initialMode}`)
       }
       existing={existingQuery.data ?? null}
       prefill={prefill}
