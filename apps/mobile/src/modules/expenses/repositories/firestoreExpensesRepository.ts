@@ -16,6 +16,8 @@ import { RepositoryError } from '@/core/domain';
 import { getFirebaseFirestore } from '@/core/firebase';
 
 import {
+  type AllocationBucket,
+  allocationBucketSchema,
   applyReceivableWriteOff,
   type BudgetConfig,
   budgetConfigSchema,
@@ -28,9 +30,13 @@ import {
   expenseCategorySchema,
   expenseSchema,
   getLinkedTransactionId,
+  getNextMonthKey,
   isReceivableParentTransaction,
   type MerchantAlias,
   merchantAliasSchema,
+  MONTH_KEY_REGEX,
+  type MonthlyBalanceSnapshot,
+  monthlyBalanceSnapshotSchema,
   type PaymentSource,
   paymentSourceSchema,
   recomputeParentReceivable,
@@ -744,6 +750,146 @@ export const firestoreExpensesRepository: ExpensesRepository = {
       return valid;
     } catch (error) {
       throw mapFirestoreError(error, 'Unable to save budgets.');
+    }
+  },
+
+  async listAllocationBuckets(spaceOwnerUid: string): Promise<AllocationBucket[]> {
+    const db = getFirebaseFirestore();
+    try {
+      const snap = await getDocs(collection(db, 'users', spaceOwnerUid, 'allocationBuckets'));
+      const items: AllocationBucket[] = [];
+      for (const d of snap.docs) {
+        const parsed = parseDoc(
+          allocationBucketSchema,
+          d.data() as Record<string, unknown>,
+          d.id,
+        );
+        if (parsed && parsed.deletedAt === null) {
+          items.push(parsed);
+        }
+      }
+      return items.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to load allocation buckets.');
+    }
+  },
+
+  async upsertAllocationBucket(
+    spaceOwnerUid: string,
+    bucket: AllocationBucket,
+  ): Promise<AllocationBucket> {
+    const valid = stripUndefinedFields(
+      validateOrThrow(allocationBucketSchema, bucket, 'allocation bucket'),
+    );
+    const db = getFirebaseFirestore();
+    try {
+      await setDoc(doc(db, 'users', spaceOwnerUid, 'allocationBuckets', valid.id), valid);
+      return valid;
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to save allocation bucket.');
+    }
+  },
+
+  async getMonthlySnapshot(
+    spaceOwnerUid: string,
+    monthKey: string,
+  ): Promise<MonthlyBalanceSnapshot | null> {
+    if (!MONTH_KEY_REGEX.test(monthKey)) {
+      throw new RepositoryError('validation', 'Month key must be YYYY-MM.');
+    }
+    const db = getFirebaseFirestore();
+    try {
+      const snap = await getDoc(doc(db, 'users', spaceOwnerUid, 'monthlySnapshots', monthKey));
+      if (!snap.exists()) {
+        return null;
+      }
+      const parsed = parseDoc(
+        monthlyBalanceSnapshotSchema,
+        snap.data() as Record<string, unknown>,
+        snap.id,
+      );
+      if (!parsed || parsed.deletedAt !== null) {
+        return null;
+      }
+      return parsed;
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to load monthly snapshot.');
+    }
+  },
+
+  async listMonthlySnapshots(spaceOwnerUid: string): Promise<MonthlyBalanceSnapshot[]> {
+    const db = getFirebaseFirestore();
+    try {
+      const snap = await getDocs(collection(db, 'users', spaceOwnerUid, 'monthlySnapshots'));
+      const items: MonthlyBalanceSnapshot[] = [];
+      for (const d of snap.docs) {
+        const parsed = parseDoc(
+          monthlyBalanceSnapshotSchema,
+          d.data() as Record<string, unknown>,
+          d.id,
+        );
+        if (parsed && parsed.deletedAt === null) {
+          items.push(parsed);
+        }
+      }
+      return items.sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to load monthly snapshots.');
+    }
+  },
+
+  async saveMonthlySnapshot(
+    spaceOwnerUid: string,
+    snapshot: MonthlyBalanceSnapshot,
+  ): Promise<MonthlyBalanceSnapshot> {
+    const valid = stripUndefinedFields(
+      validateOrThrow(monthlyBalanceSnapshotSchema, snapshot, 'monthly snapshot'),
+    );
+    const db = getFirebaseFirestore();
+    try {
+      await setDoc(doc(db, 'users', spaceOwnerUid, 'monthlySnapshots', valid.monthKey), valid);
+      return valid;
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to save monthly snapshot.');
+    }
+  },
+
+  async closeMonthAndCarryForward(
+    spaceOwnerUid: string,
+    currentMonthSnapshot: MonthlyBalanceSnapshot,
+    nextMonthSnapshot: MonthlyBalanceSnapshot,
+  ): Promise<{ current: MonthlyBalanceSnapshot; next: MonthlyBalanceSnapshot }> {
+    const current = stripUndefinedFields(
+      validateOrThrow(
+        monthlyBalanceSnapshotSchema,
+        currentMonthSnapshot,
+        'current month snapshot',
+      ),
+    );
+    const next = stripUndefinedFields(
+      validateOrThrow(monthlyBalanceSnapshotSchema, nextMonthSnapshot, 'next month snapshot'),
+    );
+    if (current.closedAt === null || current.closedByUid === null) {
+      throw new RepositoryError(
+        'validation',
+        'Current month snapshot must include closedAt and closedByUid.',
+      );
+    }
+    if (next.monthKey !== getNextMonthKey(current.monthKey)) {
+      throw new RepositoryError(
+        'validation',
+        'Next month snapshot must immediately follow current month.',
+      );
+    }
+    const db = getFirebaseFirestore();
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'users', spaceOwnerUid, 'monthlySnapshots', current.monthKey), current);
+      batch.set(doc(db, 'users', spaceOwnerUid, 'monthlySnapshots', next.monthKey), next);
+      await batch.commit();
+      return { current, next };
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to close month and carry forward balances.');
     }
   },
 };

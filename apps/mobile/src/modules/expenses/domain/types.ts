@@ -5,7 +5,12 @@ import type { BaseEntity } from '@/core/domain';
 export const EXPENSE_SCHEMA_VERSION = 1;
 
 export const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+export const MONTH_KEY_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 export const LAST_FOUR_REGEX = /^\d{4}$/;
+export const MAX_SNAPSHOT_MAP_ENTRIES = 200;
+
+export const ALLOCATION_BUCKET_KINDS = ['category', 'investment', 'standalone'] as const;
+export type AllocationBucketKind = (typeof ALLOCATION_BUCKET_KINDS)[number];
 
 export const TRANSACTION_TYPES = [
   'expense',
@@ -289,8 +294,31 @@ export interface PaymentSource extends BaseEntity {
   lastFourDigits: string | null;
   /** Optional extra comma-separated SMS/UPI match patterns (e.g., ["XX130", "5130", "okicici"]). */
   smsMatchPatterns?: string[];
+  /** Optional positive integer paise credit limit (valid only for `credit_card` sources). */
+  creditLimitPaise?: number | null;
   isActive: boolean;
   isBuiltIn?: boolean;
+}
+
+export interface AllocationBucket extends BaseEntity {
+  name: string;
+  kind: AllocationBucketKind;
+  linkedCategoryId: string | null;
+  defaultMonthlyAllocationPaise: number | null;
+  icon: CategoryIconKey;
+  colorToken: CategoryColorToken;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface MonthlyBalanceSnapshot extends BaseEntity {
+  monthKey: string; // YYYY-MM (must equal `id`)
+  accountOpeningsPaise: Record<string, number>;
+  allocationOpeningsPaise: Record<string, number>;
+  allocationContributionOverridesPaise: Record<string, number>;
+  allocationAdjustmentsPaise: Record<string, number>;
+  closedAt: string | null;
+  closedByUid: string | null;
 }
 
 export interface MerchantAlias extends BaseEntity {
@@ -508,21 +536,122 @@ export const expenseCategorySchema = baseEntitySchema.extend({
   subcategories: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
 });
 
-export const paymentSourceSchema = baseEntitySchema.extend({
-  friendlyName: z.string().trim().min(1, 'Name is required').max(50),
-  institutionName: z.string().trim().max(50).nullable(),
-  sourceType: z.enum(PAYMENT_SOURCE_TYPES),
-  lastFourDigits: z
-    .string()
-    .regex(LAST_FOUR_REGEX, 'Last 4 digits must be 4 numbers')
-    .nullable(),
-  smsMatchPatterns: z
-    .array(z.string().trim().min(2).max(30))
-    .max(10)
-    .optional(),
-  isActive: z.boolean(),
-  isBuiltIn: z.boolean().optional(),
-});
+export const paymentSourceSchema = baseEntitySchema
+  .extend({
+    friendlyName: z.string().trim().min(1, 'Name is required').max(50),
+    institutionName: z.string().trim().max(50).nullable(),
+    sourceType: z.enum(PAYMENT_SOURCE_TYPES),
+    lastFourDigits: z
+      .string()
+      .regex(LAST_FOUR_REGEX, 'Last 4 digits must be 4 numbers')
+      .nullable(),
+    smsMatchPatterns: z
+      .array(z.string().trim().min(2).max(30))
+      .max(10)
+      .optional(),
+    creditLimitPaise: z
+      .number()
+      .int('Credit limit must be an integer paise amount')
+      .positive('Credit limit must be greater than ₹0')
+      .nullable()
+      .optional(),
+    isActive: z.boolean(),
+    isBuiltIn: z.boolean().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.creditLimitPaise != null && val.sourceType !== 'credit_card') {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Credit limit is only valid for credit cards.',
+        path: ['creditLimitPaise'],
+      });
+    }
+  });
+
+export const allocationBucketSchema = baseEntitySchema
+  .extend({
+    name: z.string().trim().min(1, 'Bucket name is required').max(40),
+    kind: z.enum(ALLOCATION_BUCKET_KINDS),
+    linkedCategoryId: z.string().trim().min(1).max(64).nullable(),
+    defaultMonthlyAllocationPaise: z
+      .number()
+      .int('Default allocation must be an integer paise amount')
+      .min(0, 'Default allocation cannot be negative')
+      .nullable(),
+    icon: z.enum(CATEGORY_ICON_KEYS),
+    colorToken: z.enum(CATEGORY_COLOR_TOKENS),
+    isActive: z.boolean(),
+    sortOrder: z.number().int().min(0),
+  })
+  .superRefine((val, ctx) => {
+    if (val.kind === 'category' && !val.linkedCategoryId) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Category-linked buckets must specify a linkedCategoryId.',
+        path: ['linkedCategoryId'],
+      });
+    }
+    if (val.kind !== 'category' && val.linkedCategoryId !== null) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Only category-linked buckets may specify a linkedCategoryId.',
+        path: ['linkedCategoryId'],
+      });
+    }
+  });
+
+const snapshotMapKeySchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine((k) => k.trim() === k, 'Map keys cannot have leading or trailing whitespace');
+
+const signedPaiseMapSchema = z
+  .record(snapshotMapKeySchema, z.number().int('Snapshot amount must be an integer paise value'))
+  .refine(
+    (map) => Object.keys(map).length <= MAX_SNAPSHOT_MAP_ENTRIES,
+    `Snapshot map cannot exceed ${MAX_SNAPSHOT_MAP_ENTRIES} entries.`,
+  );
+
+const nonNegativePaiseMapSchema = z
+  .record(
+    snapshotMapKeySchema,
+    z
+      .number()
+      .int('Contribution override must be an integer paise value')
+      .min(0, 'Contribution override cannot be negative'),
+  )
+  .refine(
+    (map) => Object.keys(map).length <= MAX_SNAPSHOT_MAP_ENTRIES,
+    `Snapshot map cannot exceed ${MAX_SNAPSHOT_MAP_ENTRIES} entries.`,
+  );
+
+export const monthlyBalanceSnapshotSchema = baseEntitySchema
+  .extend({
+    monthKey: z.string().regex(MONTH_KEY_REGEX, 'Month key must be YYYY-MM'),
+    accountOpeningsPaise: signedPaiseMapSchema,
+    allocationOpeningsPaise: signedPaiseMapSchema,
+    allocationContributionOverridesPaise: nonNegativePaiseMapSchema,
+    allocationAdjustmentsPaise: signedPaiseMapSchema,
+    closedAt: z.string().trim().min(10).max(40).nullable(),
+    closedByUid: z.string().trim().min(1).max(128).nullable(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.id !== val.monthKey) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Snapshot id must match monthKey.',
+        path: ['monthKey'],
+      });
+    }
+    if ((val.closedAt === null) !== (val.closedByUid === null)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'closedAt and closedByUid must both be set or both be null.',
+        path: [val.closedAt === null ? 'closedAt' : 'closedByUid'],
+      });
+    }
+  });
 
 export const merchantAliasSchema = baseEntitySchema.extend({
   alias: z.string().trim().min(1, 'Alias is required').max(50),
@@ -594,4 +723,17 @@ export function formatLocalDateIso(date: Date = new Date()): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+export function getNextMonthKey(monthKey: string): string {
+  if (!MONTH_KEY_REGEX.test(monthKey)) {
+    throw new Error('Month key must be YYYY-MM.');
+  }
+  const [yearStr, monthStr] = monthKey.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  if (month === 12) {
+    return `${year + 1}-01`;
+  }
+  return `${year}-${String(month + 1).padStart(2, '0')}`;
 }

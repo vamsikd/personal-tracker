@@ -12,6 +12,7 @@ import {
 import { formatPaise } from '@/core/utils';
 
 import {
+  type AllocationBucket,
   type BudgetConfig,
   buildMonthWindow,
   computeMonthlySummary,
@@ -20,6 +21,8 @@ import {
   type MerchantAlias,
   mergeWithBuiltInPaymentSources,
   mergeWithDefaultCategories,
+  MONTH_KEY_REGEX,
+  type MonthlyBalanceSnapshot,
   type PaymentSource,
 } from '../domain';
 
@@ -124,6 +127,39 @@ export function useBudgetConfig() {
   return useQuery({
     queryKey: expenseQueryKeys.budgets(spaceOwnerUid),
     queryFn: () => repositories.expenses.getBudgetConfig(spaceOwnerUid),
+    enabled: canRead,
+    networkMode: 'offlineFirst',
+  });
+}
+
+export function useAllocationBuckets() {
+  const { spaceOwnerUid, canRead } = useExpenseSpace();
+
+  return useQuery({
+    queryKey: expenseQueryKeys.allocationBuckets(spaceOwnerUid),
+    queryFn: () => repositories.expenses.listAllocationBuckets(spaceOwnerUid),
+    enabled: canRead,
+    networkMode: 'offlineFirst',
+  });
+}
+
+export function useMonthlySnapshot(monthKey: string) {
+  const { spaceOwnerUid, canRead } = useExpenseSpace();
+
+  return useQuery({
+    queryKey: expenseQueryKeys.monthlySnapshot(spaceOwnerUid, monthKey),
+    queryFn: () => repositories.expenses.getMonthlySnapshot(spaceOwnerUid, monthKey),
+    enabled: canRead && MONTH_KEY_REGEX.test(monthKey),
+    networkMode: 'offlineFirst',
+  });
+}
+
+export function useMonthlySnapshots() {
+  const { spaceOwnerUid, canRead } = useExpenseSpace();
+
+  return useQuery({
+    queryKey: expenseQueryKeys.monthlySnapshots(spaceOwnerUid),
+    queryFn: () => repositories.expenses.listMonthlySnapshots(spaceOwnerUid),
     enabled: canRead,
     networkMode: 'offlineFirst',
   });
@@ -370,6 +406,215 @@ export function useSaveBudgetConfig() {
       queryClient.setQueryData(expenseQueryKeys.budgets(spaceOwnerUid), saved);
       void queryClient.invalidateQueries({
         queryKey: expenseQueryKeys.budgets(spaceOwnerUid),
+      });
+    },
+  });
+}
+
+function upsertSortedAllocationBuckets(
+  prev: AllocationBucket[] | undefined,
+  item: AllocationBucket,
+): AllocationBucket[] {
+  const filtered = (prev ?? []).filter((b) => b.id !== item.id);
+  return [...filtered, item].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+}
+
+function upsertSortedMonthlySnapshots(
+  prev: MonthlyBalanceSnapshot[] | undefined,
+  items: readonly MonthlyBalanceSnapshot[],
+): MonthlyBalanceSnapshot[] {
+  const byMonth = new Map((prev ?? []).map((s) => [s.monthKey, s]));
+  for (const item of items) {
+    byMonth.set(item.monthKey, item);
+  }
+  return Array.from(byMonth.values()).sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+}
+
+export function useUpsertAllocationBucket() {
+  const queryClient = useQueryClient();
+  const { spaceOwnerUid } = useExpenseSpace();
+
+  return useMutation({
+    mutationFn: (bucket: AllocationBucket) =>
+      repositories.expenses.upsertAllocationBucket(spaceOwnerUid, bucket),
+    networkMode: 'offlineFirst',
+    onMutate: async (bucket) => {
+      const key = expenseQueryKeys.allocationBuckets(spaceOwnerUid);
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<AllocationBucket[]>(key);
+      queryClient.setQueryData<AllocationBucket[]>(key, (prev) =>
+        upsertSortedAllocationBuckets(prev, bucket),
+      );
+      return { previous };
+    },
+    onError: (_error, _bucket, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(
+          expenseQueryKeys.allocationBuckets(spaceOwnerUid),
+          context.previous,
+        );
+      }
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData<AllocationBucket[]>(
+        expenseQueryKeys.allocationBuckets(spaceOwnerUid),
+        (prev) => upsertSortedAllocationBuckets(prev, saved),
+      );
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: expenseQueryKeys.allocationBuckets(spaceOwnerUid),
+      });
+    },
+  });
+}
+
+export function useSaveMonthlySnapshot() {
+  const queryClient = useQueryClient();
+  const { spaceOwnerUid } = useExpenseSpace();
+
+  return useMutation({
+    mutationFn: (snapshot: MonthlyBalanceSnapshot) =>
+      repositories.expenses.saveMonthlySnapshot(spaceOwnerUid, snapshot),
+    networkMode: 'offlineFirst',
+    onMutate: async (snapshot) => {
+      const listKey = expenseQueryKeys.monthlySnapshots(spaceOwnerUid);
+      const itemKey = expenseQueryKeys.monthlySnapshot(spaceOwnerUid, snapshot.monthKey);
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: listKey }),
+        queryClient.cancelQueries({ queryKey: itemKey }),
+      ]);
+      const previousList = queryClient.getQueryData<MonthlyBalanceSnapshot[]>(listKey);
+      const previousItem = queryClient.getQueryData<MonthlyBalanceSnapshot | null>(itemKey);
+      queryClient.setQueryData<MonthlyBalanceSnapshot | null>(itemKey, snapshot);
+      queryClient.setQueryData<MonthlyBalanceSnapshot[]>(listKey, (prev) =>
+        upsertSortedMonthlySnapshots(prev, [snapshot]),
+      );
+      return { previousList, previousItem, monthKey: snapshot.monthKey };
+    },
+    onError: (_error, _snapshot, context) => {
+      if (!context) {
+        return;
+      }
+      queryClient.setQueryData(
+        expenseQueryKeys.monthlySnapshot(spaceOwnerUid, context.monthKey),
+        context.previousItem,
+      );
+      if (context.previousList !== undefined) {
+        queryClient.setQueryData(
+          expenseQueryKeys.monthlySnapshots(spaceOwnerUid),
+          context.previousList,
+        );
+      }
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData<MonthlyBalanceSnapshot | null>(
+        expenseQueryKeys.monthlySnapshot(spaceOwnerUid, saved.monthKey),
+        saved,
+      );
+      queryClient.setQueryData<MonthlyBalanceSnapshot[]>(
+        expenseQueryKeys.monthlySnapshots(spaceOwnerUid),
+        (prev) => upsertSortedMonthlySnapshots(prev, [saved]),
+      );
+    },
+    onSettled: (_data, _error, snapshot) => {
+      void queryClient.invalidateQueries({
+        queryKey: expenseQueryKeys.monthlySnapshot(spaceOwnerUid, snapshot.monthKey),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: expenseQueryKeys.monthlySnapshots(spaceOwnerUid),
+      });
+    },
+  });
+}
+
+export interface CloseMonthCarryForwardInput {
+  currentMonthSnapshot: MonthlyBalanceSnapshot;
+  nextMonthSnapshot: MonthlyBalanceSnapshot;
+}
+
+export function useCloseMonthCarryForward() {
+  const queryClient = useQueryClient();
+  const { spaceOwnerUid } = useExpenseSpace();
+
+  return useMutation({
+    mutationFn: ({ currentMonthSnapshot, nextMonthSnapshot }: CloseMonthCarryForwardInput) =>
+      repositories.expenses.closeMonthAndCarryForward(
+        spaceOwnerUid,
+        currentMonthSnapshot,
+        nextMonthSnapshot,
+      ),
+    networkMode: 'offlineFirst',
+    onMutate: async ({ currentMonthSnapshot, nextMonthSnapshot }) => {
+      const listKey = expenseQueryKeys.monthlySnapshots(spaceOwnerUid);
+      const currentKey = expenseQueryKeys.monthlySnapshot(
+        spaceOwnerUid,
+        currentMonthSnapshot.monthKey,
+      );
+      const nextKey = expenseQueryKeys.monthlySnapshot(spaceOwnerUid, nextMonthSnapshot.monthKey);
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: listKey }),
+        queryClient.cancelQueries({ queryKey: currentKey }),
+        queryClient.cancelQueries({ queryKey: nextKey }),
+      ]);
+      const previousList = queryClient.getQueryData<MonthlyBalanceSnapshot[]>(listKey);
+      const previousCurrent = queryClient.getQueryData<MonthlyBalanceSnapshot | null>(currentKey);
+      const previousNext = queryClient.getQueryData<MonthlyBalanceSnapshot | null>(nextKey);
+      queryClient.setQueryData<MonthlyBalanceSnapshot | null>(currentKey, currentMonthSnapshot);
+      queryClient.setQueryData<MonthlyBalanceSnapshot | null>(nextKey, nextMonthSnapshot);
+      queryClient.setQueryData<MonthlyBalanceSnapshot[]>(listKey, (prev) =>
+        upsertSortedMonthlySnapshots(prev, [currentMonthSnapshot, nextMonthSnapshot]),
+      );
+      return {
+        previousList,
+        previousCurrent,
+        previousNext,
+        currentMonthKey: currentMonthSnapshot.monthKey,
+        nextMonthKey: nextMonthSnapshot.monthKey,
+      };
+    },
+    onError: (_error, _input, context) => {
+      if (!context) {
+        return;
+      }
+      queryClient.setQueryData(
+        expenseQueryKeys.monthlySnapshot(spaceOwnerUid, context.currentMonthKey),
+        context.previousCurrent,
+      );
+      queryClient.setQueryData(
+        expenseQueryKeys.monthlySnapshot(spaceOwnerUid, context.nextMonthKey),
+        context.previousNext,
+      );
+      if (context.previousList !== undefined) {
+        queryClient.setQueryData(
+          expenseQueryKeys.monthlySnapshots(spaceOwnerUid),
+          context.previousList,
+        );
+      }
+    },
+    onSuccess: ({ current, next }) => {
+      queryClient.setQueryData<MonthlyBalanceSnapshot | null>(
+        expenseQueryKeys.monthlySnapshot(spaceOwnerUid, current.monthKey),
+        current,
+      );
+      queryClient.setQueryData<MonthlyBalanceSnapshot | null>(
+        expenseQueryKeys.monthlySnapshot(spaceOwnerUid, next.monthKey),
+        next,
+      );
+      queryClient.setQueryData<MonthlyBalanceSnapshot[]>(
+        expenseQueryKeys.monthlySnapshots(spaceOwnerUid),
+        (prev) => upsertSortedMonthlySnapshots(prev, [current, next]),
+      );
+    },
+    onSettled: (_data, _error, { currentMonthSnapshot, nextMonthSnapshot }) => {
+      void queryClient.invalidateQueries({
+        queryKey: expenseQueryKeys.monthlySnapshot(spaceOwnerUid, currentMonthSnapshot.monthKey),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: expenseQueryKeys.monthlySnapshot(spaceOwnerUid, nextMonthSnapshot.monthKey),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: expenseQueryKeys.monthlySnapshots(spaceOwnerUid),
       });
     },
   });

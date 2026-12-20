@@ -1,8 +1,10 @@
 import type {
+  AllocationBucket,
   BudgetConfig,
   Expense,
   ExpenseCategory,
   MerchantAlias,
+  MonthlyBalanceSnapshot,
   PaymentSource,
   SmsDraft,
 } from '../domain';
@@ -66,4 +68,25 @@ export interface ExpensesRepository {
 
   getBudgetConfig(spaceOwnerUid: string): Promise<BudgetConfig | null>;
   saveBudgetConfig(spaceOwnerUid: string, config: BudgetConfig): Promise<BudgetConfig>;
+
+  // Virtual Allocations & Monthly Balance Snapshots (BOW-14)
+  listAllocationBuckets(spaceOwnerUid: string): Promise<AllocationBucket[]>;
+  upsertAllocationBucket(
+    spaceOwnerUid: string,
+    bucket: AllocationBucket,
+  ): Promise<AllocationBucket>;
+  getMonthlySnapshot(
+    spaceOwnerUid: string,
+    monthKey: string,
+  ): Promise<MonthlyBalanceSnapshot | null>;
+  listMonthlySnapshots(spaceOwnerUid: string): Promise<MonthlyBalanceSnapshot[]>;
+  saveMonthlySnapshot(
+    spaceOwnerUid: string,
+    snapshot: MonthlyBalanceSnapshot,
+  ): Promise<MonthlyBalanceSnapshot>;
+  closeMonthAndCarryForward(
+    spaceOwnerUid: string,
+    currentMonthSnapshot: MonthlyBalanceSnapshot,
+    nextMonthSnapshot: MonthlyBalanceSnapshot,
+  ): Promise<{ current: MonthlyBalanceSnapshot; next: MonthlyBalanceSnapshot }>;
 }

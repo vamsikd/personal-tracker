@@ -9,6 +9,12 @@ export const expenseQueryKeys = {
     ['expenses', spaceOwnerUid, 'paymentSources'] as const,
   aliases: (spaceOwnerUid: string) => ['expenses', spaceOwnerUid, 'aliases'] as const,
   budgets: (spaceOwnerUid: string) => ['expenses', spaceOwnerUid, 'budgets'] as const,
+  allocationBuckets: (spaceOwnerUid: string) =>
+    ['expenses', spaceOwnerUid, 'allocationBuckets'] as const,
+  monthlySnapshots: (spaceOwnerUid: string) =>
+    ['expenses', spaceOwnerUid, 'monthlySnapshots'] as const,
+  monthlySnapshot: (spaceOwnerUid: string, monthKey: string) =>
+    ['expenses', spaceOwnerUid, 'monthlySnapshots', monthKey] as const,
   smsDrafts: (spaceOwnerUid: string) => ['expenses', spaceOwnerUid, 'smsDrafts'] as const,
   smsQueue: (userUid: string) => ['expenses', 'localSmsQueue', userUid] as const,
 };

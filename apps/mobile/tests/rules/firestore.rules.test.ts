@@ -1235,4 +1235,305 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
       await assertFails(deleteDoc(doc(clientDb, 'notificationQueue', 'notif-1')));
     }
   });
+
+  it('enforces BOW-14 paymentSources.creditLimitPaise, allocationBuckets, and monthlySnapshots rules', async () => {
+    const ownerDb = authedDb(OWNER_UID, OWNER_EMAIL);
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', ALICE_UID), makeMember(ALICE_UID, ALICE_EMAIL)));
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', BOB_UID), makeMember(BOB_UID, BOB_EMAIL)));
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'members', REVOKED_UID), makeMember(REVOKED_UID, REVOKED_EMAIL, 'revoked')),
+    );
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', OWNER_UID, 'moduleGrants', ALICE_UID), {
+        granteeUid: ALICE_UID,
+        email: ALICE_EMAIL,
+        modules: { expenses: 'viewer' },
+        grantedByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      await setDoc(doc(db, 'users', OWNER_UID, 'moduleGrants', BOB_UID), {
+        granteeUid: BOB_UID,
+        email: BOB_EMAIL,
+        modules: { expenses: 'editor' },
+        grantedByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+    });
+
+    const viewerDb = authedDb(ALICE_UID, ALICE_EMAIL);
+    const editorDb = authedDb(BOB_UID, BOB_EMAIL);
+    const revokedDb = authedDb(REVOKED_UID, REVOKED_EMAIL);
+    const uninvitedDb = authedDb(UNINVITED_UID, UNINVITED_EMAIL);
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    // 1. paymentSources.creditLimitPaise validation
+    const baseSource = {
+      id: 'card_1',
+      createdByUid: OWNER_UID,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      schemaVersion: 1,
+      friendlyName: 'Example Credit Card',
+      institutionName: 'HDFC Bank',
+      sourceType: 'credit_card',
+      lastFourDigits: '4521',
+      isActive: true,
+    };
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'paymentSources', 'card_1'), {
+        ...baseSource,
+        creditLimitPaise: 25000000,
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(editorDb, 'users', OWNER_UID, 'paymentSources', 'card_1'), {
+        creditLimitPaise: null,
+        updatedAt: '2026-12-20T11:00:00.000Z',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'paymentSources', 'card_zero'), {
+        ...baseSource,
+        id: 'card_zero',
+        creditLimitPaise: 0,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'paymentSources', 'card_neg'), {
+        ...baseSource,
+        id: 'card_neg',
+        creditLimitPaise: -100,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'paymentSources', 'bank_limit'), {
+        ...baseSource,
+        id: 'bank_limit',
+        sourceType: 'bank_account',
+        creditLimitPaise: 1000000,
+      }),
+    );
+
+    // 2. allocationBuckets access & validation
+    const bucketDoc = {
+      id: 'bucket_groceries',
+      createdByUid: OWNER_UID,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      schemaVersion: 1,
+      name: 'Groceries Fund',
+      kind: 'category',
+      linkedCategoryId: 'cat_groceries',
+      defaultMonthlyAllocationPaise: 1500000,
+      icon: 'shopping-cart',
+      colorToken: 'emerald',
+      isActive: true,
+      sortOrder: 0,
+    };
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_groceries'), bucketDoc),
+    );
+    await assertSucceeds(
+      getDoc(doc(viewerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_groceries')),
+    );
+    await assertSucceeds(
+      setDoc(doc(editorDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_buffer'), {
+        ...bucketDoc,
+        id: 'bucket_buffer',
+        createdByUid: BOB_UID,
+        name: 'Buffer Savings',
+        kind: 'standalone',
+        linkedCategoryId: null,
+        defaultMonthlyAllocationPaise: null,
+        sortOrder: 1,
+      }),
+    );
+    // Viewer cannot create, update, or delete buckets
+    await assertFails(
+      setDoc(doc(viewerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_v'), {
+        ...bucketDoc,
+        id: 'bucket_v',
+        createdByUid: ALICE_UID,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(viewerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_groceries'), {
+        name: 'Tampered',
+        updatedAt: '2026-12-20T11:00:00.000Z',
+      }),
+    );
+    await assertFails(
+      deleteDoc(doc(viewerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_groceries')),
+    );
+    // Editor cannot hard-delete buckets; only owner can
+    await assertFails(
+      deleteDoc(doc(editorDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_buffer')),
+    );
+    // Immutable createdByUid tampering fails on update
+    await assertFails(
+      updateDoc(doc(editorDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_groceries'), {
+        createdByUid: BOB_UID,
+        updatedAt: '2026-12-20T11:00:00.000Z',
+      }),
+    );
+    // Malformed bucket payloads fail
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_bad_cat'), {
+        ...bucketDoc,
+        id: 'bucket_bad_cat',
+        kind: 'category',
+        linkedCategoryId: null,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_bad_standalone'), {
+        ...bucketDoc,
+        id: 'bucket_bad_standalone',
+        kind: 'standalone',
+        linkedCategoryId: 'cat_groceries',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_neg_default'), {
+        ...bucketDoc,
+        id: 'bucket_neg_default',
+        kind: 'standalone',
+        linkedCategoryId: null,
+        defaultMonthlyAllocationPaise: -1,
+      }),
+    );
+
+    // 3. monthlySnapshots access, validation & atomic carry-forward batch
+    const decOpen = {
+      id: '2026-12',
+      createdByUid: OWNER_UID,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      schemaVersion: 1,
+      monthKey: '2026-12',
+      accountOpeningsPaise: { bank_1: 5000000, card_1: -500000 },
+      allocationOpeningsPaise: { bucket_groceries: 200000 },
+      allocationContributionOverridesPaise: { bucket_groceries: 1000000 },
+      allocationAdjustmentsPaise: { bucket_groceries: -50000 },
+      closedAt: null,
+      closedByUid: null,
+    };
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'monthlySnapshots', '2026-12'), decOpen),
+    );
+    await assertSucceeds(
+      getDoc(doc(viewerDb, 'users', OWNER_UID, 'monthlySnapshots', '2026-12')),
+    );
+    await assertFails(
+      setDoc(doc(viewerDb, 'users', OWNER_UID, 'monthlySnapshots', '2027-01'), {
+        ...decOpen,
+        id: '2027-01',
+        monthKey: '2027-01',
+        createdByUid: ALICE_UID,
+      }),
+    );
+
+    // Forged closedByUid denied
+    await assertFails(
+      updateDoc(doc(editorDb, 'users', OWNER_UID, 'monthlySnapshots', '2026-12'), {
+        closedAt: '2026-12-20T12:00:00.000Z',
+        closedByUid: OWNER_UID,
+        updatedAt: '2026-12-20T12:00:00.000Z',
+      }),
+    );
+    // Partial close audit denied
+    await assertFails(
+      updateDoc(doc(editorDb, 'users', OWNER_UID, 'monthlySnapshots', '2026-12'), {
+        closedAt: '2026-12-20T12:00:00.000Z',
+        closedByUid: null,
+        updatedAt: '2026-12-20T12:00:00.000Z',
+      }),
+    );
+    // Invalid monthKey denied
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'monthlySnapshots', '2026-13'), {
+        ...decOpen,
+        id: '2026-13',
+        monthKey: '2026-13',
+      }),
+    );
+    // monthKey mismatch denied
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'monthlySnapshots', '2026-11'), {
+        ...decOpen,
+        id: '2026-11',
+        monthKey: '2026-12',
+      }),
+    );
+
+    // Atomic carry-forward batch by editor succeeds (Dec closed + Jan created)
+    const carryBatch = writeBatch(editorDb);
+    carryBatch.set(doc(editorDb, 'users', OWNER_UID, 'monthlySnapshots', '2026-12'), {
+      ...decOpen,
+      closedAt: '2026-12-20T12:00:00.000Z',
+      closedByUid: BOB_UID,
+      updatedAt: '2026-12-20T12:00:00.000Z',
+    });
+    carryBatch.set(doc(editorDb, 'users', OWNER_UID, 'monthlySnapshots', '2027-01'), {
+      id: '2027-01',
+      createdByUid: BOB_UID,
+      createdAt: '2026-12-20T12:00:00.000Z',
+      updatedAt: '2026-12-20T12:00:00.000Z',
+      deletedAt: null,
+      schemaVersion: 1,
+      monthKey: '2027-01',
+      accountOpeningsPaise: { bank_1: 6000000 },
+      allocationOpeningsPaise: { bucket_groceries: 400000 },
+      allocationContributionOverridesPaise: {},
+      allocationAdjustmentsPaise: {},
+      closedAt: null,
+      closedByUid: null,
+    });
+    await assertSucceeds(carryBatch.commit());
+
+    // Owner can later update openings while preserving editor's closedAt/closedByUid audit
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'users', OWNER_UID, 'monthlySnapshots', '2026-12'), {
+        accountOpeningsPaise: { bank_1: 5050000, card_1: -500000 },
+        updatedAt: '2026-12-20T13:00:00.000Z',
+      }),
+    );
+    // Editor cannot hard-delete snapshot; owner can delete bucket & snapshot
+    await assertFails(
+      deleteDoc(doc(editorDb, 'users', OWNER_UID, 'monthlySnapshots', '2027-01')),
+    );
+    await assertSucceeds(
+      deleteDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_buffer')),
+    );
+    await assertSucceeds(
+      deleteDoc(doc(ownerDb, 'users', OWNER_UID, 'monthlySnapshots', '2027-01')),
+    );
+
+    // Uninvited, revoked & unauthenticated users denied everywhere
+    for (const deniedDb of [uninvitedDb, revokedDb, anonDb]) {
+      await assertFails(
+        getDoc(doc(deniedDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_groceries')),
+      );
+      await assertFails(
+        getDoc(doc(deniedDb, 'users', OWNER_UID, 'monthlySnapshots', '2026-12')),
+      );
+      await assertFails(
+        setDoc(doc(deniedDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_x'), bucketDoc),
+      );
+      await assertFails(
+        setDoc(doc(deniedDb, 'users', OWNER_UID, 'monthlySnapshots', '2026-10'), {
+          ...decOpen,
+          id: '2026-10',
+          monthKey: '2026-10',
+        }),
+      );
+    }
+  });
 });
