@@ -28,7 +28,7 @@ import {
   Toggle,
 } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { generateId } from '@/core/utils';
+import { formatPaise, generateId, rupeesToPaise } from '@/core/utils';
 
 import {
   EXPENSE_SCHEMA_VERSION,
@@ -75,6 +75,7 @@ export function PaymentSourcesScreen() {
   const [sourceType, setSourceType] = useState<CustomSourceType>('credit_card');
   const [lastFour, setLastFour] = useState('');
   const [smsPatternsInput, setSmsPatternsInput] = useState('');
+  const [creditLimitInput, setCreditLimitInput] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
   const customSources = useMemo(
@@ -94,6 +95,7 @@ export function PaymentSourcesScreen() {
     setSourceType('credit_card');
     setLastFour('');
     setSmsPatternsInput('');
+    setCreditLimitInput('');
     setFormError(null);
     setModalOpen(true);
   };
@@ -106,6 +108,7 @@ export function PaymentSourcesScreen() {
     setSourceType(source.sourceType === 'credit_card' ? 'credit_card' : 'bank_account');
     setLastFour(source.lastFourDigits ?? '');
     setSmsPatternsInput((source.smsMatchPatterns ?? []).join(', '));
+    setCreditLimitInput(source.creditLimitPaise ? String(source.creditLimitPaise / 100) : '');
     setFormError(null);
     setModalOpen(true);
   };
@@ -123,6 +126,19 @@ export function PaymentSourcesScreen() {
       return;
     }
 
+    let creditLimitPaise: number | null = null;
+    if (sourceType === 'credit_card') {
+      const cleanedLimit = creditLimitInput.replace(/,/g, '').trim();
+      if (cleanedLimit.length > 0) {
+        const parsedLimit = Number(cleanedLimit);
+        if (!Number.isFinite(parsedLimit) || parsedLimit <= 0) {
+          setFormError('Credit limit must be a positive rupee amount.');
+          return;
+        }
+        creditLimitPaise = rupeesToPaise(parsedLimit);
+      }
+    }
+
     const parsedPatterns = parseSmsMatchPatternsInput(smsPatternsInput);
     const nowIso = new Date().toISOString();
     const payload: PaymentSource = {
@@ -132,6 +148,7 @@ export function PaymentSourcesScreen() {
       sourceType: sourceType as PaymentSourceType,
       lastFourDigits: trimmedLastFour.length === 4 ? trimmedLastFour : null,
       ...(parsedPatterns.length > 0 ? { smsMatchPatterns: parsedPatterns } : {}),
+      creditLimitPaise,
       isActive: editing?.isActive ?? true,
       createdByUid: editing?.createdByUid ?? userUid,
       createdAt: editing?.createdAt ?? nowIso,
@@ -195,7 +212,13 @@ export function PaymentSourcesScreen() {
                       />
                     }
                     title={src.friendlyName}
-                    subtitle={[src.institutionName, formatSourceTypeLabel(src.sourceType)]
+                    subtitle={[
+                      src.institutionName,
+                      formatSourceTypeLabel(src.sourceType),
+                      src.sourceType === 'credit_card' && src.creditLimitPaise
+                        ? `Limit ${formatPaise(src.creditLimitPaise, { round: true, spaced: true })}`
+                        : null,
+                    ]
                       .filter(Boolean)
                       .join(' · ')}
                     rightSlot={
@@ -393,6 +416,18 @@ export function PaymentSourcesScreen() {
           placeholder={sourceType === 'credit_card' ? 'e.g., XX4521' : 'e.g., XX130, 5130'}
           maxLength={120}
         />
+
+        {sourceType === 'credit_card' ? (
+          <TextField
+            label="Credit Limit (₹)"
+            infoTip="Optional credit limit used to calculate Available to Swipe in Insights → Accounts."
+            value={creditLimitInput}
+            onChangeText={setCreditLimitInput}
+            placeholder="e.g., 200000"
+            keyboardType="decimal-pad"
+            maxLength={16}
+          />
+        ) : null}
       </BottomSheet>
     </SafeAreaView>
   );
