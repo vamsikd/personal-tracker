@@ -8,6 +8,7 @@ export const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 export const MONTH_KEY_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 export const LAST_FOUR_REGEX = /^\d{4}$/;
 export const MAX_SNAPSHOT_MAP_ENTRIES = 200;
+export const MAX_BUCKET_LINKED_CATEGORIES = 50;
 
 export const ALLOCATION_BUCKET_KINDS = ['category', 'investment', 'standalone'] as const;
 export type AllocationBucketKind = (typeof ALLOCATION_BUCKET_KINDS)[number];
@@ -304,11 +305,31 @@ export interface AllocationBucket extends BaseEntity {
   name: string;
   kind: AllocationBucketKind;
   linkedCategoryId: string | null;
+  linkedCategoryIds?: string[];
+  includesInvestments?: boolean;
   defaultMonthlyAllocationPaise: number | null;
   icon: CategoryIconKey;
   colorToken: CategoryColorToken;
   isActive: boolean;
   sortOrder: number;
+}
+
+export function getAllocationBucketCategoryIds(
+  bucket: Pick<AllocationBucket, 'kind' | 'linkedCategoryId' | 'linkedCategoryIds'>,
+): string[] {
+  if (bucket.linkedCategoryIds && bucket.linkedCategoryIds.length > 0) {
+    return Array.from(new Set(bucket.linkedCategoryIds));
+  }
+  if (bucket.kind === 'category' && bucket.linkedCategoryId) {
+    return [bucket.linkedCategoryId];
+  }
+  return [];
+}
+
+export function bucketIncludesInvestments(
+  bucket: Pick<AllocationBucket, 'kind' | 'includesInvestments'>,
+): boolean {
+  return bucket.kind === 'investment' || bucket.includesInvestments === true;
 }
 
 export interface MonthlyBalanceSnapshot extends BaseEntity {
@@ -573,6 +594,11 @@ export const allocationBucketSchema = baseEntitySchema
     name: z.string().trim().min(1, 'Bucket name is required').max(40),
     kind: z.enum(ALLOCATION_BUCKET_KINDS),
     linkedCategoryId: z.string().trim().min(1).max(64).nullable(),
+    linkedCategoryIds: z
+      .array(z.string().trim().min(1).max(64))
+      .max(MAX_BUCKET_LINKED_CATEGORIES)
+      .optional(),
+    includesInvestments: z.boolean().optional(),
     defaultMonthlyAllocationPaise: z
       .number()
       .int('Default allocation must be an integer paise amount')
@@ -584,18 +610,61 @@ export const allocationBucketSchema = baseEntitySchema
     sortOrder: z.number().int().min(0),
   })
   .superRefine((val, ctx) => {
-    if (val.kind === 'category' && !val.linkedCategoryId) {
+    if (
+      val.linkedCategoryIds &&
+      new Set(val.linkedCategoryIds).size !== val.linkedCategoryIds.length
+    ) {
       ctx.addIssue({
         code: 'custom',
-        message: 'Category-linked buckets must specify a linkedCategoryId.',
-        path: ['linkedCategoryId'],
+        message: 'Linked category IDs must be unique.',
+        path: ['linkedCategoryIds'],
       });
     }
-    if (val.kind !== 'category' && val.linkedCategoryId !== null) {
+    if (val.kind === 'category') {
+      if (!val.linkedCategoryId) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Category-linked buckets must specify a linkedCategoryId.',
+          path: ['linkedCategoryId'],
+        });
+      }
+      if (val.linkedCategoryIds !== undefined) {
+        if (val.linkedCategoryIds.length === 0) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'Category-linked buckets must include at least one category ID.',
+            path: ['linkedCategoryIds'],
+          });
+        } else if (val.linkedCategoryIds[0] !== val.linkedCategoryId) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'First linkedCategoryIds entry must match linkedCategoryId.',
+            path: ['linkedCategoryIds'],
+          });
+        }
+      }
+    }
+    if (val.kind !== 'category') {
+      if (val.linkedCategoryId !== null) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Only category-linked buckets may specify a linkedCategoryId.',
+          path: ['linkedCategoryId'],
+        });
+      }
+      if (val.linkedCategoryIds !== undefined && val.linkedCategoryIds.length > 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Only category-linked buckets may specify linkedCategoryIds.',
+          path: ['linkedCategoryIds'],
+        });
+      }
+    }
+    if (val.kind === 'standalone' && val.includesInvestments === true) {
       ctx.addIssue({
         code: 'custom',
-        message: 'Only category-linked buckets may specify a linkedCategoryId.',
-        path: ['linkedCategoryId'],
+        message: 'Standalone buckets cannot include investments.',
+        path: ['includesInvestments'],
       });
     }
   });

@@ -216,7 +216,7 @@ export function PaymentSourcesScreen() {
                       src.institutionName,
                       formatSourceTypeLabel(src.sourceType),
                       src.sourceType === 'credit_card' && src.creditLimitPaise
-                        ? `Limit ${formatPaise(src.creditLimitPaise, { round: true, spaced: true })}`
+                        ? `Limit ${formatPaise(src.creditLimitPaise, { round: true })}`
                         : null,
                     ]
                       .filter(Boolean)

@@ -1,6 +1,8 @@
 import {
   allocationBucketSchema,
+  bucketIncludesInvestments,
   EXPENSE_SCHEMA_VERSION,
+  getAllocationBucketCategoryIds,
   getNextMonthKey,
   MAX_SNAPSHOT_MAP_ENTRIES,
   monthlyBalanceSnapshotSchema,
@@ -149,6 +151,74 @@ describe('BOW-14 schemas & helpers', () => {
           kind: 'standalone',
           linkedCategoryId: null,
           name: 'x'.repeat(41),
+        }).success,
+      ).toBe(false);
+    });
+
+    it('supports multi-category linkedCategoryIds and optional includesInvestments with backward compatibility', () => {
+      const multiCatBucket = {
+        ...baseBucket,
+        name: 'Daily Living',
+        kind: 'category' as const,
+        linkedCategoryId: 'cat_groceries',
+        linkedCategoryIds: ['cat_groceries', 'cat_dining'],
+        includesInvestments: true,
+      };
+      expect(allocationBucketSchema.safeParse(multiCatBucket).success).toBe(true);
+      expect(getAllocationBucketCategoryIds(multiCatBucket)).toEqual([
+        'cat_groceries',
+        'cat_dining',
+      ]);
+      expect(bucketIncludesInvestments(multiCatBucket)).toBe(true);
+
+      // Legacy single linkedCategoryId doc
+      const legacyBucket = {
+        kind: 'category' as const,
+        linkedCategoryId: 'cat_groceries',
+      };
+      expect(getAllocationBucketCategoryIds(legacyBucket)).toEqual(['cat_groceries']);
+      expect(bucketIncludesInvestments(legacyBucket)).toBe(false);
+      expect(bucketIncludesInvestments({ kind: 'investment' })).toBe(true);
+
+      // Duplicate linkedCategoryIds rejected
+      expect(
+        allocationBucketSchema.safeParse({
+          ...multiCatBucket,
+          linkedCategoryIds: ['cat_groceries', 'cat_groceries'],
+        }).success,
+      ).toBe(false);
+
+      // Mismatched first entry rejected
+      expect(
+        allocationBucketSchema.safeParse({
+          ...multiCatBucket,
+          linkedCategoryIds: ['cat_dining', 'cat_groceries'],
+        }).success,
+      ).toBe(false);
+
+      // Empty linkedCategoryIds on category bucket rejected
+      expect(
+        allocationBucketSchema.safeParse({
+          ...multiCatBucket,
+          linkedCategoryIds: [],
+        }).success,
+      ).toBe(false);
+
+      // Standalone with linkedCategoryIds or includesInvestments rejected
+      expect(
+        allocationBucketSchema.safeParse({
+          ...baseBucket,
+          kind: 'standalone',
+          linkedCategoryId: null,
+          linkedCategoryIds: ['cat_groceries'],
+        }).success,
+      ).toBe(false);
+      expect(
+        allocationBucketSchema.safeParse({
+          ...baseBucket,
+          kind: 'standalone',
+          linkedCategoryId: null,
+          includesInvestments: true,
         }).success,
       ).toBe(false);
     });

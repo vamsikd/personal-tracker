@@ -198,7 +198,7 @@ export function RolloverListRow({
   if (netBalancePaise !== null && netBalancePaise !== undefined) {
     const isNegative = netBalancePaise < 0;
     const signPrefix = isNegative ? '−' : '+';
-    netLabel = `${signPrefix}${formatPaise(Math.abs(netBalancePaise), { round: true, spaced: true })}`;
+    netLabel = `${signPrefix}${formatPaise(Math.abs(netBalancePaise), { round: true })}`;
     if (netToneMode === 'neutral') {
       netToneClass = 'font-semibold text-primary';
     } else {
