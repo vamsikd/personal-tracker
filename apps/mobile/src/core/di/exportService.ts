@@ -1,9 +1,11 @@
 import { buildCsvDocument, buildJsonBackup } from '@/core/export';
 import type {
+  AllocationBucket,
   BudgetConfig,
   Expense,
   ExpenseCategory,
   MerchantAlias,
+  MonthlyBalanceSnapshot,
   PaymentSource,
 } from '@/modules/expenses/domain';
 
@@ -18,17 +20,29 @@ export interface ExpensesExportBundle {
   paymentSources: PaymentSource[];
   merchantAliases: MerchantAlias[];
   budgets: BudgetConfig | null;
+  allocationBuckets: AllocationBucket[];
+  monthlySnapshots: MonthlyBalanceSnapshot[];
 }
 
 export async function loadExpensesExportBundle(
   spaceOwnerUid: string,
 ): Promise<ExpensesExportBundle> {
-  const [expenses, categories, paymentSources, merchantAliases, budgets] = await Promise.all([
+  const [
+    expenses,
+    categories,
+    paymentSources,
+    merchantAliases,
+    budgets,
+    allocationBuckets,
+    monthlySnapshots,
+  ] = await Promise.all([
     repositories.expenses.listExpenses(spaceOwnerUid),
     repositories.expenses.listCategories(spaceOwnerUid),
     repositories.expenses.listPaymentSources(spaceOwnerUid),
     repositories.expenses.listMerchantAliases(spaceOwnerUid),
     repositories.expenses.getBudgetConfig(spaceOwnerUid),
+    repositories.expenses.listAllocationBuckets(spaceOwnerUid),
+    repositories.expenses.listMonthlySnapshots(spaceOwnerUid),
   ]);
 
   return {
@@ -40,6 +54,8 @@ export async function loadExpensesExportBundle(
     paymentSources,
     merchantAliases,
     budgets,
+    allocationBuckets,
+    monthlySnapshots,
   };
 }
 

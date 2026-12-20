@@ -1,7 +1,6 @@
 export { BankBadge, type BankBadgeProps } from './BankBadge';
 export { BudgetRing, type BudgetRingProps } from './BudgetRing';
 export { BudgetsConfigScreen } from './BudgetsConfigScreen';
-export { CategoryDonutChart, type CategoryDonutChartProps } from './CategoryDonutChart';
 export {
   CATEGORY_ICON_MAP,
   CategoryBadge,
