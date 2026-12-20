@@ -92,7 +92,7 @@ export default function DataExportScreen() {
         ) : (
           <SectionCard
             title="Expense Tracker Backup"
-            infoTip="JSON includes transactions, custom categories, payment sources (last 4 digits only), merchant aliases, and budgets. CSV exports your full transaction ledger for spreadsheets."
+            infoTip="JSON includes transactions, custom categories, payment sources (last 4 digits only), merchant aliases, budgets, allocation buckets, and monthly snapshots. CSV exports your full transaction ledger for spreadsheets."
             icon={<Download size={16} color={palette.primary} />}
           >
             <ListRow
@@ -114,6 +114,19 @@ export default function DataExportScreen() {
                     bundleQuery.data.categories.length +
                       bundleQuery.data.paymentSources.length +
                       bundleQuery.data.merchantAliases.length,
+                  )}
+                </Text>
+              }
+            />
+            <Separator />
+            <ListRow
+              title="Allocations & Snapshots"
+              subtitle="Virtual buckets & monthly opening snapshots"
+              rightSlot={
+                <Text variant="body" tabular className="font-semibold">
+                  {String(
+                    bundleQuery.data.allocationBuckets.length +
+                      bundleQuery.data.monthlySnapshots.length,
                   )}
                 </Text>
               }

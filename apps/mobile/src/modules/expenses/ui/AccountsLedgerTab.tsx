@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  CalendarCheck2,
   ChevronLeft,
   ChevronRight,
   CreditCard,
@@ -66,6 +67,9 @@ export interface AccountsLedgerTabProps {
   onOpenOpeningBalances: (focusSourceId?: string | null) => void;
   onAddMissingTransaction: (sourceId: string) => void;
   onSelectTransaction: (expenseId: string) => void;
+  isMonthClosed?: boolean;
+  nextMonthShortLabel?: string;
+  onOpenCloseMonth?: () => void;
 }
 
 function formatTxnCount(count: number): string {
@@ -224,6 +228,9 @@ export function AccountsLedgerTab({
   onOpenOpeningBalances,
   onAddMissingTransaction,
   onSelectTransaction,
+  isMonthClosed = false,
+  nextMonthShortLabel,
+  onOpenCloseMonth,
 }: AccountsLedgerTabProps) {
   const { palette } = useTheme();
 
@@ -826,6 +833,15 @@ export function AccountsLedgerTab({
                 })}
               </View>
             </SectionCard>
+          ) : null}
+
+          {canWrite && onOpenCloseMonth && nextMonthShortLabel ? (
+            <Button
+              label={`${isMonthClosed ? 'Re-close' : 'Close'} ${selectedMonth.shortLabel} → Carry to ${nextMonthShortLabel}`}
+              variant="secondary"
+              leftIcon={<CalendarCheck2 size={16} color={palette.foreground} />}
+              onPress={onOpenCloseMonth}
+            />
           ) : null}
         </View>
       )}

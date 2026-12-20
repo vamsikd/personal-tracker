@@ -13,6 +13,7 @@ import { CardSkeleton, EmptyState, ErrorBanner } from '@/components/feedback';
 import { useResetOnTabPress } from '@/components/shell';
 import {
   AmountText,
+  Badge,
   SectionCard,
   Separator,
   TabBar,
@@ -37,10 +38,12 @@ import {
   formatLocalDateIso,
   isOneTimeCategory,
   ONE_TIME_CATEGORY_ID,
+  shiftMonthWindow,
 } from '../domain';
 import {
   useAllocationBuckets,
   useBudgetConfig,
+  useCloseMonthCarryForward,
   useExpenseCategories,
   useExpenseSpace,
   useExpensesRange,
@@ -54,6 +57,7 @@ import { AccountsLedgerTab, type AccountsTabMode } from './AccountsLedgerTab';
 import { AllocationMonthEditSheet } from './AllocationMonthEditSheet';
 import { AllocationsTab } from './AllocationsTab';
 import { CategoryBadge, getBudgetStatusColor, getCategorySwatch } from './categoryVisuals';
+import { CloseMonthCarryForwardSheet } from './CloseMonthCarryForwardSheet';
 import { ManageAllocationBucketsSheet } from './ManageAllocationBucketsSheet';
 import { MonthSwitcher } from './MonthSwitcher';
 import { OpeningBalancesSheet } from './OpeningBalancesSheet';
@@ -136,6 +140,7 @@ export function ExpenseInsightsScreen() {
   const [manageBucketsOpen, setManageBucketsOpen] = useState(false);
   const [manageBucketsMode, setManageBucketsMode] = useState<'list' | 'create'>('list');
   const [isCreatingStarters, setIsCreatingStarters] = useState(false);
+  const [closeSheetOpen, setCloseSheetOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   if (paramTab && paramTabKey !== lastParamTabKey) {
@@ -153,10 +158,14 @@ export function ExpenseInsightsScreen() {
     setSelectedSpendSourceId(null);
   });
 
+  const nextMonth = useMemo(() => shiftMonthWindow(selectedMonth, 1), [selectedMonth]);
+
   const allExpensesQuery = useExpensesRange();
   const snapshotQuery = useMonthlySnapshot(selectedMonth.monthKey);
+  const nextMonthSnapshotQuery = useMonthlySnapshot(nextMonth.monthKey);
   const bucketsQuery = useAllocationBuckets();
   const saveSnapshotMutation = useSaveMonthlySnapshot();
+  const closeMonthMutation = useCloseMonthCarryForward();
   const upsertBucketMutation = useUpsertAllocationBucket();
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
@@ -442,13 +451,15 @@ export function ExpenseInsightsScreen() {
     setSelectedSpendSourceId(null);
   };
 
+  const isMonthClosed = Boolean(snapshotQuery.data?.closedAt);
+
   return (
     <View className="flex-1 bg-background">
-      <View className="border-b border-border bg-card px-4 py-2.5">
+      <View className="flex-row items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5">
         <MonthSwitcher
           value={selectedMonth}
-          onChange={(nextMonth) => {
-            setSelectedMonth(nextMonth);
+          onChange={(next) => {
+            setSelectedMonth(next);
             clearDrilldowns();
           }}
           isCurrentMonth={isCurrentMonth}
@@ -457,6 +468,7 @@ export function ExpenseInsightsScreen() {
             clearDrilldowns();
           }}
         />
+        {isMonthClosed ? <Badge label="Closed" variant="success" /> : null}
       </View>
 
       <TabBar
@@ -556,6 +568,9 @@ export function ExpenseInsightsScreen() {
                   onSelectTransaction={(id) =>
                     router.push({ pathname: '/expenses/entry', params: { id } })
                   }
+                  isMonthClosed={isMonthClosed}
+                  nextMonthShortLabel={nextMonth.shortLabel}
+                  onOpenCloseMonth={() => setCloseSheetOpen(true)}
                 />
               </TabContent>
             ) : activeTab === 'categories' ? (
@@ -1019,6 +1034,9 @@ export function ExpenseInsightsScreen() {
                   setSelectedLedgerAccountId(null);
                   setSelectedSpendSourceId(null);
                 }}
+                isMonthClosed={isMonthClosed}
+                nextMonthShortLabel={nextMonth.shortLabel}
+                onOpenCloseMonth={() => setCloseSheetOpen(true)}
               />
             )}
           </TabContent>
@@ -1072,6 +1090,26 @@ export function ExpenseInsightsScreen() {
               await upsertBucketMutation.mutateAsync(bucket);
             }}
             onClose={() => setManageBucketsOpen(false)}
+          />
+
+          <CloseMonthCarryForwardSheet
+            visible={closeSheetOpen}
+            currentMonth={selectedMonth}
+            nextMonth={nextMonth}
+            ledgers={ledgers}
+            allocationReport={allocationReport}
+            reconciliation={reconciliation}
+            existingCurrentSnapshot={snapshotQuery.data ?? null}
+            existingNextSnapshot={nextMonthSnapshotQuery.data ?? null}
+            userUid={userUid}
+            isSaving={closeMonthMutation.isPending}
+            onConfirmClose={async (currentMonthSnapshot, nextMonthSnapshot) => {
+              await closeMonthMutation.mutateAsync({
+                currentMonthSnapshot,
+                nextMonthSnapshot,
+              });
+            }}
+            onClose={() => setCloseSheetOpen(false)}
           />
         </>
       ) : null}

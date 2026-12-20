@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  CalendarCheck2,
   CheckCircle2,
   ChevronRight,
   Landmark,
@@ -46,6 +47,9 @@ export interface AllocationsTabProps {
   onOpenManageBuckets: (initialMode: 'list' | 'create') => void;
   onCreateStarterBuckets: () => void;
   onJumpToAccounts: () => void;
+  isMonthClosed?: boolean;
+  nextMonthShortLabel?: string;
+  onOpenCloseMonth?: () => void;
 }
 
 function getReconciliationBadge(reconciliation: MonthReconciliation): {
@@ -72,6 +76,9 @@ export function AllocationsTab({
   onOpenManageBuckets,
   onCreateStarterBuckets,
   onJumpToAccounts,
+  isMonthClosed = false,
+  nextMonthShortLabel,
+  onOpenCloseMonth,
 }: AllocationsTabProps) {
   const { palette } = useTheme();
   const statusBadge = getReconciliationBadge(reconciliation);
@@ -340,6 +347,15 @@ export function AllocationsTab({
           </View>
         )}
       </SectionCard>
+
+      {canWrite && onOpenCloseMonth && nextMonthShortLabel ? (
+        <Button
+          label={`${isMonthClosed ? 'Re-close' : 'Close'} ${selectedMonth.shortLabel} → Carry to ${nextMonthShortLabel}`}
+          variant="secondary"
+          leftIcon={<CalendarCheck2 size={16} color={palette.foreground} />}
+          onPress={onOpenCloseMonth}
+        />
+      ) : null}
     </View>
   );
 }
