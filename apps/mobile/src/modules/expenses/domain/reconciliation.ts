@@ -1,10 +1,14 @@
-import { getExpenseTimestamp } from './analytics';
+import { deriveExpensesMonthlyLimitPaise, getExpenseTimestamp } from './analytics';
+import { isOneTimeCategory } from './defaults';
 import { getLinkedTransactionId, isReceivableParentTransaction } from './receivables';
 import {
   type AllocationBucket,
+  bucketIncludesInvestments,
   type BudgetConfig,
   EXPENSE_SCHEMA_VERSION,
   type Expense,
+  type ExpenseCategory,
+  getAllocationBucketCategoryIds,
   getNextMonthKey,
   getTransactionInvestmentDirection,
   getTransactionTransferDirection,
@@ -444,6 +448,22 @@ export interface AllocationBucketReportItem {
   closingPaise: number;
 }
 
+export const CURRENT_MONTH_SAVINGS_BUCKET_ID = '__current_month_savings__';
+
+export interface CurrentMonthSavingsBreakdown {
+  incomePaise: number;
+  expensesBudgetPaise: number;
+  investmentsBudgetPaise: number;
+  oneTimeExpensePaise: number;
+  netSavingsPaise: number;
+}
+
+export interface CurrentMonthSavingsEntry {
+  transaction: Expense;
+  signedDeltaPaise: number;
+  personalSharePaise: number | null;
+}
+
 export interface AllocationReport {
   items: AllocationBucketReportItem[];
   totalOpeningPaise: number;
@@ -451,6 +471,8 @@ export interface AllocationReport {
   totalActualUsedPaise: number;
   totalAdjustmentPaise: number;
   totalClosingPaise: number;
+  currentMonthSavings: CurrentMonthSavingsBreakdown;
+  totalWithSavingsClosingPaise: number;
 }
 
 export interface ComputeAllocationReportInput {
@@ -458,18 +480,68 @@ export interface ComputeAllocationReportInput {
   transactions: readonly Expense[];
   budgetConfig: BudgetConfig | null;
   snapshot: MonthlyBalanceSnapshot | null;
+  categories?: readonly ExpenseCategory[];
+}
+
+export function resolveBucketFallbackContribution(
+  bucket: Pick<
+    AllocationBucket,
+    | 'kind'
+    | 'linkedCategoryId'
+    | 'linkedCategoryIds'
+    | 'includesInvestments'
+    | 'defaultMonthlyAllocationPaise'
+  >,
+  budgetConfig: BudgetConfig | null,
+): { contributionPaise: number; contributionSource: AllocationContributionSource } {
+  if (bucket.defaultMonthlyAllocationPaise !== null) {
+    return {
+      contributionPaise: bucket.defaultMonthlyAllocationPaise,
+      contributionSource: 'bucket_default',
+    };
+  }
+
+  const linkedCatIds = getAllocationBucketCategoryIds(bucket);
+  let catSum = 0;
+  let hasAnyCatLimit = false;
+  for (const catId of linkedCatIds) {
+    const limit = budgetConfig?.categoryLimits[catId];
+    if (limit != null) {
+      catSum += limit;
+      hasAnyCatLimit = true;
+    }
+  }
+
+  let invTarget = 0;
+  let hasInvTarget = false;
+  if (bucketIncludesInvestments(bucket) && budgetConfig?.monthlyInvestmentTargetPaise != null) {
+    invTarget = budgetConfig.monthlyInvestmentTargetPaise;
+    hasInvTarget = true;
+  }
+
+  if (hasAnyCatLimit || hasInvTarget) {
+    return {
+      contributionPaise: catSum + invTarget,
+      contributionSource: hasAnyCatLimit ? 'budget_limit' : 'investment_target',
+    };
+  }
+
+  return { contributionPaise: 0, contributionSource: 'none' };
 }
 
 export function computeAllocationReport(input: ComputeAllocationReportInput): AllocationReport {
-  const { buckets, transactions, budgetConfig, snapshot } = input;
+  const { buckets, transactions, budgetConfig, snapshot, categories } = input;
   const activeTransactions = transactions.filter((tx) => tx.deletedAt === null);
 
   // Signed net personal spend per category (not clamped at 0 so excess refunds restore the bucket).
   const categoryNetSpendMap = new Map<string, number>();
+  let incomePaise = 0;
   let netInvestmentDeployedPaise = 0;
 
   for (const tx of activeTransactions) {
-    if (tx.type === 'expense') {
+    if (tx.type === 'income') {
+      incomePaise += tx.amountPaise;
+    } else if (tx.type === 'expense') {
       const personalSharePaise = tx.receivable
         ? Math.max(0, tx.amountPaise - tx.receivable.expectedAmountPaise)
         : tx.amountPaise;
@@ -532,31 +604,18 @@ export function computeAllocationReport(input: ComputeAllocationReportInput): Al
     ) {
       contributionPaise = snapshot.allocationContributionOverridesPaise[bucket.id] ?? 0;
       contributionSource = 'override';
-    } else if (bucket.defaultMonthlyAllocationPaise !== null) {
-      contributionPaise = bucket.defaultMonthlyAllocationPaise;
-      contributionSource = 'bucket_default';
-    } else if (
-      bucket.kind === 'category' &&
-      bucket.linkedCategoryId &&
-      budgetConfig?.categoryLimits[bucket.linkedCategoryId] != null
-    ) {
-      contributionPaise = budgetConfig.categoryLimits[bucket.linkedCategoryId] ?? 0;
-      contributionSource = 'budget_limit';
-    } else if (
-      bucket.kind === 'investment' &&
-      budgetConfig?.monthlyInvestmentTargetPaise != null
-    ) {
-      contributionPaise = budgetConfig.monthlyInvestmentTargetPaise;
-      contributionSource = 'investment_target';
+    } else {
+      const fallback = resolveBucketFallbackContribution(bucket, budgetConfig);
+      contributionPaise = fallback.contributionPaise;
+      contributionSource = fallback.contributionSource;
     }
 
     let actualUsedPaise = 0;
-    if (bucket.kind === 'category') {
-      actualUsedPaise = bucket.linkedCategoryId
-        ? (categoryNetSpendMap.get(bucket.linkedCategoryId) ?? 0)
-        : 0;
-    } else if (bucket.kind === 'investment') {
-      actualUsedPaise = netInvestmentDeployedPaise;
+    for (const catId of getAllocationBucketCategoryIds(bucket)) {
+      actualUsedPaise += categoryNetSpendMap.get(catId) ?? 0;
+    }
+    if (bucketIncludesInvestments(bucket)) {
+      actualUsedPaise += netInvestmentDeployedPaise;
     }
 
     const adjustmentPaise = snapshot?.allocationAdjustmentsPaise[bucket.id] ?? 0;
@@ -579,6 +638,32 @@ export function computeAllocationReport(input: ComputeAllocationReportInput): Al
     };
   });
 
+  items.sort(
+    (a, b) =>
+      b.closingPaise - a.closingPaise ||
+      a.bucket.name.localeCompare(b.bucket.name, undefined, { sensitivity: 'base' }),
+  );
+
+  const expensesBudgetPaise = deriveExpensesMonthlyLimitPaise(budgetConfig, categories ?? []) ?? 0;
+  const investmentsBudgetPaise = budgetConfig?.monthlyInvestmentTargetPaise ?? 0;
+  let oneTimeExpensePaise = 0;
+  for (const [catId, netSpendPaise] of categoryNetSpendMap.entries()) {
+    if (isOneTimeCategory(catId)) {
+      oneTimeExpensePaise += netSpendPaise;
+    }
+  }
+
+  const netSavingsPaise =
+    incomePaise - expensesBudgetPaise - investmentsBudgetPaise - oneTimeExpensePaise;
+
+  const currentMonthSavings: CurrentMonthSavingsBreakdown = {
+    incomePaise,
+    expensesBudgetPaise,
+    investmentsBudgetPaise,
+    oneTimeExpensePaise,
+    netSavingsPaise,
+  };
+
   return {
     items,
     totalOpeningPaise,
@@ -586,7 +671,123 @@ export function computeAllocationReport(input: ComputeAllocationReportInput): Al
     totalActualUsedPaise,
     totalAdjustmentPaise,
     totalClosingPaise,
+    currentMonthSavings,
+    totalWithSavingsClosingPaise: totalClosingPaise + netSavingsPaise,
   };
+}
+
+/**
+ * Computes chronological entries that feed the dynamic `Current Month Savings` calculation
+ * (all income and One-Time expenses / unlinked refunds).
+ */
+export function computeCurrentMonthSavingsEntries(
+  transactions: readonly Expense[],
+): CurrentMonthSavingsEntry[] {
+  const entries: CurrentMonthSavingsEntry[] = [];
+  for (const tx of transactions) {
+    if (tx.deletedAt !== null) {
+      continue;
+    }
+    if (tx.type === 'income') {
+      entries.push({
+        transaction: tx,
+        signedDeltaPaise: tx.amountPaise,
+        personalSharePaise: null,
+      });
+    } else if (isOneTimeCategory(tx.categoryId) && tx.type === 'expense') {
+      const personalSharePaise = tx.receivable
+        ? Math.max(0, tx.amountPaise - tx.receivable.expectedAmountPaise)
+        : tx.amountPaise;
+      entries.push({
+        transaction: tx,
+        signedDeltaPaise: -personalSharePaise,
+        personalSharePaise,
+      });
+    } else if (
+      isOneTimeCategory(tx.categoryId) &&
+      tx.type === 'refund' &&
+      !tx.linkedTransactionId
+    ) {
+      entries.push({
+        transaction: tx,
+        signedDeltaPaise: tx.amountPaise,
+        personalSharePaise: null,
+      });
+    }
+  }
+
+  entries.sort((a, b) => compareTransactionsChronologicallyAsc(a.transaction, b.transaction));
+  return entries;
+}
+
+export interface AllocationBucketEntry {
+  transaction: Expense;
+  signedDeltaPaise: number;
+  personalSharePaise: number | null;
+  runningBalanceAfterPaise: number;
+}
+
+/**
+ * Computes chronological statement entries for a single allocation bucket starting from
+ * `openingPaise + contributionPaise`, so the final entry balance plus `adjustmentPaise`
+ * equals `closingPaise` identically.
+ */
+export function computeAllocationBucketEntries(
+  item: AllocationBucketReportItem,
+  transactions: readonly Expense[],
+): AllocationBucketEntry[] {
+  const { bucket } = item;
+  const linkedCatSet = new Set(getAllocationBucketCategoryIds(bucket));
+  const tracksInv = bucketIncludesInvestments(bucket);
+  if (linkedCatSet.size === 0 && !tracksInv) {
+    return [];
+  }
+
+  const matched: { transaction: Expense; signedDeltaPaise: number; personalSharePaise: number | null }[] = [];
+
+  for (const tx of transactions) {
+    if (tx.deletedAt !== null) {
+      continue;
+    }
+    if (linkedCatSet.has(tx.categoryId)) {
+      if (tx.type === 'expense') {
+        const personalSharePaise = tx.receivable
+          ? Math.max(0, tx.amountPaise - tx.receivable.expectedAmountPaise)
+          : tx.amountPaise;
+        matched.push({
+          transaction: tx,
+          signedDeltaPaise: -personalSharePaise,
+          personalSharePaise,
+        });
+      } else if (tx.type === 'refund' && !tx.linkedTransactionId) {
+        matched.push({
+          transaction: tx,
+          signedDeltaPaise: tx.amountPaise,
+          personalSharePaise: null,
+        });
+      }
+    } else if (tracksInv && tx.type === 'investment') {
+      const isIn = getTransactionInvestmentDirection(tx) === 'in';
+      matched.push({
+        transaction: tx,
+        signedDeltaPaise: isIn ? tx.amountPaise : -tx.amountPaise,
+        personalSharePaise: null,
+      });
+    }
+  }
+
+  matched.sort((a, b) => compareTransactionsChronologicallyAsc(a.transaction, b.transaction));
+
+  let runningBalance = item.openingPaise + item.contributionPaise;
+  return matched.map((row) => {
+    runningBalance += row.signedDeltaPaise;
+    return {
+      transaction: row.transaction,
+      signedDeltaPaise: row.signedDeltaPaise,
+      personalSharePaise: row.personalSharePaise,
+      runningBalanceAfterPaise: runningBalance,
+    };
+  });
 }
 
 export type ReconciliationStatus = 'balanced' | 'unallocated' | 'over_allocated';
@@ -668,8 +869,11 @@ export function buildClosedCurrentMonthSnapshot(
 export interface BuildNextMonthCarryForwardSnapshotInput {
   currentMonthKey: string;
   accountLedgers: Pick<AccountLedgersReport, 'allAccounts'>;
-  allocationReport: Pick<AllocationReport, 'items'>;
+  allocationReport: Pick<AllocationReport, 'items'> & {
+    currentMonthSavings?: Pick<CurrentMonthSavingsBreakdown, 'netSavingsPaise'>;
+  };
   existingNextSnapshot: MonthlyBalanceSnapshot | null;
+  savingsSweepTargetBucketId?: string | null;
   actorUid: string;
   nowIso: string;
 }
@@ -682,6 +886,7 @@ export function buildNextMonthCarryForwardSnapshot(
     accountLedgers,
     allocationReport,
     existingNextSnapshot,
+    savingsSweepTargetBucketId = null,
     actorUid,
     nowIso,
   } = input;
@@ -696,6 +901,16 @@ export function buildNextMonthCarryForwardSnapshot(
   const allocationOpeningsPaise: Record<string, number> = {};
   for (const item of allocationReport.items) {
     allocationOpeningsPaise[item.bucket.id] = item.closingPaise;
+  }
+
+  const sweepPaise = allocationReport.currentMonthSavings?.netSavingsPaise ?? 0;
+  if (
+    savingsSweepTargetBucketId &&
+    sweepPaise !== 0 &&
+    Object.prototype.hasOwnProperty.call(allocationOpeningsPaise, savingsSweepTargetBucketId)
+  ) {
+    allocationOpeningsPaise[savingsSweepTargetBucketId] =
+      (allocationOpeningsPaise[savingsSweepTargetBucketId] ?? 0) + sweepPaise;
   }
 
   return {

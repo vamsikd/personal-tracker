@@ -271,7 +271,7 @@ export function ExpenseEntryScreen() {
           ? `${existingQuery.data.id}-${existingQuery.data.updatedAt}`
           : (prefill?.draftHash ??
               prefill?.linkedTransactionId ??
-              `new-${prefill?.type ?? ''}-${prefill?.paymentSourceId ?? ''}-${prefill?.date ?? ''}-${initialMode}`)
+              `new-${prefill?.type ?? ''}-${prefill?.categoryId ?? ''}-${prefill?.paymentSourceId ?? ''}-${prefill?.date ?? ''}-${initialMode}`)
       }
       existing={existingQuery.data ?? null}
       prefill={prefill}
@@ -306,6 +306,9 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const readOnly = !canWrite;
   const todayIso = useMemo(() => formatLocalDateIso(new Date()), []);
   const amountInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const notesInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const advanceCounterpartyInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const expectedBackInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const [mode, setMode] = useState<EntryTabMode>(
     isEditing || prefill ? 'manual' : initialMode,
@@ -370,7 +373,11 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         ? ADVANCE_OTHER_CATEGORY_ID
         : existing.categoryId
       : (prefill?.categoryId ??
-          (prefill?.type === 'advance' ? ADVANCE_OTHER_CATEGORY_ID : 'cat_groceries')),
+          (prefill?.type === 'advance'
+            ? ADVANCE_OTHER_CATEGORY_ID
+            : prefill?.type === 'investment'
+              ? 'cat_inv_mutual_funds'
+              : 'cat_groceries')),
   );
   const [subcategoryInput, setSubcategoryInput] = useState<string>(existing?.subcategory ?? '');
   const [categoryTouched, setCategoryTouched] = useState(
@@ -638,7 +645,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       );
       if (duplicate) {
         setPasteDuplicateWarning(
-          `Already recorded on ${formatDisplayDate(duplicate.transactionDate)} (${formatPaise(duplicate.amountPaise, { compact: true, spaced: true })}). Swipe right to save anyway, or tap to edit.`,
+          `Already recorded on ${formatDisplayDate(duplicate.transactionDate)} (${formatPaise(duplicate.amountPaise, { compact: true })}). Swipe right to save anyway, or tap to edit.`,
         );
       }
       setParsedPaste(parsed);
@@ -679,6 +686,10 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       setFormError('Enter a valid amount greater than ₹0.');
       return;
     }
+    if (type !== 'advance' && !trimmedNote) {
+      setFormError('Enter notes describing what this transaction is for.');
+      return;
+    }
     const advanceDefaultCategory =
       categories.find((c) => c.id === ADVANCE_OTHER_CATEGORY_ID) ??
       activeCategories.find((c) => c.kind === 'advance') ??
@@ -715,7 +726,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           : 0;
       if (amountPaise < existingReceived + existingWrittenOff) {
         setFormError(
-          `Amount cannot be less than already received and written off (${formatPaise(existingReceived + existingWrittenOff, { compact: true, spaced: true })}).`,
+          `Amount cannot be less than already received and written off (${formatPaise(existingReceived + existingWrittenOff, { compact: true })}).`,
         );
         return;
       }
@@ -752,7 +763,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         existing?.type === 'expense' ? (existing.receivable?.writtenOffAmountPaise ?? 0) : 0;
       if (parsedExpectedBackPaise < existingReceived + existingWrittenOff) {
         setFormError(
-          `Expected back cannot be less than already received and written off (${formatPaise(existingReceived + existingWrittenOff, { compact: true, spaced: true })}).`,
+          `Expected back cannot be less than already received and written off (${formatPaise(existingReceived + existingWrittenOff, { compact: true })}).`,
         );
         return;
       }
@@ -1107,7 +1118,6 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                             >
                               {formatPaise(existing.receivable.receivedAmountPaise, {
                                 round: true,
-                                spaced: true,
                               })}
                             </Text>
                           </View>
@@ -1126,7 +1136,6 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                             >
                               {formatPaise(existing.receivable.writtenOffAmountPaise, {
                                 round: true,
-                                spaced: true,
                               })}
                             </Text>
                           </View>
@@ -1165,7 +1174,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                                         {rowName}
                                       </Text>
                                       <Text variant="caption" tabular className="font-semibold text-success">
-                                        {`+${formatPaise(child.amountPaise, { round: true, spaced: true })}`}
+                                        {`+${formatPaise(child.amountPaise, { round: true })}`}
                                       </Text>
                                     </View>
                                     <View className="flex-row items-center justify-between gap-2">
@@ -1252,9 +1261,25 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         value={amountInput}
                         onChangeText={setAmountInput}
                         editable={!readOnly}
+                        autoFocus={!isEditing && !prefill && !readOnly}
                         placeholder="0.00"
                         placeholderTextColor={palette.mutedForeground}
                         keyboardType="decimal-pad"
+                        returnKeyType={
+                          type === 'advance' && advanceDirection !== 'given' ? 'done' : 'next'
+                        }
+                        submitBehavior={
+                          type === 'advance' && advanceDirection !== 'given'
+                            ? 'blurAndSubmit'
+                            : 'submit'
+                        }
+                        onSubmitEditing={() => {
+                          if (type !== 'advance') {
+                            notesInputRef.current?.focus();
+                          } else if (advanceDirection === 'given') {
+                            advanceCounterpartyInputRef.current?.focus();
+                          }
+                        }}
                         style={{ color: palette.foreground, textAlign: 'center' }}
                         className="min-w-[68px] text-[24px] font-bold"
                       />
@@ -1264,15 +1289,18 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                   {type !== 'advance' ? (
                     <View className="gap-1">
                       <Text variant="caption" className="font-medium">
-                        Notes / Merchant (optional)
+                        Notes *
                       </Text>
                       <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
                         <TextInput
+                          ref={notesInputRef}
                           value={notesInput}
                           onChangeText={setNotesInput}
                           editable={!readOnly}
-                          placeholder="e.g., BB, Swiggy, Amazon, EMI..."
+                          placeholder="Transaction for?"
                           placeholderTextColor={palette.mutedForeground}
+                          returnKeyType="done"
+                          submitBehavior="blurAndSubmit"
                           style={{ color: palette.foreground }}
                           className="flex-1 py-2 text-[15px]"
                         />
@@ -1538,158 +1566,6 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                     </View>
                   ) : null}
 
-                  {type === 'expense' ? (
-                    <View className="gap-2">
-                      <ListRow
-                        icon={<Users size={17} color={palette.primary} />}
-                        iconContainer
-                        title="Shared Expense"
-                        subtitle="Track others' share in Receivables"
-                        rightSlot={
-                          <Toggle
-                            accessibilityLabel="Toggle shared expense"
-                            value={isSharedExpense}
-                            disabled={readOnly || (isSharedExpense && isParentLocked)}
-                            onValueChange={(next) => {
-                              setIsSharedExpense(next);
-                              if (!next) {
-                                setExpectedBackInput('');
-                              }
-                            }}
-                          />
-                        }
-                      />
-
-                      {isSharedExpense && isParentLocked ? (
-                        <View className="flex-row items-center gap-2 rounded-xl border border-border px-3 py-2">
-                          <Info size={14} color={palette.mutedForeground} />
-                          <Text variant="caption" className="flex-1 text-muted-foreground">
-                            Shared toggle locked while linked refunds or a write-off exist.
-                          </Text>
-                        </View>
-                      ) : null}
-
-                      {isSharedExpense ? (
-                        <View className="gap-2.5">
-                          <View className="gap-1.5">
-                            <Text variant="caption" className="font-medium">
-                              Counterparty / Group Name *
-                            </Text>
-                            <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
-                              <TextInput
-                                value={counterpartyInput}
-                                onChangeText={setCounterpartyInput}
-                                editable={!readOnly}
-                                maxLength={80}
-                                placeholder="Friend, roommate, or group..."
-                                placeholderTextColor={palette.mutedForeground}
-                                style={{ color: palette.foreground }}
-                                className="flex-1 py-2 text-[15px]"
-                              />
-                              {!readOnly && counterpartyInput.length > 0 ? (
-                                <Pressable onPress={() => setCounterpartyInput('')} className="p-1">
-                                  <X size={16} color={palette.mutedForeground} />
-                                </Pressable>
-                              ) : null}
-                            </View>
-
-                            {!readOnly &&
-                            counterpartyInput.trim().length === 0 &&
-                            recentCounterparties.length > 0 ? (
-                              <View className="flex-row flex-wrap items-center gap-1.5 pt-0.5">
-                                <Text variant="caption" className="text-muted-foreground">
-                                  Recent:
-                                </Text>
-                                {recentCounterparties.map((name) => (
-                                  <Pressable
-                                    key={name}
-                                    accessibilityRole="button"
-                                    onPress={() => setCounterpartyInput(name)}
-                                    className="active:opacity-75"
-                                  >
-                                    <Badge label={name} variant="default" className="px-2.5 py-0.5" />
-                                  </Pressable>
-                                ))}
-                              </View>
-                            ) : null}
-                          </View>
-
-                          <View className="gap-1.5">
-                            <Text variant="caption" className="font-medium">
-                              Expected Back *
-                            </Text>
-                            <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
-                              <Text variant="body" className="mr-1 text-muted-foreground">
-                                ₹
-                              </Text>
-                              <TextInput
-                                value={expectedBackInput}
-                                onChangeText={setExpectedBackInput}
-                                editable={!readOnly}
-                                placeholder="0.00"
-                                placeholderTextColor={palette.mutedForeground}
-                                keyboardType="decimal-pad"
-                                style={{ color: palette.foreground }}
-                                className="flex-1 py-2 text-[15px]"
-                              />
-                              {!readOnly && expectedBackInput.length > 0 ? (
-                                <Pressable
-                                  accessibilityRole="button"
-                                  accessibilityLabel="Clear expected back amount"
-                                  onPress={() => setExpectedBackInput('')}
-                                  className="p-1"
-                                >
-                                  <X size={16} color={palette.mutedForeground} />
-                                </Pressable>
-                              ) : null}
-                            </View>
-
-                            {parsedAmountPreviewPaise > 0 && parsedExpectedBackPaise > 0 ? (
-                              parsedExpectedBackPaise < parsedAmountPreviewPaise ? (
-                                <View className="-mt-0.5 flex-row items-start justify-between">
-                                  <View className="gap-0.5">
-                                    <Text variant="caption" className="text-muted-foreground">
-                                      Your Share
-                                    </Text>
-                                    <Text
-                                      variant="body"
-                                      tabular
-                                      className="font-medium text-foreground"
-                                    >
-                                      {formatPaise(
-                                        parsedAmountPreviewPaise - parsedExpectedBackPaise,
-                                        { round: true, spaced: true },
-                                      )}
-                                    </Text>
-                                  </View>
-                                  <View className="items-end gap-0.5">
-                                    <Text variant="caption" className="text-muted-foreground">
-                                      To Recover
-                                    </Text>
-                                    <Text
-                                      variant="body"
-                                      tabular
-                                      className="font-medium text-foreground"
-                                    >
-                                      {formatPaise(parsedExpectedBackPaise, {
-                                        round: true,
-                                        spaced: true,
-                                      })}
-                                    </Text>
-                                  </View>
-                                </View>
-                              ) : (
-                                <Text variant="caption" className="text-destructive">
-                                  Expected back must be less than total amount.
-                                </Text>
-                              )
-                            ) : null}
-                          </View>
-                        </View>
-                      ) : null}
-                    </View>
-                  ) : null}
-
                   {type === 'refund' ? (
                     <View className="gap-1">
                       <Text variant="caption" className="font-medium">
@@ -1719,7 +1595,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                           </Text>
                           {selectedLinkedSharedExpense ? (
                             <Text variant="caption" tabular>
-                              {`Remaining: ${formatPaise(computeReceivableRemainingPaise(selectedLinkedSharedExpense.receivable), { round: true, spaced: true })}`}
+                              {`Remaining: ${formatPaise(computeReceivableRemainingPaise(selectedLinkedSharedExpense.receivable), { round: true })}`}
                             </Text>
                           ) : null}
                         </View>
@@ -1860,12 +1736,15 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                           </Text>
                           <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
                             <TextInput
+                              ref={advanceCounterpartyInputRef}
                               value={counterpartyInput}
                               onChangeText={setCounterpartyInput}
                               editable={!readOnly}
                               maxLength={80}
                               placeholder="Friend or person name..."
                               placeholderTextColor={palette.mutedForeground}
+                              returnKeyType="done"
+                              submitBehavior="blurAndSubmit"
                               style={{ color: palette.foreground }}
                               className="flex-1 py-2 text-[15px]"
                             />
@@ -1925,7 +1804,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                               </Text>
                               {selectedLinkedAdvance ? (
                                 <Text variant="caption" tabular>
-                                  {`Remaining: ${formatPaise(computeReceivableRemainingPaise(selectedLinkedAdvance.receivable), { round: true, spaced: true })}`}
+                                  {`Remaining: ${formatPaise(computeReceivableRemainingPaise(selectedLinkedAdvance.receivable), { round: true })}`}
                                 </Text>
                               ) : null}
                             </View>
@@ -2066,7 +1945,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         subtitle={
                           canOfferRememberAlias
                             ? `Auto-map to ${selectedCategory.name} for future entries & SMS`
-                            : `Enter notes / merchant above to auto-map to ${selectedCategory.name}`
+                            : `Enter notes above to auto-map to ${selectedCategory.name}`
                         }
                         rightSlot={
                           <Toggle
@@ -2077,6 +1956,166 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                           />
                         }
                       />
+                    </>
+                  ) : null}
+
+                  {type === 'expense' ? (
+                    <>
+                      <Separator />
+                      <View className="gap-2">
+                        <ListRow
+                          icon={<Users size={17} color={palette.primary} />}
+                          iconContainer
+                          title="Shared Expense"
+                          subtitle="Track others' share in Receivables"
+                          rightSlot={
+                            <Toggle
+                              accessibilityLabel="Toggle shared expense"
+                              value={isSharedExpense}
+                              disabled={readOnly || (isSharedExpense && isParentLocked)}
+                              onValueChange={(next) => {
+                                setIsSharedExpense(next);
+                                if (!next) {
+                                  setExpectedBackInput('');
+                                }
+                              }}
+                            />
+                          }
+                        />
+
+                        {isSharedExpense && isParentLocked ? (
+                          <View className="flex-row items-center gap-2 rounded-xl border border-border px-3 py-2">
+                            <Info size={14} color={palette.mutedForeground} />
+                            <Text variant="caption" className="flex-1 text-muted-foreground">
+                              Shared toggle locked while linked refunds or a write-off exist.
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        {isSharedExpense ? (
+                          <View className="gap-2.5">
+                            <View className="gap-1.5">
+                              <Text variant="caption" className="font-medium">
+                                Counterparty / Group Name *
+                              </Text>
+                              <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
+                                <TextInput
+                                  value={counterpartyInput}
+                                  onChangeText={setCounterpartyInput}
+                                  editable={!readOnly}
+                                  maxLength={80}
+                                  placeholder="Friend, roommate, or group..."
+                                  placeholderTextColor={palette.mutedForeground}
+                                  returnKeyType="next"
+                                  submitBehavior="submit"
+                                  onSubmitEditing={() => expectedBackInputRef.current?.focus()}
+                                  style={{ color: palette.foreground }}
+                                  className="flex-1 py-2 text-[15px]"
+                                />
+                                {!readOnly && counterpartyInput.length > 0 ? (
+                                  <Pressable onPress={() => setCounterpartyInput('')} className="p-1">
+                                    <X size={16} color={palette.mutedForeground} />
+                                  </Pressable>
+                                ) : null}
+                              </View>
+
+                              {!readOnly &&
+                              counterpartyInput.trim().length === 0 &&
+                              recentCounterparties.length > 0 ? (
+                                <View className="flex-row flex-wrap items-center gap-1.5 pt-0.5">
+                                  <Text variant="caption" className="text-muted-foreground">
+                                    Recent:
+                                  </Text>
+                                  {recentCounterparties.map((name) => (
+                                    <Pressable
+                                      key={name}
+                                      accessibilityRole="button"
+                                      onPress={() => setCounterpartyInput(name)}
+                                      className="active:opacity-75"
+                                    >
+                                      <Badge label={name} variant="default" className="px-2.5 py-0.5" />
+                                    </Pressable>
+                                  ))}
+                                </View>
+                              ) : null}
+                            </View>
+
+                            <View className="gap-1.5">
+                              <Text variant="caption" className="font-medium">
+                                Expected Back *
+                              </Text>
+                              <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
+                                <Text variant="body" className="mr-1 text-muted-foreground">
+                                  ₹
+                                </Text>
+                                <TextInput
+                                  ref={expectedBackInputRef}
+                                  value={expectedBackInput}
+                                  onChangeText={setExpectedBackInput}
+                                  editable={!readOnly}
+                                  placeholder="0.00"
+                                  placeholderTextColor={palette.mutedForeground}
+                                  keyboardType="decimal-pad"
+                                  returnKeyType="done"
+                                  submitBehavior="blurAndSubmit"
+                                  style={{ color: palette.foreground }}
+                                  className="flex-1 py-2 text-[15px]"
+                                />
+                                {!readOnly && expectedBackInput.length > 0 ? (
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Clear expected back amount"
+                                    onPress={() => setExpectedBackInput('')}
+                                    className="p-1"
+                                  >
+                                    <X size={16} color={palette.mutedForeground} />
+                                  </Pressable>
+                                ) : null}
+                              </View>
+
+                              {parsedAmountPreviewPaise > 0 && parsedExpectedBackPaise > 0 ? (
+                                parsedExpectedBackPaise < parsedAmountPreviewPaise ? (
+                                  <View className="-mt-0.5 flex-row items-start justify-between">
+                                    <View className="gap-0.5">
+                                      <Text variant="caption" className="text-muted-foreground">
+                                        Your Share
+                                      </Text>
+                                      <Text
+                                        variant="body"
+                                        tabular
+                                        className="font-medium text-foreground"
+                                      >
+                                        {formatPaise(
+                                          parsedAmountPreviewPaise - parsedExpectedBackPaise,
+                                          { round: true },
+                                        )}
+                                      </Text>
+                                    </View>
+                                    <View className="items-end gap-0.5">
+                                      <Text variant="caption" className="text-muted-foreground">
+                                        To Recover
+                                      </Text>
+                                      <Text
+                                        variant="body"
+                                        tabular
+                                        className="font-medium text-foreground"
+                                      >
+                                        {formatPaise(parsedExpectedBackPaise, {
+                                          round: true,
+                                        })}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                ) : (
+                                  <Text variant="caption" className="text-destructive">
+                                    Expected back must be less than total amount.
+                                  </Text>
+                                )
+                              ) : null}
+                            </View>
+                          </View>
+                        ) : null}
+                      </View>
                     </>
                   ) : null}
                   {!isEditing && sourceSmsInput.trim().length > 0 ? (
@@ -2483,8 +2522,8 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                   title={adv.receivable.counterpartyName}
                   subtitle={
                     exceeds
-                      ? `Remaining ${formatPaise(effectiveRemaining, { round: true, spaced: true })} (amount exceeds balance)`
-                      : `${formatDisplayDate(adv.transactionDate)} · Remaining ${formatPaise(effectiveRemaining, { round: true, spaced: true })} of ${formatPaise(adv.receivable.expectedAmountPaise, { round: true, spaced: true })}`
+                      ? `Remaining ${formatPaise(effectiveRemaining, { round: true })} (amount exceeds balance)`
+                      : `${formatDisplayDate(adv.transactionDate)} · Remaining ${formatPaise(effectiveRemaining, { round: true })} of ${formatPaise(adv.receivable.expectedAmountPaise, { round: true })}`
                   }
                   className={exceeds ? 'opacity-50' : undefined}
                   rightSlot={
@@ -2622,8 +2661,8 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                   title={`${exp.categoryName} · ${exp.receivable.counterpartyName}`}
                   subtitle={
                     exceeds
-                      ? `Remaining ${formatPaise(effectiveRemaining, { round: true, spaced: true })} (amount exceeds balance)`
-                      : `${formatDisplayDate(exp.transactionDate)} · Remaining ${formatPaise(effectiveRemaining, { round: true, spaced: true })} of ${formatPaise(exp.receivable.expectedAmountPaise, { round: true, spaced: true })}`
+                      ? `Remaining ${formatPaise(effectiveRemaining, { round: true })} (amount exceeds balance)`
+                      : `${formatDisplayDate(exp.transactionDate)} · Remaining ${formatPaise(effectiveRemaining, { round: true })} of ${formatPaise(exp.receivable.expectedAmountPaise, { round: true })}`
                   }
                   className={exceeds ? 'opacity-50' : undefined}
                   rightSlot={
@@ -2685,7 +2724,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         title="Write off remaining balance?"
         description={
           existing && isReceivableParentTransaction(existing)
-            ? `Write off ${formatPaise(computeReceivableRemainingPaise(existing.receivable), { round: true, spaced: true })} owed by ${existing.receivable.counterpartyName}? This settles the receivable and records the loss in this month's Cash Flow without creating a bank/cash transaction.`
+            ? `Write off ${formatPaise(computeReceivableRemainingPaise(existing.receivable), { round: true })} owed by ${existing.receivable.counterpartyName}? This settles the receivable and records the loss in this month's Cash Flow without creating a bank/cash transaction.`
             : ''
         }
         confirmLabel={writeOffMutation.isPending ? 'Writing Off...' : 'Write Off'}

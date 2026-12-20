@@ -23,6 +23,7 @@ import {
   SegmentedControl,
   Separator,
   Text,
+  Toggle,
 } from '@/components/ui';
 import { useTheme } from '@/core/theme';
 import { rupeesToPaise } from '@/core/utils';
@@ -267,6 +268,22 @@ function BudgetsConfigForm({
           infoTip="Configured at the Investments type level rather than per category. Excluded from the Operating Budget Ring."
           compact
         >
+          <View className="mb-2 flex-row items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-2">
+            <View className="flex-1">
+              <Text variant="caption" className="font-medium text-foreground">
+                Category-level budgets
+              </Text>
+              <Text variant="caption" className="text-[11px] leading-4 text-muted-foreground/80">
+                Group-level only (locked for now)
+              </Text>
+            </View>
+            <Toggle
+              value={false}
+              disabled
+              onValueChange={() => {}}
+              accessibilityLabel="Investments category-level budgets (locked off)"
+            />
+          </View>
           <View className="flex-row items-center gap-3 py-1.5">
             <CategoryBadge icon="trending-up" colorToken="emerald" size="sm" />
             <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
@@ -296,6 +313,22 @@ function BudgetsConfigForm({
           rightSlot={<AmountText paise={derivedExpensesBudgetPaise} round size="md" sign="none" />}
           compact
         >
+          <View className="mb-2 flex-row items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-2">
+            <View className="flex-1">
+              <Text variant="caption" className="font-medium text-foreground">
+                Category-level budgets
+              </Text>
+              <Text variant="caption" className="text-[11px] leading-4 text-muted-foreground/80">
+                Per-category limits (locked for now · One-Time excluded)
+              </Text>
+            </View>
+            <Toggle
+              value
+              disabled
+              onValueChange={() => {}}
+              accessibilityLabel="Expenses category-level budgets (locked on)"
+            />
+          </View>
           {expenseCategories.map((cat, idx) => (
             <React.Fragment key={cat.id}>
               {idx > 0 ? <Separator /> : null}

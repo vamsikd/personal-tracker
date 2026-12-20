@@ -291,11 +291,11 @@ export function ReceivablesScreen() {
                     <View className="flex-row items-center justify-between gap-2">
                       <View className="gap-0.5">
                         <Text variant="caption" tabular>
-                          {`Received ${formatPaise(rec.receivedAmountPaise, { round: true, spaced: true })} of ${formatPaise(rec.expectedAmountPaise, { round: true, spaced: true })}`}
+                          {`Received ${formatPaise(rec.receivedAmountPaise, { round: true })} of ${formatPaise(rec.expectedAmountPaise, { round: true })}`}
                         </Text>
                         {rec.writtenOffAmountPaise > 0 ? (
                           <Text variant="caption" tabular className="font-medium text-destructive">
-                            {`Written off ${formatPaise(rec.writtenOffAmountPaise, { round: true, spaced: true })}`}
+                            {`Written off ${formatPaise(rec.writtenOffAmountPaise, { round: true })}`}
                           </Text>
                         ) : null}
                       </View>
@@ -359,7 +359,7 @@ export function ReceivablesScreen() {
         title="Write off remaining balance?"
         description={
           writeOffTarget
-            ? `Write off ${formatPaise(computeReceivableRemainingPaise(writeOffTarget.receivable), { round: true, spaced: true })} owed by ${writeOffTarget.receivable.counterpartyName}? This settles the receivable and records the loss in this month's Cash Flow without creating a bank/cash transaction.`
+            ? `Write off ${formatPaise(computeReceivableRemainingPaise(writeOffTarget.receivable), { round: true })} owed by ${writeOffTarget.receivable.counterpartyName}? This settles the receivable and records the loss in this month's Cash Flow without creating a bank/cash transaction.`
             : ''
         }
         confirmLabel={writeOffMutation.isPending ? 'Writing Off...' : 'Write Off'}

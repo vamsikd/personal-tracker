@@ -78,12 +78,11 @@ const TONE_CLASSES: Record<AmountTextTone, { digits: string; sign: string; symbo
   },
 };
 
-const NBSP = '\u00A0';
 const MINUS_SIGN = '\u2212';
 
 /**
  * Standard fintech-grade INR amount typography primitive.
- * Separates the softer `₹` symbol from airy tabular rupee digits (`−₹ 10,000`, `+₹ 5,000`)
+ * Separates the softer `₹` symbol from airy tabular rupee digits (`−₹10,000`, `+₹5,000`)
  * and styles optional paise subtly so numbers read cleanly on Android Roboto.
  */
 export function AmountText({
@@ -120,7 +119,7 @@ export function AmountText({
       {resolvedSign ? (
         <RNText className={cn(sizing.symbol, paletteTone.sign)}>{resolvedSign}</RNText>
       ) : null}
-      <RNText className={cn(sizing.symbol, paletteTone.symbol)}>{`₹${NBSP}`}</RNText>
+      <RNText className={cn(sizing.symbol, paletteTone.symbol)}>{'₹'}</RNText>
       {parts.rupees}
       {parts.paise !== null ? (
         <RNText className={cn(sizing.paise, 'opacity-75')}>{`.${parts.paise}`}</RNText>

@@ -1,10 +1,12 @@
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Layers,
+  ListChecks,
   Pencil,
   Plus,
-  TrendingUp,
   Wallet,
 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
@@ -28,24 +30,45 @@ import { formatPaise, generateId, rupeesToPaise } from '@/core/utils';
 import {
   type AllocationBucket,
   type AllocationBucketKind,
-  CATEGORY_COLOR_TOKENS,
+  bucketIncludesInvestments,
+  type BudgetConfig,
   CATEGORY_ICON_KEYS,
   type CategoryColorToken,
   type CategoryIconKey,
   EXPENSE_SCHEMA_VERSION,
   type ExpenseCategory,
+  getAllocationBucketCategoryIds,
+  type MonthlyBalanceSnapshot,
+  resolveBucketFallbackContribution,
 } from '../domain';
 
-import { CategoryBadge, getCategorySwatch } from './categoryVisuals';
+import { CategoryBadge } from './categoryVisuals';
+
+type BucketTxType = 'expenses' | 'investments' | 'savings';
+type BucketScope = 'group' | 'category';
+
+const TX_TYPE_OPTIONS: readonly { value: BucketTxType; label: string; subtitle: string }[] = [
+  { value: 'expenses', label: 'Expenses', subtitle: 'Track expense categories' },
+  { value: 'investments', label: 'Investments', subtitle: 'Track investment group' },
+  {
+    value: 'savings',
+    label: 'Buffer',
+    subtitle: 'Manual fund with no linked transactions',
+  },
+];
 
 export interface ManageAllocationBucketsSheetProps {
   visible: boolean;
   initialMode?: 'list' | 'create';
+  initialEditBucket?: AllocationBucket | null;
+  monthLabel: string;
   buckets: readonly AllocationBucket[];
   categories: readonly ExpenseCategory[];
+  existingSnapshot: MonthlyBalanceSnapshot | null;
+  budgetConfig: BudgetConfig | null;
   userUid: string;
   isSaving: boolean;
-  onUpsertBucket: (bucket: AllocationBucket) => Promise<void>;
+  onSaveBucket: (bucket: AllocationBucket, openingBalancePaise?: number) => Promise<void>;
   onClose: () => void;
 }
 
@@ -56,42 +79,140 @@ export function ManageAllocationBucketsSheet(props: ManageAllocationBucketsSheet
 
   return (
     <ManageAllocationBucketsInner
-      key={`${props.initialMode ?? 'list'}-${props.buckets.length}`}
+      key={`${props.initialMode ?? 'list'}-${props.initialEditBucket?.id ?? 'none'}-${props.buckets.length}-${props.existingSnapshot?.updatedAt ?? 'none'}`}
       {...props}
     />
   );
 }
 
-function formatKindLabel(kind: AllocationBucketKind): string {
-  switch (kind) {
-    case 'category':
-      return 'Category';
-    case 'investment':
-      return 'Investment';
-    case 'standalone':
-      return 'Standalone';
+function formatMappedUnitsSummary(
+  bucket: AllocationBucket,
+  categoryById: ReadonlyMap<string, ExpenseCategory>,
+): string {
+  const catNames = getAllocationBucketCategoryIds(bucket).map(
+    (id) => categoryById.get(id)?.name ?? id,
+  );
+  const includesInv = bucketIncludesInvestments(bucket);
+  const units = includesInv ? ['Investments', ...catNames] : catNames;
+  if (units.length === 0) {
+    return 'Standalone';
   }
+  if (units.length <= 2) {
+    return units.join(', ');
+  }
+  return `${units[0]}, ${units[1]} +${units.length - 2}`;
+}
+
+function parseSignedRupees(
+  raw: string,
+  label: string,
+): { ok: true; paise: number } | { ok: false; error: string } {
+  const cleaned = raw.replace(/,/g, '').trim();
+  if (cleaned.length === 0) {
+    return { ok: true, paise: 0 };
+  }
+  const parsed = Number(cleaned);
+  if (!Number.isFinite(parsed)) {
+    return { ok: false, error: `${label} must be a valid rupee amount.` };
+  }
+  return { ok: true, paise: rupeesToPaise(parsed) };
+}
+
+function formatPaiseInput(paise: number): string {
+  return paise === 0 ? '' : String(paise / 100);
+}
+
+function computeAutoBudgetSumPaise(
+  budgetConfig: BudgetConfig | null,
+  nextTxType: BucketTxType | null,
+  nextCatIds: readonly string[],
+): number {
+  if (!nextTxType || nextTxType === 'savings') {
+    return 0;
+  }
+  if (nextTxType === 'investments') {
+    return budgetConfig?.monthlyInvestmentTargetPaise ?? 0;
+  }
+  let total = 0;
+  for (const catId of nextCatIds) {
+    total += budgetConfig?.categoryLimits[catId] ?? 0;
+  }
+  return total;
+}
+
+function buildEditFormDefaults(
+  bucket: AllocationBucket,
+  existingSnapshot: MonthlyBalanceSnapshot | null,
+  budgetConfig: BudgetConfig | null,
+) {
+  const catIds = getAllocationBucketCategoryIds(bucket);
+  const hasInv = bucketIncludesInvestments(bucket);
+  const nextTxType: BucketTxType =
+    catIds.length > 0 ? 'expenses' : hasInv ? 'investments' : 'savings';
+  const nextScope: BucketScope = nextTxType === 'investments' ? 'group' : 'category';
+  const isManual = bucket.defaultMonthlyAllocationPaise !== null;
+  const autoSum = computeAutoBudgetSumPaise(budgetConfig, nextTxType, catIds);
+
+  return {
+    nameInput: bucket.name,
+    openingInput: formatPaiseInput(existingSnapshot?.allocationOpeningsPaise[bucket.id] ?? 0),
+    txType: nextTxType,
+    scope: nextScope,
+    selectedCategoryIds: catIds,
+    hasManuallyEditedContribution: isManual,
+    defaultAllocInput: isManual
+      ? String((bucket.defaultMonthlyAllocationPaise ?? 0) / 100)
+      : autoSum > 0
+        ? String(autoSum / 100)
+        : '',
+    iconInput: bucket.icon,
+    colorInput: bucket.colorToken,
+  };
 }
 
 function ManageAllocationBucketsInner({
   visible,
   initialMode = 'list',
+  initialEditBucket = null,
+  monthLabel,
   buckets,
   categories,
+  existingSnapshot,
+  budgetConfig,
   userUid,
   isSaving,
-  onUpsertBucket,
+  onSaveBucket,
   onClose,
 }: ManageAllocationBucketsSheetProps) {
-  const { palette, resolvedTheme } = useTheme();
-  const [view, setView] = useState<'list' | 'form'>(initialMode === 'create' ? 'form' : 'list');
-  const [editing, setEditing] = useState<AllocationBucket | null>(null);
-  const [kind, setKind] = useState<AllocationBucketKind>('category');
-  const [nameInput, setNameInput] = useState('');
-  const [linkedCategoryId, setLinkedCategoryId] = useState<string | null>(null);
-  const [defaultAllocInput, setDefaultAllocInput] = useState('');
-  const [iconInput, setIconInput] = useState<CategoryIconKey>('wallet');
-  const [colorInput, setColorInput] = useState<CategoryColorToken>('blue');
+  const { palette } = useTheme();
+  const initialEditDefaults = initialEditBucket
+    ? buildEditFormDefaults(initialEditBucket, existingSnapshot, budgetConfig)
+    : null;
+
+  const [view, setView] = useState<'list' | 'form'>(
+    initialEditBucket || initialMode === 'create' ? 'form' : 'list',
+  );
+  const [editing, setEditing] = useState<AllocationBucket | null>(initialEditBucket);
+  const [nameInput, setNameInput] = useState(initialEditDefaults?.nameInput ?? '');
+  const [openingInput, setOpeningInput] = useState(initialEditDefaults?.openingInput ?? '');
+  const [txType, setTxType] = useState<BucketTxType | null>(initialEditDefaults?.txType ?? null);
+  const [txDropdownOpen, setTxDropdownOpen] = useState(false);
+  const [scope, setScope] = useState<BucketScope>(initialEditDefaults?.scope ?? 'category');
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>(
+    initialEditDefaults?.selectedCategoryIds ?? [],
+  );
+  const [defaultAllocInput, setDefaultAllocInput] = useState(
+    initialEditDefaults?.defaultAllocInput ?? '',
+  );
+  const [hasManuallyEditedContribution, setHasManuallyEditedContribution] = useState(
+    initialEditDefaults?.hasManuallyEditedContribution ?? false,
+  );
+  const [iconInput, setIconInput] = useState<CategoryIconKey>(
+    initialEditDefaults?.iconInput ?? 'wallet',
+  );
+  const [colorInput, setColorInput] = useState<CategoryColorToken>(
+    initialEditDefaults?.colorInput ?? 'blue',
+  );
   const [error, setError] = useState<string | null>(null);
 
   const sortedBuckets = useMemo(
@@ -115,27 +236,56 @@ function ManageAllocationBucketsInner({
     [categories],
   );
 
-  const activeLinkedCategoryIds = useMemo(() => {
-    const set = new Set<string>();
+  const { activeCategoryOwnerMap, activeInvestmentsOwnerName } = useMemo(() => {
+    const ownerMap = new Map<string, string>();
+    let invOwner: string | null = null;
     for (const b of sortedBuckets) {
-      if (
-        b.id !== editing?.id &&
-        b.isActive &&
-        b.kind === 'category' &&
-        b.linkedCategoryId
-      ) {
-        set.add(b.linkedCategoryId);
+      if (b.id === editing?.id || !b.isActive) {
+        continue;
+      }
+      for (const catId of getAllocationBucketCategoryIds(b)) {
+        ownerMap.set(catId, b.name);
+      }
+      if (bucketIncludesInvestments(b)) {
+        invOwner = b.name;
       }
     }
-    return set;
+    return { activeCategoryOwnerMap: ownerMap, activeInvestmentsOwnerName: invOwner };
   }, [editing?.id, sortedBuckets]);
+
+  const syncAutoContribution = (
+    nextTxType: BucketTxType | null,
+    nextCatIds: readonly string[],
+    manualFlag: boolean,
+  ) => {
+    if (manualFlag) {
+      return;
+    }
+    const sum = computeAutoBudgetSumPaise(budgetConfig, nextTxType, nextCatIds);
+    setDefaultAllocInput(sum > 0 ? String(sum / 100) : '');
+  };
+
+  const autoBudgetSumPaise = computeAutoBudgetSumPaise(budgetConfig, txType, selectedCategoryIds);
+  const selectedTxLabel = txType
+    ? (TX_TYPE_OPTIONS.find((opt) => opt.value === txType)?.label ?? null)
+    : null;
+  const invTargetPaise = budgetConfig?.monthlyInvestmentTargetPaise ?? null;
+
+  const takenExpenseCategoryCount = useMemo(
+    () => expenseCategories.filter((c) => activeCategoryOwnerMap.has(c.id)).length,
+    [activeCategoryOwnerMap, expenseCategories],
+  );
 
   const openCreate = () => {
     setEditing(null);
-    setKind('category');
     setNameInput('');
-    setLinkedCategoryId(null);
+    setOpeningInput('');
+    setTxType(null);
+    setTxDropdownOpen(false);
+    setScope('category');
+    setSelectedCategoryIds([]);
     setDefaultAllocInput('');
+    setHasManuallyEditedContribution(false);
     setIconInput('wallet');
     setColorInput('blue');
     setError(null);
@@ -143,40 +293,51 @@ function ManageAllocationBucketsInner({
   };
 
   const openEdit = (bucket: AllocationBucket) => {
+    const defaults = buildEditFormDefaults(bucket, existingSnapshot, budgetConfig);
+
     setEditing(bucket);
-    setKind(bucket.kind);
-    setNameInput(bucket.name);
-    setLinkedCategoryId(bucket.linkedCategoryId);
-    setDefaultAllocInput(
-      bucket.defaultMonthlyAllocationPaise !== null
-        ? String(bucket.defaultMonthlyAllocationPaise / 100)
-        : '',
-    );
-    setIconInput(bucket.icon);
-    setColorInput(bucket.colorToken);
+    setNameInput(defaults.nameInput);
+    setOpeningInput(defaults.openingInput);
+    setTxType(defaults.txType);
+    setTxDropdownOpen(false);
+    setScope(defaults.scope);
+    setSelectedCategoryIds(defaults.selectedCategoryIds);
+    setHasManuallyEditedContribution(defaults.hasManuallyEditedContribution);
+    setDefaultAllocInput(defaults.defaultAllocInput);
+    setIconInput(defaults.iconInput);
+    setColorInput(defaults.colorInput);
     setError(null);
     setView('form');
   };
 
   const handleToggleActive = async (bucket: AllocationBucket, nextActive: boolean) => {
     setError(null);
-    if (nextActive && bucket.kind === 'category' && bucket.linkedCategoryId) {
-      const conflict = sortedBuckets.find(
-        (b) =>
-          b.id !== bucket.id &&
-          b.isActive &&
-          b.kind === 'category' &&
-          b.linkedCategoryId === bucket.linkedCategoryId,
-      );
-      if (conflict) {
-        setError(
-          `Cannot reactivate: "${conflict.name}" is already actively linked to that category.`,
-        );
-        return;
+    if (nextActive) {
+      const bucketCatIds = getAllocationBucketCategoryIds(bucket);
+      const bucketHasInv = bucketIncludesInvestments(bucket);
+      for (const other of sortedBuckets) {
+        if (other.id === bucket.id || !other.isActive) {
+          continue;
+        }
+        const otherCatSet = new Set(getAllocationBucketCategoryIds(other));
+        const sharedCatId = bucketCatIds.find((catId) => otherCatSet.has(catId));
+        if (sharedCatId) {
+          const catName = categoryById.get(sharedCatId)?.name ?? sharedCatId;
+          setError(
+            `Cannot reactivate: "${other.name}" is already actively linked to ${catName}.`,
+          );
+          return;
+        }
+        if (bucketHasInv && bucketIncludesInvestments(other)) {
+          setError(
+            `Cannot reactivate: "${other.name}" is already actively tracking Investments.`,
+          );
+          return;
+        }
       }
     }
     try {
-      await onUpsertBucket({
+      await onSaveBucket({
         ...bucket,
         isActive: nextActive,
         updatedAt: new Date().toISOString(),
@@ -184,6 +345,73 @@ function ManageAllocationBucketsInner({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update bucket.');
     }
+  };
+
+  const handleSelectTxType = (nextType: BucketTxType) => {
+    setError(null);
+    setTxDropdownOpen(false);
+    if (nextType === 'savings') {
+      setTxType('savings');
+      setScope('group');
+      setSelectedCategoryIds([]);
+      syncAutoContribution('savings', [], hasManuallyEditedContribution);
+      return;
+    }
+    if (nextType === 'investments') {
+      setTxType('investments');
+      setScope('group');
+      setSelectedCategoryIds([]);
+      if (!editing && nameInput.trim().length === 0) {
+        setNameInput('Investments');
+        setIconInput('trending-up');
+        setColorInput('emerald');
+      }
+      syncAutoContribution('investments', [], hasManuallyEditedContribution);
+      return;
+    }
+    const nextCatIds = txType === 'expenses' ? selectedCategoryIds : [];
+    setTxType('expenses');
+    setScope('category');
+    setSelectedCategoryIds(nextCatIds);
+    syncAutoContribution('expenses', nextCatIds, hasManuallyEditedContribution);
+  };
+
+  const handleSelectScope = (nextScope: BucketScope) => {
+    if (txType !== 'expenses') {
+      return;
+    }
+    setError(null);
+    setScope(nextScope);
+    if (nextScope === 'group') {
+      const availableIds = expenseCategories
+        .filter((c) => !activeCategoryOwnerMap.has(c.id))
+        .map((c) => c.id);
+      setSelectedCategoryIds(availableIds);
+      if (!editing && nameInput.trim().length === 0) {
+        setNameInput('Expenses');
+      }
+      syncAutoContribution('expenses', availableIds, hasManuallyEditedContribution);
+    }
+  };
+
+  const handleToggleCategory = (cat: ExpenseCategory) => {
+    const exists = selectedCategoryIds.includes(cat.id);
+    const nextIds = exists
+      ? selectedCategoryIds.filter((id) => id !== cat.id)
+      : [...selectedCategoryIds, cat.id];
+
+    if (!exists && !editing && selectedCategoryIds.length === 0 && nameInput.trim().length === 0) {
+      setNameInput(cat.name);
+      setIconInput(cat.icon);
+      setColorInput(cat.colorToken);
+    }
+    setSelectedCategoryIds(nextIds);
+    syncAutoContribution('expenses', nextIds, hasManuallyEditedContribution);
+  };
+
+  const handleUseAutoContribution = () => {
+    setHasManuallyEditedContribution(false);
+    setDefaultAllocInput(autoBudgetSumPaise > 0 ? String(autoBudgetSumPaise / 100) : '');
   };
 
   const handleSave = async () => {
@@ -194,15 +422,35 @@ function ManageAllocationBucketsInner({
       return;
     }
 
-    if (kind === 'category') {
-      if (!linkedCategoryId) {
-        setError('Select an expense category to link.');
+    const parsedOpening = parseSignedRupees(openingInput, 'Opening balance');
+    if (!parsedOpening.ok) {
+      setError(parsedOpening.error);
+      return;
+    }
+
+    if (!txType) {
+      setError('Select a transaction type.');
+      return;
+    }
+
+    if (txType === 'expenses') {
+      if (selectedCategoryIds.length === 0) {
+        setError('Select at least one expense category.');
         return;
       }
-      if (activeLinkedCategoryIds.has(linkedCategoryId)) {
-        setError('That category is already linked to another active allocation bucket.');
-        return;
+      for (const catId of selectedCategoryIds) {
+        const ownerName = activeCategoryOwnerMap.get(catId);
+        if (ownerName) {
+          const catName = categoryById.get(catId)?.name ?? catId;
+          setError(`${catName} is already linked to "${ownerName}".`);
+          return;
+        }
       }
+    }
+
+    if (txType === 'investments' && activeInvestmentsOwnerName) {
+      setError(`Investments is already linked to "${activeInvestmentsOwnerName}".`);
+      return;
     }
 
     let defaultMonthlyAllocationPaise: number | null = null;
@@ -210,11 +458,23 @@ function ManageAllocationBucketsInner({
     if (cleanedDefault.length > 0) {
       const parsed = Number(cleanedDefault);
       if (!Number.isFinite(parsed) || parsed < 0) {
-        setError('Default monthly allocation must be a non-negative rupee amount.');
+        setError('Monthly contribution must be a non-negative rupee amount.');
         return;
       }
-      defaultMonthlyAllocationPaise = rupeesToPaise(parsed);
+      const parsedPaise = rupeesToPaise(parsed);
+      if (!hasManuallyEditedContribution && autoBudgetSumPaise > 0 && parsedPaise === autoBudgetSumPaise) {
+        defaultMonthlyAllocationPaise = null;
+      } else {
+        defaultMonthlyAllocationPaise = parsedPaise;
+      }
     }
+
+    const derivedKind: AllocationBucketKind =
+      txType === 'expenses'
+        ? 'category'
+        : txType === 'investments'
+          ? 'investment'
+          : 'standalone';
 
     const nowIso = new Date().toISOString();
     const maxSortOrder = sortedBuckets.reduce((max, b) => Math.max(max, b.sortOrder), -1);
@@ -222,8 +482,15 @@ function ManageAllocationBucketsInner({
     const payload: AllocationBucket = {
       id: editing?.id ?? `bkt_${generateId().slice(0, 8)}`,
       name: trimmedName.slice(0, 40),
-      kind,
-      linkedCategoryId: kind === 'category' ? linkedCategoryId : null,
+      kind: derivedKind,
+      linkedCategoryId: txType === 'expenses' ? (selectedCategoryIds[0] ?? null) : null,
+      linkedCategoryIds: txType === 'expenses' ? selectedCategoryIds : [],
+      includesInvestments:
+        txType === 'investments'
+          ? true
+          : txType === 'expenses'
+            ? (editing?.includesInvestments ?? false)
+            : false,
       defaultMonthlyAllocationPaise,
       icon: iconInput,
       colorToken: colorInput,
@@ -237,8 +504,8 @@ function ManageAllocationBucketsInner({
     };
 
     try {
-      await onUpsertBucket(payload);
-      if (initialMode === 'create' && !editing) {
+      await onSaveBucket(payload, parsedOpening.paise);
+      if (initialEditBucket || (initialMode === 'create' && !editing)) {
         onClose();
       } else {
         setView('list');
@@ -269,7 +536,7 @@ function ManageAllocationBucketsInner({
           />
         ) : (
           <Button
-            label={isSaving ? 'Saving...' : 'Save Bucket'}
+            label={isSaving ? 'Saving...' : editing ? 'Save Bucket' : 'Create Bucket'}
             loading={isSaving}
             onPress={() => void handleSave()}
           />
@@ -283,22 +550,20 @@ function ManageAllocationBucketsInner({
           <EmptyState
             icon={<Wallet size={22} color={palette.primary} />}
             title="No allocation buckets yet"
-            description="Create category, investment, or standalone sinking-fund buckets to reconcile your monthly net position."
+            description="Create virtual buckets for savings, expenses, or investments to track your monthly plan."
           />
         ) : (
           <View>
             {sortedBuckets.map((bucket, idx) => {
-              const linkedCat = bucket.linkedCategoryId
-                ? categoryById.get(bucket.linkedCategoryId)
-                : undefined;
+              const unitSummary = formatMappedUnitsSummary(bucket, categoryById);
+              const fallback = resolveBucketFallbackContribution(bucket, budgetConfig);
               const subtitle = [
-                formatKindLabel(bucket.kind),
-                linkedCat?.name,
+                unitSummary,
                 bucket.defaultMonthlyAllocationPaise !== null
-                  ? `Default ${formatPaise(bucket.defaultMonthlyAllocationPaise, { round: true, spaced: true })}`
-                  : bucket.kind === 'standalone'
-                    ? null
-                    : 'Auto from Budget',
+                  ? `Default ${formatPaise(bucket.defaultMonthlyAllocationPaise, { round: true })}`
+                  : fallback.contributionPaise > 0
+                    ? `Auto ${formatPaise(fallback.contributionPaise, { round: true })}`
+                    : null,
               ]
                 .filter(Boolean)
                 .join(' · ');
@@ -342,7 +607,7 @@ function ManageAllocationBucketsInner({
         )
       ) : (
         <View className="gap-3">
-          {sortedBuckets.length > 0 || initialMode === 'list' ? (
+          {!initialEditBucket && (sortedBuckets.length > 0 || initialMode === 'list') ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Back to all buckets"
@@ -359,139 +624,248 @@ function ManageAllocationBucketsInner({
             </Pressable>
           ) : null}
 
-          <SegmentedControl<AllocationBucketKind>
-            accessibilityLabel="Allocation bucket kind"
-            value={kind}
-            onChange={(next) => {
-              setKind(next);
-              if (next !== 'category') {
-                setLinkedCategoryId(null);
-              }
-            }}
-            options={[
-              {
-                value: 'category',
-                label: 'Category',
-                renderIcon: (selected) => (
-                  <Layers
-                    size={13}
-                    color={selected ? palette.primary : palette.mutedForeground}
-                  />
-                ),
-              },
-              {
-                value: 'investment',
-                label: 'Investment',
-                renderIcon: (selected) => (
-                  <TrendingUp
-                    size={13}
-                    color={selected ? palette.primary : palette.mutedForeground}
-                  />
-                ),
-              },
-              {
-                value: 'standalone',
-                label: 'Standalone',
-                renderIcon: (selected) => (
-                  <Wallet
-                    size={13}
-                    color={selected ? palette.primary : palette.mutedForeground}
-                  />
-                ),
-              },
-            ]}
-          />
-
           <TextField
             label="Bucket Name *"
             value={nameInput}
             onChangeText={setNameInput}
-            placeholder={
-              kind === 'category'
-                ? 'e.g., Groceries Fund'
-                : kind === 'investment'
-                  ? 'e.g., Investments'
-                  : 'e.g., Buffer Savings'
-            }
+            placeholder="e.g., Daily Living, Emergency Fund"
             maxLength={40}
           />
 
-          {kind === 'category' ? (
-            <View className="gap-1.5">
-              <Text variant="caption" className="font-medium">
-                Linked Expense Category *
-              </Text>
+          <TextField
+            label={`Opening Balance (${monthLabel}) (₹)`}
+            infoTip={`Starting balance for ${monthLabel}. Negative values are allowed. Leave blank for ₹0.`}
+            value={openingInput}
+            onChangeText={setOpeningInput}
+            placeholder="0"
+            keyboardType="numbers-and-punctuation"
+            maxLength={18}
+          />
+
+          <View className="gap-1.5">
+            <Text variant="caption" className="font-medium">
+              Transaction Type *
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Select transaction type"
+              onPress={() => setTxDropdownOpen((prev) => !prev)}
+              className="min-h-[48px] flex-row items-center justify-between gap-2 rounded-xl border border-input bg-muted px-3 py-2 active:opacity-80"
+            >
+              <View className="flex-1">
+                <Text
+                  variant="body"
+                  numberOfLines={1}
+                  className={selectedTxLabel ? 'font-medium' : 'text-muted-foreground'}
+                >
+                  {selectedTxLabel ?? 'Select'}
+                </Text>
+              </View>
+              {txDropdownOpen ? (
+                <ChevronUp size={18} color={palette.mutedForeground} />
+              ) : (
+                <ChevronDown size={18} color={palette.mutedForeground} />
+              )}
+            </Pressable>
+
+            {txDropdownOpen ? (
               <View className="overflow-hidden rounded-xl border border-border bg-background">
-                {expenseCategories.map((cat, idx) => {
-                  const isTaken = activeLinkedCategoryIds.has(cat.id);
-                  const isSelected = linkedCategoryId === cat.id;
+                {TX_TYPE_OPTIONS.map((opt, idx) => {
+                  const isSelected = txType === opt.value;
                   return (
-                    <React.Fragment key={cat.id}>
+                    <React.Fragment key={opt.value}>
                       {idx > 0 ? <Separator /> : null}
                       <Pressable
                         accessibilityRole="button"
-                        disabled={isTaken}
-                        onPress={() => {
-                          setLinkedCategoryId(cat.id);
-                          if (!editing && nameInput.trim().length === 0) {
-                            setNameInput(cat.name);
-                            setIconInput(cat.icon);
-                            setColorInput(cat.colorToken);
-                          }
-                        }}
-                        className={`min-h-[44px] flex-row items-center gap-2.5 px-3 py-2 ${isTaken ? 'opacity-45' : 'active:opacity-75'}`}
+                        onPress={() => handleSelectTxType(opt.value)}
+                        className="min-h-[50px] flex-row items-center justify-between gap-2 px-3 py-2 active:opacity-75"
                       >
-                        <CategoryBadge icon={cat.icon} colorToken={cat.colorToken} size="sm" />
-                        <Text variant="body" numberOfLines={1} className="flex-1">
-                          {cat.name}
-                        </Text>
-                        {isTaken ? (
-                          <Badge label="Linked" variant="default" />
-                        ) : isSelected ? (
-                          <Check size={16} color={palette.primary} />
-                        ) : null}
+                        <View className="flex-1 gap-0.5">
+                          <Text variant="body" numberOfLines={1} className="font-medium">
+                            {opt.label}
+                          </Text>
+                          <Text variant="caption" numberOfLines={1}>
+                            {opt.subtitle}
+                          </Text>
+                        </View>
+                        {isSelected ? <Check size={16} color={palette.primary} /> : null}
                       </Pressable>
                     </React.Fragment>
                   );
                 })}
               </View>
+            ) : null}
+          </View>
+
+          {txType === 'expenses' || txType === 'investments' ? (
+            <View className="gap-2">
+              <Text variant="caption" className="font-medium">
+                Scope
+              </Text>
+              <SegmentedControl<BucketScope>
+                accessibilityLabel="Allocation bucket scope"
+                value={txType === 'investments' ? 'group' : scope}
+                disabled={txType === 'investments'}
+                onChange={handleSelectScope}
+                options={[
+                  {
+                    value: 'group',
+                    label: 'Group',
+                    renderIcon: (selected) => (
+                      <Layers
+                        size={13}
+                        color={selected ? palette.primary : palette.mutedForeground}
+                      />
+                    ),
+                  },
+                  {
+                    value: 'category',
+                    label: 'Category',
+                    renderIcon: (selected) => (
+                      <ListChecks
+                        size={13}
+                        color={selected ? palette.primary : palette.mutedForeground}
+                      />
+                    ),
+                  },
+                ]}
+              />
+
+              {txType === 'investments' ? (
+                <View className="gap-1.5 rounded-xl border border-border bg-muted/60 px-3 py-2.5">
+                  <View className="flex-row items-center justify-between gap-2">
+                    <Text variant="caption" className="font-medium text-foreground">
+                      Investments group budget
+                    </Text>
+                    <Text variant="caption" tabular className="font-semibold text-foreground">
+                      {invTargetPaise != null
+                        ? `${formatPaise(invTargetPaise, { round: true })}/mo`
+                        : 'Not set'}
+                    </Text>
+                  </View>
+                  <Text variant="caption" className="text-[11px] leading-4 text-muted-foreground/80">
+                    Investments budgets are configured at the group level (locked for now).
+                  </Text>
+                  {activeInvestmentsOwnerName ? (
+                    <Text variant="caption" className="font-medium text-warning">
+                      {`Already linked to "${activeInvestmentsOwnerName}".`}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : scope === 'group' ? (
+                <View className="gap-1 rounded-xl border border-border bg-muted/60 px-3 py-2.5">
+                  <Text variant="caption" tabular className="font-medium text-foreground">
+                    {`Includes ${selectedCategoryIds.length} available expense ${selectedCategoryIds.length === 1 ? 'category' : 'categories'}.`}
+                  </Text>
+                  {takenExpenseCategoryCount > 0 ? (
+                    <Text
+                      variant="caption"
+                      className="text-[11px] leading-4 text-muted-foreground/80"
+                    >
+                      {`${takenExpenseCategoryCount} ${takenExpenseCategoryCount === 1 ? 'category is' : 'categories are'} already linked to other buckets and excluded.`}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : (
+                <View className="gap-1.5">
+                  <Text variant="caption" className="text-[11px] leading-4 text-muted-foreground/80">
+                    Select one or more expense categories to combine in this bucket.
+                  </Text>
+                  <View className="overflow-hidden rounded-xl border border-border bg-background">
+                    {expenseCategories.map((cat, idx) => {
+                      const ownerName = activeCategoryOwnerMap.get(cat.id);
+                      const isTaken = Boolean(ownerName);
+                      const isChecked = selectedCategoryIds.includes(cat.id);
+                      const catLimitPaise = budgetConfig?.categoryLimits[cat.id];
+                      return (
+                        <React.Fragment key={cat.id}>
+                          {idx > 0 ? <Separator /> : null}
+                          <Pressable
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: isChecked, disabled: isTaken }}
+                            disabled={isTaken}
+                            onPress={() => handleToggleCategory(cat)}
+                            className={`min-h-[48px] flex-row items-center gap-2.5 px-3 py-2 ${isTaken ? 'opacity-45' : 'active:opacity-75'}`}
+                          >
+                            <View
+                              className={`h-5 w-5 items-center justify-center rounded-md border ${
+                                isChecked
+                                  ? 'border-primary bg-primary'
+                                  : 'border-input bg-background'
+                              }`}
+                            >
+                              {isChecked ? (
+                                <Check
+                                  size={13}
+                                  strokeWidth={3}
+                                  color={palette.primaryForeground}
+                                />
+                              ) : null}
+                            </View>
+                            <CategoryBadge icon={cat.icon} colorToken={cat.colorToken} size="sm" />
+                            <View className="flex-1 gap-0.5">
+                              <Text variant="body" numberOfLines={1}>
+                                {cat.name}
+                              </Text>
+                              <Text variant="caption" tabular className="text-[11px] leading-4">
+                                {catLimitPaise != null
+                                  ? `${formatPaise(catLimitPaise, { round: true })}/mo`
+                                  : 'NA'}
+                              </Text>
+                            </View>
+                            {isTaken ? <Badge label="Linked" variant="default" /> : null}
+                          </Pressable>
+                        </React.Fragment>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
             </View>
           ) : null}
 
-          <TextField
-            label="Default Monthly Allocation (₹)"
-            infoTip="Optional default amount added each month. Leave blank to automatically pull from Budgets & Limits for linked categories or investments."
-            value={defaultAllocInput}
-            onChangeText={setDefaultAllocInput}
-            placeholder="Auto from budget"
-            keyboardType="decimal-pad"
-            maxLength={16}
-          />
-
-          <View className="gap-2">
-            <Text variant="caption" className="font-medium">
-              Color
-            </Text>
-            <View className="flex-row flex-wrap gap-2">
-              {CATEGORY_COLOR_TOKENS.map((token) => {
-                const swatch = getCategorySwatch(token, resolvedTheme);
-                const selected = token === colorInput;
-                return (
-                  <Pressable
-                    key={token}
-                    onPress={() => setColorInput(token)}
-                    style={{
-                      width: 34,
-                      height: 34,
-                      borderRadius: 17,
-                      backgroundColor: swatch.fg,
-                      borderWidth: selected ? 3 : 0,
-                      borderColor: palette.foreground,
-                    }}
-                  />
-                );
-              })}
-            </View>
+          <View className="gap-1">
+            <TextField
+              label="Monthly Contribution (₹)"
+              infoTip="Auto-filled from Budgets & Limits based on your selection above. Edit if you want a custom monthly amount."
+              value={defaultAllocInput}
+              onChangeText={(text) => {
+                setHasManuallyEditedContribution(true);
+                setDefaultAllocInput(text);
+              }}
+              placeholder={autoBudgetSumPaise > 0 ? String(autoBudgetSumPaise / 100) : '0'}
+              keyboardType="decimal-pad"
+              maxLength={16}
+            />
+            {!hasManuallyEditedContribution && autoBudgetSumPaise > 0 ? (
+              <Text variant="caption" tabular className="text-[11px] leading-4 text-muted-foreground/80">
+                {`Synced with Budgets & Limits (${formatPaise(autoBudgetSumPaise, { round: true })}/mo). Edit to override.`}
+              </Text>
+            ) : hasManuallyEditedContribution && autoBudgetSumPaise > 0 ? (
+              <View className="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
+                <Text
+                  variant="caption"
+                  tabular
+                  className="text-[11px] leading-4 text-muted-foreground/80"
+                >
+                  {`Custom amount (linked budgets total ${formatPaise(autoBudgetSumPaise, { round: true })}/mo).`}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Use auto budget sum"
+                  onPress={handleUseAutoContribution}
+                  className="active:opacity-75"
+                >
+                  <Text variant="caption" className="text-[11px] font-semibold leading-4 text-primary">
+                    Use auto
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Text variant="caption" className="text-[11px] leading-4 text-muted-foreground/80">
+                Optional recurring monthly amount. Leave blank for ₹0.
+              </Text>
+            )}
           </View>
 
           <View className="gap-2">

@@ -14,6 +14,7 @@ import { useResetOnTabPress } from '@/components/shell';
 import {
   AmountText,
   Badge,
+  FloatingActionButton,
   SectionCard,
   Separator,
   TabBar,
@@ -25,7 +26,7 @@ import { formatPaise, generateId } from '@/core/utils';
 
 import {
   type AllocationBucket,
-  type AllocationBucketReportItem,
+  bucketIncludesInvestments,
   buildMonthWindow,
   compareExpensesByRecency,
   computeAccountLedgers,
@@ -36,7 +37,9 @@ import {
   computePendingReceivablesAsOfPaise,
   EXPENSE_SCHEMA_VERSION,
   formatLocalDateIso,
+  getAllocationBucketCategoryIds,
   isOneTimeCategory,
+  type MonthlyBalanceSnapshot,
   ONE_TIME_CATEGORY_ID,
   shiftMonthWindow,
 } from '../domain';
@@ -54,7 +57,6 @@ import {
 } from '../hooks';
 
 import { AccountsLedgerTab, type AccountsTabMode } from './AccountsLedgerTab';
-import { AllocationMonthEditSheet } from './AllocationMonthEditSheet';
 import { AllocationsTab } from './AllocationsTab';
 import { CategoryBadge, getBudgetStatusColor, getCategorySwatch } from './categoryVisuals';
 import { CloseMonthCarryForwardSheet } from './CloseMonthCarryForwardSheet';
@@ -76,6 +78,9 @@ function resolveInitialCategoryDrilldown(categoryId: string | undefined): Catego
   if (!categoryId) {
     return null;
   }
+  if (categoryId === 'investments') {
+    return { kind: 'investments', categoryId: null };
+  }
   return categoryId === ONE_TIME_CATEGORY_ID
     ? { kind: 'one_time', subcategory: null }
     : { kind: 'regular', categoryId };
@@ -92,7 +97,7 @@ function formatSignedNetPaise(paise: number | null): { text: string; toneClass: 
   const isNegative = paise < 0;
   const signPrefix = isNegative ? '−' : '+';
   return {
-    text: `${signPrefix}${formatPaise(Math.abs(paise), { round: true, spaced: true })}`,
+    text: `${signPrefix}${formatPaise(Math.abs(paise), { round: true })}`,
     toneClass: isNegative ? 'text-destructive' : 'text-success',
   };
 }
@@ -133,10 +138,8 @@ export function ExpenseInsightsScreen() {
   const [selectedSpendSourceId, setSelectedSpendSourceId] = useState<string | null>(null);
   const [openingSheetOpen, setOpeningSheetOpen] = useState(false);
   const [openingFocusSourceId, setOpeningFocusSourceId] = useState<string | null>(null);
-  const [editingAllocation, setEditingAllocation] = useState<{
-    item: AllocationBucketReportItem;
-    suggestedGapPaise: number | null;
-  } | null>(null);
+  const [selectedAllocationBucketId, setSelectedAllocationBucketId] = useState<string | null>(null);
+  const [manageEditBucket, setManageEditBucket] = useState<AllocationBucket | null>(null);
   const [manageBucketsOpen, setManageBucketsOpen] = useState(false);
   const [manageBucketsMode, setManageBucketsMode] = useState<'list' | 'create'>('list');
   const [isCreatingStarters, setIsCreatingStarters] = useState(false);
@@ -149,6 +152,7 @@ export function ExpenseInsightsScreen() {
     setCategoryDrilldown(resolveInitialCategoryDrilldown(paramCategoryId));
     setSelectedLedgerAccountId(null);
     setSelectedSpendSourceId(null);
+    setSelectedAllocationBucketId(null);
   }
 
   useResetOnTabPress(() => {
@@ -156,6 +160,7 @@ export function ExpenseInsightsScreen() {
     setCategoryDrilldown(null);
     setSelectedLedgerAccountId(null);
     setSelectedSpendSourceId(null);
+    setSelectedAllocationBucketId(null);
   });
 
   const nextMonth = useMemo(() => shiftMonthWindow(selectedMonth, 1), [selectedMonth]);
@@ -217,8 +222,9 @@ export function ExpenseInsightsScreen() {
         transactions: currentMonthExpenses,
         budgetConfig: budgetsQuery.data ?? null,
         snapshot: snapshotQuery.data ?? null,
+        categories,
       }),
-    [bucketsQuery.data, budgetsQuery.data, currentMonthExpenses, snapshotQuery.data],
+    [bucketsQuery.data, budgetsQuery.data, categories, currentMonthExpenses, snapshotQuery.data],
   );
 
   const reconciliation = useMemo(
@@ -227,10 +233,10 @@ export function ExpenseInsightsScreen() {
         bankAndCashClosingPaise: ledgers.totalBankAndCashClosingPaise,
         creditCardsSignedClosingPaise: ledgers.totalCreditCardClosingPaise,
         pendingReceivablesPaise,
-        totalAllocationsClosingPaise: allocationReport.totalClosingPaise,
+        totalAllocationsClosingPaise: allocationReport.totalWithSavingsClosingPaise,
       }),
     [
-      allocationReport.totalClosingPaise,
+      allocationReport.totalWithSavingsClosingPaise,
       ledgers.totalBankAndCashClosingPaise,
       ledgers.totalCreditCardClosingPaise,
       pendingReceivablesPaise,
@@ -242,16 +248,22 @@ export function ExpenseInsightsScreen() {
     setIsCreatingStarters(true);
     try {
       const existingBuckets = bucketsQuery.data ?? [];
-      const existingLinkedCats = new Set(
-        existingBuckets
-          .filter((b) => b.deletedAt === null && b.isActive && b.kind === 'category' && b.linkedCategoryId)
-          .map((b) => b.linkedCategoryId as string),
-      );
+      const existingLinkedCats = new Set<string>();
+      for (const b of existingBuckets) {
+        if (b.deletedAt === null && b.isActive) {
+          for (const catId of getAllocationBucketCategoryIds(b)) {
+            existingLinkedCats.add(catId);
+          }
+        }
+      }
       const hasStandaloneBuffer = existingBuckets.some(
-        (b) => b.deletedAt === null && b.kind === 'standalone',
+        (b) =>
+          b.deletedAt === null &&
+          getAllocationBucketCategoryIds(b).length === 0 &&
+          !bucketIncludesInvestments(b),
       );
       const hasInvestment = existingBuckets.some(
-        (b) => b.deletedAt === null && b.kind === 'investment',
+        (b) => b.deletedAt === null && bucketIncludesInvestments(b),
       );
       const nowIso = new Date().toISOString();
       let sortOrder = existingBuckets.reduce((max, b) => Math.max(max, b.sortOrder), -1) + 1;
@@ -260,9 +272,11 @@ export function ExpenseInsightsScreen() {
       if (!hasStandaloneBuffer) {
         toCreate.push({
           id: `bkt_${generateId().slice(0, 8)}`,
-          name: 'Buffer Savings',
+          name: 'Buffer',
           kind: 'standalone',
           linkedCategoryId: null,
+          linkedCategoryIds: [],
+          includesInvestments: false,
           defaultMonthlyAllocationPaise: null,
           icon: 'wallet',
           colorToken: 'blue',
@@ -281,6 +295,8 @@ export function ExpenseInsightsScreen() {
           name: 'Investments',
           kind: 'investment',
           linkedCategoryId: null,
+          linkedCategoryIds: [],
+          includesInvestments: true,
           defaultMonthlyAllocationPaise: null,
           icon: 'trending-up',
           colorToken: 'emerald',
@@ -316,6 +332,8 @@ export function ExpenseInsightsScreen() {
           name: cat.name,
           kind: 'category',
           linkedCategoryId: cat.id,
+          linkedCategoryIds: [cat.id],
+          includesInvestments: false,
           defaultMonthlyAllocationPaise: null,
           icon: cat.icon,
           colorToken: cat.colorToken,
@@ -407,7 +425,8 @@ export function ExpenseInsightsScreen() {
     const canPopSpend =
       activeTab === 'accounts' && accountsMode === 'spend_only' && Boolean(selectedSpendSourceId);
     const canPopCategory = activeTab === 'categories' && Boolean(categoryDrilldown);
-    if (!canPopLedger && !canPopSpend && !canPopCategory) {
+    const canPopAllocation = activeTab === 'allocations' && Boolean(selectedAllocationBucketId);
+    if (!canPopLedger && !canPopSpend && !canPopCategory && !canPopAllocation) {
       return;
     }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -417,11 +436,20 @@ export function ExpenseInsightsScreen() {
         setSelectedSpendSourceId(null);
       } else if (canPopCategory) {
         setCategoryDrilldown(null);
+      } else if (canPopAllocation) {
+        setSelectedAllocationBucketId(null);
       }
       return true;
     });
     return () => sub.remove();
-  }, [activeTab, accountsMode, categoryDrilldown, selectedLedgerAccountId, selectedSpendSourceId]);
+  }, [
+    activeTab,
+    accountsMode,
+    categoryDrilldown,
+    selectedAllocationBucketId,
+    selectedLedgerAccountId,
+    selectedSpendSourceId,
+  ]);
 
   if (!canRead) {
     return (
@@ -449,6 +477,7 @@ export function ExpenseInsightsScreen() {
     setCategoryDrilldown(null);
     setSelectedLedgerAccountId(null);
     setSelectedSpendSourceId(null);
+    setSelectedAllocationBucketId(null);
   };
 
   const isMonthClosed = Boolean(snapshotQuery.data?.closedAt);
@@ -483,6 +512,9 @@ export function ExpenseInsightsScreen() {
             setSelectedLedgerAccountId(null);
             setSelectedSpendSourceId(null);
           }
+          if (nextTab !== 'allocations') {
+            setSelectedAllocationBucketId(null);
+          }
         }}
         options={[
           { value: 'accounts', label: 'Accounts', Icon: Landmark },
@@ -492,7 +524,11 @@ export function ExpenseInsightsScreen() {
       />
 
       <ScrollView
-        contentContainerClassName="gap-3 px-4 pb-10 pt-3"
+        contentContainerClassName={
+          canWrite && activeTab === 'allocations' && !selectedAllocationBucketId
+            ? 'gap-3 px-4 pb-24 pt-3'
+            : 'gap-3 px-4 pb-10 pt-3'
+        }
         refreshControl={
           <RefreshControl
             refreshing={
@@ -608,7 +644,7 @@ export function ExpenseInsightsScreen() {
                           title={selectedRegularItem.categoryName}
                           subtitle={
                             isBudgeted
-                              ? `${formatTxnCount(selectedRegularItem.transactionCount)} · Budget ${formatPaise(selectedRegularItem.budgetPaise ?? 0, { round: true, spaced: true })}`
+                              ? `${formatTxnCount(selectedRegularItem.transactionCount)} · Budget ${formatPaise(selectedRegularItem.budgetPaise ?? 0, { round: true })}`
                               : `${formatTxnCount(selectedRegularItem.transactionCount)} · Unbudgeted`
                           }
                           actualPaise={selectedRegularItem.actualPaise}
@@ -648,11 +684,11 @@ export function ExpenseInsightsScreen() {
                           subtitle={[
                             formatTxnCount(rollover.investments.transactionCount),
                             rollover.investments.budgetPaise !== null
-                              ? `Budget ${formatPaise(rollover.investments.budgetPaise, { round: true, spaced: true })}`
+                              ? `Budget ${formatPaise(rollover.investments.budgetPaise, { round: true })}`
                               : 'Budget NA',
                             ...(rollover.investments.receivedPaise > 0
                               ? [
-                                  `Sent ${formatPaise(rollover.investments.sentPaise, { round: true, spaced: true })} · Recv ${formatPaise(rollover.investments.receivedPaise, { round: true, spaced: true })}`,
+                                  `Sent ${formatPaise(rollover.investments.sentPaise, { round: true })} · Recv ${formatPaise(rollover.investments.receivedPaise, { round: true })}`,
                                 ]
                               : []),
                           ].join(' · ')}
@@ -668,7 +704,7 @@ export function ExpenseInsightsScreen() {
                         />
                         <View className="flex-row items-center rounded-xl border border-border bg-muted/60 px-2.5 py-2">
                           <View className="flex-1 items-center gap-0.5">
-                            <Text variant="caption">Sent (Debit)</Text>
+                            <Text variant="caption" numberOfLines={1}>Sent</Text>
                             <AmountText
                               paise={rollover.investments.sentPaise}
                               round
@@ -678,7 +714,7 @@ export function ExpenseInsightsScreen() {
                           </View>
                           <View className="mx-2 h-7 w-px bg-border" />
                           <View className="flex-1 items-center gap-0.5">
-                            <Text variant="caption">Received (Credit)</Text>
+                            <Text variant="caption" numberOfLines={1}>Received</Text>
                             <AmountText
                               paise={rollover.investments.receivedPaise}
                               round
@@ -689,7 +725,7 @@ export function ExpenseInsightsScreen() {
                           </View>
                           <View className="mx-2 h-7 w-px bg-border" />
                           <View className="flex-1 items-center gap-0.5">
-                            <Text variant="caption">Net</Text>
+                            <Text variant="caption" numberOfLines={1}>Net</Text>
                             <AmountText
                               paise={rollover.investments.actualPaise}
                               round
@@ -742,7 +778,7 @@ export function ExpenseInsightsScreen() {
                                     title={invCat.categoryName}
                                     subtitle={
                                       invCat.receivedPaise > 0
-                                        ? `${formatTxnCount(invCat.transactionCount)} · Sent ${formatPaise(invCat.sentPaise, { round: true, spaced: true })} · Recv ${formatPaise(invCat.receivedPaise, { round: true, spaced: true })}`
+                                        ? `${formatTxnCount(invCat.transactionCount)} · Sent ${formatPaise(invCat.sentPaise, { round: true })} · Recv ${formatPaise(invCat.receivedPaise, { round: true })}`
                                         : `${formatTxnCount(invCat.transactionCount)} · ${invCat.sharePct}% of investments`
                                     }
                                     actualPaise={invCat.actualPaise}
@@ -926,7 +962,7 @@ export function ExpenseInsightsScreen() {
                                         title={item.categoryName}
                                         subtitle={
                                           isBudgeted
-                                            ? `${formatTxnCount(item.transactionCount)} · Budget ${formatPaise(item.budgetPaise ?? 0, { round: true, spaced: true })}`
+                                            ? `${formatTxnCount(item.transactionCount)} · Budget ${formatPaise(item.budgetPaise ?? 0, { round: true })}`
                                             : `${formatTxnCount(item.transactionCount)} · Unbudgeted`
                                         }
                                         actualPaise={item.actualPaise}
@@ -971,11 +1007,11 @@ export function ExpenseInsightsScreen() {
                           subtitle={[
                             formatTxnCount(rollover.investments.transactionCount),
                             rollover.investments.budgetPaise !== null
-                              ? `Budget ${formatPaise(rollover.investments.budgetPaise, { round: true, spaced: true })}`
+                              ? `Budget ${formatPaise(rollover.investments.budgetPaise, { round: true })}`
                               : 'Budget NA',
                             ...(rollover.investments.receivedPaise > 0
                               ? [
-                                  `Sent ${formatPaise(rollover.investments.sentPaise, { round: true, spaced: true })} · Recv ${formatPaise(rollover.investments.receivedPaise, { round: true, spaced: true })}`,
+                                  `Sent ${formatPaise(rollover.investments.sentPaise, { round: true })} · Recv ${formatPaise(rollover.investments.receivedPaise, { round: true })}`,
                                 ]
                               : []),
                           ].join(' · ')}
@@ -1012,36 +1048,76 @@ export function ExpenseInsightsScreen() {
                 )}
               </TabContent>
             ) : (
-              <AllocationsTab
-                selectedMonth={selectedMonth}
-                allocationReport={allocationReport}
-                reconciliation={reconciliation}
-                canWrite={canWrite}
-                isCreatingStarters={isCreatingStarters}
-                onSelectBucketForMonthEdit={(item, suggestedGapPaise) => {
-                  setEditingAllocation({
-                    item,
-                    suggestedGapPaise: suggestedGapPaise ?? null,
-                  });
-                }}
-                onOpenManageBuckets={(initialMode) => {
-                  setManageBucketsMode(initialMode);
-                  setManageBucketsOpen(true);
-                }}
-                onCreateStarterBuckets={() => void handleCreateStarterBuckets()}
-                onJumpToAccounts={() => {
-                  setActiveTab('accounts');
-                  setSelectedLedgerAccountId(null);
-                  setSelectedSpendSourceId(null);
-                }}
-                isMonthClosed={isMonthClosed}
-                nextMonthShortLabel={nextMonth.shortLabel}
-                onOpenCloseMonth={() => setCloseSheetOpen(true)}
-              />
+              <TabContent activeIndex={selectedAllocationBucketId ? 1 : 0}>
+                <AllocationsTab
+                  selectedMonth={selectedMonth}
+                  allocationReport={allocationReport}
+                  reconciliation={reconciliation}
+                  monthExpenses={currentMonthExpenses}
+                  categoryById={categoryById}
+                  canWrite={canWrite}
+                  isCreatingStarters={isCreatingStarters}
+                  selectedAllocationBucketId={selectedAllocationBucketId}
+                  onSelectAllocationBucket={setSelectedAllocationBucketId}
+                  onEditBucket={(bucket) => {
+                    setManageEditBucket(bucket);
+                    setManageBucketsMode('list');
+                    setManageBucketsOpen(true);
+                  }}
+                  onAddMissingForBucket={(bucket) => {
+                    const linkedCatIds = getAllocationBucketCategoryIds(bucket);
+                    if (linkedCatIds.length > 0) {
+                      router.push({
+                        pathname: '/expenses/entry',
+                        params: {
+                          prefillType: 'expense',
+                          prefillCategoryId: linkedCatIds[0],
+                          prefillDate: prefillDateForSelectedMonth,
+                        },
+                      });
+                    } else if (bucketIncludesInvestments(bucket)) {
+                      const firstInvCat = categories.find(
+                        (c) => c.deletedAt === null && c.isActive && c.kind === 'investment',
+                      );
+                      router.push({
+                        pathname: '/expenses/entry',
+                        params: {
+                          prefillType: 'investment',
+                          prefillCategoryId: firstInvCat?.id ?? 'cat_inv_mutual_funds',
+                          prefillDate: prefillDateForSelectedMonth,
+                        },
+                      });
+                    }
+                  }}
+                  onSelectTransaction={(id) =>
+                    router.push({ pathname: '/expenses/entry', params: { id } })
+                  }
+                  onOpenManageBuckets={(initialMode) => {
+                    setManageEditBucket(null);
+                    setManageBucketsMode(initialMode);
+                    setManageBucketsOpen(true);
+                  }}
+                  onCreateStarterBuckets={() => void handleCreateStarterBuckets()}
+                  isMonthClosed={isMonthClosed}
+                  nextMonthShortLabel={nextMonth.shortLabel}
+                  onOpenCloseMonth={() => setCloseSheetOpen(true)}
+                />
+              </TabContent>
             )}
           </TabContent>
         )}
       </ScrollView>
+
+      {canWrite && activeTab === 'allocations' && !selectedAllocationBucketId ? (
+        <FloatingActionButton
+          accessibilityLabel="New allocation bucket"
+          onPress={() => {
+            setManageEditBucket(null);
+            setManageBucketsMode('create');
+            setManageBucketsOpen(true);
+          }}
+        />
+      ) : null}
 
       {canWrite ? (
         <>
@@ -1063,33 +1139,77 @@ export function ExpenseInsightsScreen() {
             }}
           />
 
-          <AllocationMonthEditSheet
-            visible={Boolean(editingAllocation)}
-            monthLabel={selectedMonth.fullLabel}
-            monthKey={selectedMonth.monthKey}
-            item={editingAllocation?.item ?? null}
-            existingSnapshot={snapshotQuery.data ?? null}
-            suggestedGapAdjustmentPaise={editingAllocation?.suggestedGapPaise ?? null}
-            budgetConfig={budgetsQuery.data ?? null}
-            userUid={userUid}
-            isSaving={saveSnapshotMutation.isPending}
-            onSave={async (nextSnapshot) => {
-              await saveSnapshotMutation.mutateAsync(nextSnapshot);
-            }}
-            onClose={() => setEditingAllocation(null)}
-          />
-
           <ManageAllocationBucketsSheet
             visible={manageBucketsOpen}
             initialMode={manageBucketsMode}
+            initialEditBucket={manageEditBucket}
+            monthLabel={selectedMonth.fullLabel}
             buckets={bucketsQuery.data ?? []}
             categories={categories}
+            existingSnapshot={snapshotQuery.data ?? null}
+            budgetConfig={budgetsQuery.data ?? null}
             userUid={userUid}
-            isSaving={upsertBucketMutation.isPending}
-            onUpsertBucket={async (bucket) => {
+            isSaving={upsertBucketMutation.isPending || saveSnapshotMutation.isPending}
+            onSaveBucket={async (bucket, openingBalancePaise) => {
               await upsertBucketMutation.mutateAsync(bucket);
+              if (openingBalancePaise !== undefined) {
+                const existingSnapshot = snapshotQuery.data ?? null;
+                const hadKey =
+                  existingSnapshot != null &&
+                  Object.prototype.hasOwnProperty.call(
+                    existingSnapshot.allocationOpeningsPaise,
+                    bucket.id,
+                  );
+                const hadOverrideKey =
+                  existingSnapshot != null &&
+                  Object.prototype.hasOwnProperty.call(
+                    existingSnapshot.allocationContributionOverridesPaise,
+                    bucket.id,
+                  );
+                const currentOpening = existingSnapshot?.allocationOpeningsPaise[bucket.id] ?? 0;
+                const openingChanged =
+                  openingBalancePaise !== currentOpening || (openingBalancePaise === 0 && hadKey);
+                if (openingChanged || hadOverrideKey) {
+                  const nextOpenings: Record<string, number> = {
+                    ...(existingSnapshot?.allocationOpeningsPaise ?? {}),
+                  };
+                  if (openingBalancePaise === 0) {
+                    delete nextOpenings[bucket.id];
+                  } else {
+                    nextOpenings[bucket.id] = openingBalancePaise;
+                  }
+                  const nextOverrides: Record<string, number> = {
+                    ...(existingSnapshot?.allocationContributionOverridesPaise ?? {}),
+                  };
+                  if (hadOverrideKey) {
+                    delete nextOverrides[bucket.id];
+                  }
+                  const nowIso = new Date().toISOString();
+                  const nextSnapshot: MonthlyBalanceSnapshot = {
+                    id: selectedMonth.monthKey,
+                    monthKey: selectedMonth.monthKey,
+                    createdByUid: existingSnapshot?.createdByUid ?? userUid,
+                    createdAt: existingSnapshot?.createdAt ?? nowIso,
+                    updatedAt: nowIso,
+                    deletedAt: null,
+                    schemaVersion: existingSnapshot?.schemaVersion ?? EXPENSE_SCHEMA_VERSION,
+                    accountOpeningsPaise: { ...(existingSnapshot?.accountOpeningsPaise ?? {}) },
+                    allocationOpeningsPaise: nextOpenings,
+                    allocationContributionOverridesPaise: nextOverrides,
+                    allocationAdjustmentsPaise: {
+                      ...(existingSnapshot?.allocationAdjustmentsPaise ?? {}),
+                    },
+                    closedAt: existingSnapshot?.closedAt ?? null,
+                    closedByUid: existingSnapshot?.closedByUid ?? null,
+                  };
+                  await saveSnapshotMutation.mutateAsync(nextSnapshot);
+                }
+              }
             }}
-            onClose={() => setManageBucketsOpen(false)}
+            onClose={() => {
+              setManageBucketsOpen(false);
+              setManageEditBucket(null);
+            }}
           />
 
           <CloseMonthCarryForwardSheet

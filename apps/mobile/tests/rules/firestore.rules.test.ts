@@ -1408,6 +1408,46 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
         defaultMonthlyAllocationPaise: -1,
       }),
     );
+    // Multi-category + investments bucket succeeds
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_multi'), {
+        ...bucketDoc,
+        id: 'bucket_multi',
+        kind: 'category',
+        linkedCategoryId: 'cat_groceries',
+        linkedCategoryIds: ['cat_groceries', 'cat_dining'],
+        includesInvestments: true,
+      }),
+    );
+    // Standalone with linkedCategoryIds or includesInvestments fails
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_standalone_cats'), {
+        ...bucketDoc,
+        id: 'bucket_standalone_cats',
+        kind: 'standalone',
+        linkedCategoryId: null,
+        linkedCategoryIds: ['cat_groceries'],
+      }),
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_standalone_inv'), {
+        ...bucketDoc,
+        id: 'bucket_standalone_inv',
+        kind: 'standalone',
+        linkedCategoryId: null,
+        includesInvestments: true,
+      }),
+    );
+    // Category bucket exceeding 50 linkedCategoryIds fails
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_too_many_cats'), {
+        ...bucketDoc,
+        id: 'bucket_too_many_cats',
+        kind: 'category',
+        linkedCategoryId: 'cat_0',
+        linkedCategoryIds: Array.from({ length: 51 }, (_, i) => `cat_${i}`),
+      }),
+    );
 
     // 3. monthlySnapshots access, validation & atomic carry-forward batch
     const decOpen = {

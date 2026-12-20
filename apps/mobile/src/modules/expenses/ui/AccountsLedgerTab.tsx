@@ -78,10 +78,10 @@ function formatTxnCount(count: number): string {
 
 function formatCreditBalanceCaption(paise: number): string {
   if (paise < 0) {
-    return `Due ${formatPaise(Math.abs(paise), { round: true, spaced: true })}`;
+    return `Due ${formatPaise(Math.abs(paise), { round: true })}`;
   }
   if (paise > 0) {
-    return `Cr ${formatPaise(paise, { round: true, spaced: true })}`;
+    return `Cr ${formatPaise(paise, { round: true })}`;
   }
   return 'Settled';
 }
@@ -89,14 +89,14 @@ function formatCreditBalanceCaption(paise: number): string {
 function formatRunningBalanceCaption(paise: number, isCreditCard: boolean): string {
   if (isCreditCard) {
     if (paise < 0) {
-      return `Due ${formatPaise(Math.abs(paise), { spaced: true })}`;
+      return `Due ${formatPaise(Math.abs(paise))}`;
     }
     if (paise > 0) {
-      return `Cr ${formatPaise(paise, { spaced: true })}`;
+      return `Cr ${formatPaise(paise)}`;
     }
-    return `Bal ${formatPaise(0, { spaced: true })}`;
+    return `Bal ${formatPaise(0)}`;
   }
-  return `Bal ${formatPaise(paise, { spaced: true })}`;
+  return `Bal ${formatPaise(paise)}`;
 }
 
 function CreditLimitBar({
@@ -129,10 +129,10 @@ function CreditLimitBar({
       </View>
       <View className="flex-row items-center justify-between gap-2">
         <Text variant="caption" tabular className="font-medium">
-          {`Avail. to swipe: ${formatPaise(availableCreditPaise, { round: true, spaced: true })}`}
+          {`Avail. to swipe: ${formatPaise(availableCreditPaise, { round: true })}`}
         </Text>
         <Text variant="caption" tabular>
-          {`${creditUtilizationPct}% of ${formatPaise(creditLimitPaise, { round: true, spaced: true })}`}
+          {`${creditUtilizationPct}% of ${formatPaise(creditLimitPaise, { round: true })}`}
         </Text>
       </View>
     </View>
@@ -447,7 +447,7 @@ export function AccountsLedgerTab({
               <AlertTriangle size={16} color={palette.warning} />
             </View>
             <Text variant="caption" className="flex-1 text-foreground">
-              {`${missingCount} ${missingCount === 1 ? 'transfer is' : 'transfers are'} missing an In/Out direction and currently count as ₹ 0. Tap the entry below to set its direction.`}
+              {`${missingCount} ${missingCount === 1 ? 'transfer is' : 'transfers are'} missing an In/Out direction and currently count as ₹0. Tap the entry below to set its direction.`}
             </Text>
           </View>
         ) : null}
@@ -707,7 +707,7 @@ export function AccountsLedgerTab({
             >
               <AlertTriangle size={16} color={palette.warning} />
               <Text variant="caption" className="flex-1 text-foreground">
-                {`${ledgers.missingTransferDirectionCount} ${ledgers.missingTransferDirectionCount === 1 ? 'transfer is' : 'transfers are'} missing an In/Out direction (₹ 0 impact). Tap to update.`}
+                {`${ledgers.missingTransferDirectionCount} ${ledgers.missingTransferDirectionCount === 1 ? 'transfer is' : 'transfers are'} missing an In/Out direction (₹0 impact). Tap to update.`}
               </Text>
               <ChevronRight size={16} color={palette.warning} />
             </Pressable>
@@ -747,7 +747,7 @@ export function AccountsLedgerTab({
                           {acc.sourceName}
                         </Text>
                         <Text variant="caption" tabular numberOfLines={1}>
-                          {`Open ${formatPaise(acc.openingBalancePaise, { round: true, spaced: true })} · ${formatTxnCount(acc.transactionCount)}`}
+                          {`Open ${formatPaise(acc.openingBalancePaise, { round: true })} · ${formatTxnCount(acc.transactionCount)}`}
                         </Text>
                       </View>
                       <View className="flex-row items-center gap-1">

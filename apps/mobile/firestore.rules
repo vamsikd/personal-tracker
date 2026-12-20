@@ -575,7 +575,31 @@ service cloud.firestore {
         && request.resource.data.colorToken.size() <= 24
         && request.resource.data.isActive is bool
         && request.resource.data.sortOrder is int
-        && request.resource.data.sortOrder >= 0;
+        && request.resource.data.sortOrder >= 0
+        && (
+          !('linkedCategoryIds' in request.resource.data)
+          || (
+            request.resource.data.kind == 'category'
+            && request.resource.data.linkedCategoryIds is list
+            && request.resource.data.linkedCategoryIds.size() >= 1
+            && request.resource.data.linkedCategoryIds.size() <= 50
+          )
+          || (
+            request.resource.data.kind in ['investment', 'standalone']
+            && request.resource.data.linkedCategoryIds is list
+            && request.resource.data.linkedCategoryIds.size() == 0
+          )
+        )
+        && (
+          !('includesInvestments' in request.resource.data)
+          || (
+            request.resource.data.includesInvestments is bool
+            && (
+              request.resource.data.kind != 'standalone'
+              || request.resource.data.includesInvestments == false
+            )
+          )
+        );
     }
 
     function validMonthlySnapshotCloseAudit(isUpdate) {

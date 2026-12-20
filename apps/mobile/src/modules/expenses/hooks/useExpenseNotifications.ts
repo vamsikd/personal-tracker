@@ -80,8 +80,8 @@ export function useExpenseNotifications(): AppNotificationItem[] {
           ? `Monthly budget exceeded (${summary.budgetUtilizationPct ?? 100}%)`
           : `Monthly budget at ${summary.budgetUtilizationPct ?? 0}%`,
         subtitle: isExceeded
-          ? `Over your ${currentMonth.fullLabel} limit by ${formatPaise(overBy, { round: true, spaced: true })}.`
-          : `${formatPaise(summary.regularNetExpensePaise, { round: true, spaced: true })} spent of ${formatPaise(summary.monthlyLimitPaise, { round: true, spaced: true })}.`,
+          ? `Over your ${currentMonth.fullLabel} limit by ${formatPaise(overBy, { round: true })}.`
+          : `${formatPaise(summary.regularNetExpensePaise, { round: true })} spent of ${formatPaise(summary.monthlyLimitPaise, { round: true })}.`,
         tone: isExceeded ? 'destructive' : 'warning',
         icon: 'budget',
         onPress: () => {
@@ -100,7 +100,7 @@ export function useExpenseNotifications(): AppNotificationItem[] {
         title: isExceeded
           ? `${catBudget.categoryName} budget exceeded (${catBudget.utilizationPct}%)`
           : `${catBudget.categoryName} budget at ${catBudget.utilizationPct}%`,
-        subtitle: `${formatPaise(catBudget.spentPaise, { round: true, spaced: true })} of ${formatPaise(catBudget.limitPaise, { round: true, spaced: true })} in ${currentMonth.shortLabel}.`,
+        subtitle: `${formatPaise(catBudget.spentPaise, { round: true })} of ${formatPaise(catBudget.limitPaise, { round: true })} in ${currentMonth.shortLabel}.`,
         tone: isExceeded ? 'destructive' : 'warning',
         icon: 'budget',
         onPress: () => {

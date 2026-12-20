@@ -3,7 +3,9 @@ import {
   buildNextMonthCarryForwardSnapshot,
   computeAccountLedgers,
   computeAccountStatement,
+  computeAllocationBucketEntries,
   computeAllocationReport,
+  computeCurrentMonthSavingsEntries,
   computeMonthReconciliation,
   computePendingReceivablesAsOfPaise,
   resolveLedgerTransactionDeltaPaise,
@@ -680,15 +682,15 @@ describe('reconciliation & account ledger engine (BOW-14)', () => {
       });
 
       expect(report.items.map((i) => i.bucket.id)).toEqual([
-        'b_groceries',
-        'b_food',
-        'b_buffer',
         'b_inv',
-        'b_zero_default',
+        'b_buffer',
+        'b_groceries',
         'b_inactive_history',
+        'b_food',
+        'b_zero_default',
       ]);
 
-      const [groceries, food, buffer, inv, zeroDefault, inactiveHistory] = report.items;
+      const [inv, buffer, groceries, inactiveHistory, food, zeroDefault] = report.items;
       expect(groceries).toMatchObject({
         openingPaise: 100_000,
         contributionPaise: 500_000,
@@ -732,6 +734,141 @@ describe('reconciliation & account ledger engine (BOW-14)', () => {
         closingPaise: 75_000,
       });
       expect(report.totalClosingPaise).toBe(500_000 + 70_000 + 1_250_000 + 1_400_000 + 20_000 + 75_000);
+    });
+
+    it('breaks equal closing balance ties alphabetically A–Z (case-insensitive)', () => {
+      const tiedReport = computeAllocationReport({
+        buckets: [
+          makeBucket({ id: 'b_z', name: 'Travel', kind: 'standalone', sortOrder: 0 }),
+          makeBucket({ id: 'b_a', name: 'emergency', kind: 'standalone', sortOrder: 1 }),
+          makeBucket({ id: 'b_m', name: 'Medical', kind: 'standalone', sortOrder: 2 }),
+        ],
+        transactions: [],
+        budgetConfig: null,
+        snapshot: makeSnapshot({
+          monthKey: '2026-12',
+          allocationOpeningsPaise: { b_z: 100_000, b_a: 100_000, b_m: 100_000 },
+        }),
+      });
+
+      expect(tiedReport.items.map((i) => i.bucket.id)).toEqual(['b_a', 'b_m', 'b_z']);
+    });
+
+    it('computes chronological allocation bucket statement entries matching closingPaise for category, investment, and standalone buckets', () => {
+      const catBucket = makeBucket({
+        id: 'b_groceries',
+        name: 'Groceries',
+        kind: 'category',
+        linkedCategoryId: 'cat_groceries',
+        defaultMonthlyAllocationPaise: 500_000,
+      });
+      const invBucket = makeBucket({
+        id: 'b_inv',
+        name: 'Investments',
+        kind: 'investment',
+        defaultMonthlyAllocationPaise: 400_000,
+      });
+      const standaloneBucket = makeBucket({
+        id: 'b_buf',
+        name: 'Buffer Savings',
+        kind: 'standalone',
+        defaultMonthlyAllocationPaise: 100_000,
+      });
+      const snapshot = makeSnapshot({
+        monthKey: '2026-12',
+        allocationOpeningsPaise: { b_groceries: 100_000, b_inv: 200_000, b_buf: 500_000 },
+        allocationAdjustmentsPaise: { b_groceries: 25_000 },
+      });
+      const txs: Expense[] = [
+        // Out of order intentionally + shared expense + unlinked refund + linked refund (excluded) + soft-deleted (excluded)
+        makeTx({
+          id: 'g_refund',
+          transactionDate: '2026-12-12',
+          type: 'refund',
+          categoryId: 'cat_groceries',
+          amountPaise: 40_000,
+        }),
+        makeTx({
+          id: 'g_shared',
+          transactionDate: '2026-12-05',
+          type: 'expense',
+          categoryId: 'cat_groceries',
+          amountPaise: 300_000,
+          receivable: {
+            counterpartyName: 'Roommate',
+            expectedAmountPaise: 200_000,
+            receivedAmountPaise: 50_000,
+            writtenOffAmountPaise: 0,
+            status: 'partial',
+          },
+        }),
+        makeTx({
+          id: 'g_linked_refund',
+          transactionDate: '2026-12-08',
+          type: 'refund',
+          categoryId: 'cat_groceries',
+          amountPaise: 50_000,
+          linkedTransactionId: 'g_shared',
+        }),
+        makeTx({
+          id: 'g_deleted',
+          transactionDate: '2026-12-09',
+          type: 'expense',
+          categoryId: 'cat_groceries',
+          amountPaise: 99_999,
+          deletedAt: LATER,
+        }),
+        makeTx({
+          id: 'inv_redeem',
+          transactionDate: '2026-12-15',
+          type: 'investment',
+          investmentDirection: 'in',
+          amountPaise: 100_000,
+        }),
+        makeTx({
+          id: 'inv_buy',
+          transactionDate: '2026-12-03',
+          type: 'investment',
+          investmentDirection: 'out',
+          amountPaise: 350_000,
+        }),
+      ];
+
+      const report = computeAllocationReport({
+        buckets: [catBucket, invBucket, standaloneBucket],
+        transactions: txs,
+        budgetConfig: null,
+        snapshot,
+      });
+
+      const catItem = report.items.find((i) => i.bucket.id === 'b_groceries')!;
+      const catEntries = computeAllocationBucketEntries(catItem, txs);
+      expect(catEntries.map((e) => e.transaction.id)).toEqual(['g_shared', 'g_refund']);
+      expect(catEntries[0]).toMatchObject({
+        signedDeltaPaise: -100_000,
+        personalSharePaise: 100_000,
+        runningBalanceAfterPaise: 500_000, // 100k open + 500k contrib - 100k personal share
+      });
+      expect(catEntries[1]).toMatchObject({
+        signedDeltaPaise: 40_000,
+        personalSharePaise: null,
+        runningBalanceAfterPaise: 540_000,
+      });
+      expect(catEntries[1]!.runningBalanceAfterPaise + catItem.adjustmentPaise).toBe(
+        catItem.closingPaise,
+      );
+
+      const invItem = report.items.find((i) => i.bucket.id === 'b_inv')!;
+      const invEntries = computeAllocationBucketEntries(invItem, txs);
+      expect(invEntries.map((e) => e.transaction.id)).toEqual(['inv_buy', 'inv_redeem']);
+      expect(invEntries[0]?.runningBalanceAfterPaise).toBe(250_000); // 200k + 400k - 350k
+      expect(invEntries[1]?.runningBalanceAfterPaise).toBe(350_000); // + 100k
+      expect(invEntries[1]!.runningBalanceAfterPaise + invItem.adjustmentPaise).toBe(
+        invItem.closingPaise,
+      );
+
+      const bufItem = report.items.find((i) => i.bucket.id === 'b_buf')!;
+      expect(computeAllocationBucketEntries(bufItem, txs)).toEqual([]);
     });
   });
 
@@ -919,6 +1056,298 @@ describe('reconciliation & account ledger engine (BOW-14)', () => {
         closedAt: '2026-12-19T00:00:00.000Z',
         closedByUid: 'jan-closer',
       });
+    });
+  });
+
+  describe('multi-category & combined investment buckets', () => {
+    it('sums budgets and actual net spend across multiple linked categories and optional investments with exact entry balance parity', () => {
+      const budgetConfig: BudgetConfig = {
+        id: 'budgets',
+        createdByUid: 'user-1',
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+        monthlyLimitPaise: 900_000,
+        monthlyInvestmentTargetPaise: 1_000_000,
+        warningThresholdPct: 80,
+        categoryLimits: {
+          cat_groceries: 500_000,
+          cat_dining: 400_000,
+        },
+      };
+
+      const multiBucket: AllocationBucket = makeBucket({
+        id: 'b_daily_living',
+        name: 'Daily Living',
+        kind: 'category',
+        linkedCategoryId: 'cat_groceries',
+        linkedCategoryIds: ['cat_groceries', 'cat_dining'],
+        defaultMonthlyAllocationPaise: null,
+      });
+
+      const combinedBucket: AllocationBucket = makeBucket({
+        id: 'b_combined',
+        name: 'Living + Wealth',
+        kind: 'category',
+        linkedCategoryId: 'cat_groceries',
+        linkedCategoryIds: ['cat_groceries', 'cat_dining'],
+        includesInvestments: true,
+        defaultMonthlyAllocationPaise: null,
+      });
+
+      const txs: Expense[] = [
+        makeTx({
+          id: 'tx_g',
+          transactionDate: '2026-12-02',
+          type: 'expense',
+          categoryId: 'cat_groceries',
+          amountPaise: 200_000,
+        }),
+        makeTx({
+          id: 'tx_d',
+          transactionDate: '2026-12-04',
+          type: 'expense',
+          categoryId: 'cat_dining',
+          amountPaise: 150_000,
+        }),
+        makeTx({
+          id: 'tx_d_ref',
+          transactionDate: '2026-12-06',
+          type: 'refund',
+          categoryId: 'cat_dining',
+          amountPaise: 50_000,
+        }),
+        makeTx({
+          id: 'tx_inv_out',
+          transactionDate: '2026-12-08',
+          type: 'investment',
+          categoryId: 'cat_inv_mutual_funds',
+          investmentDirection: 'out',
+          amountPaise: 600_000,
+        }),
+        makeTx({
+          id: 'tx_inv_in',
+          transactionDate: '2026-12-10',
+          type: 'investment',
+          categoryId: 'cat_inv_mutual_funds',
+          investmentDirection: 'in',
+          amountPaise: 100_000,
+        }),
+      ];
+
+      const snapshot = makeSnapshot({
+        monthKey: '2026-12',
+        allocationOpeningsPaise: {
+          b_daily_living: 100_000,
+          b_combined: 200_000,
+        },
+        allocationAdjustmentsPaise: {
+          b_combined: -25_000,
+        },
+      });
+
+      const multiReport = computeAllocationReport({
+        buckets: [multiBucket],
+        transactions: txs,
+        budgetConfig,
+        snapshot,
+      });
+      const multiItem = multiReport.items[0]!;
+      expect(multiItem.contributionPaise).toBe(900_000);
+      expect(multiItem.contributionSource).toBe('budget_limit');
+      expect(multiItem.actualUsedPaise).toBe(300_000); // 200k + 150k - 50k
+      expect(multiItem.closingPaise).toBe(700_000); // 100k + 900k - 300k
+      const multiEntries = computeAllocationBucketEntries(multiItem, txs);
+      expect(multiEntries.map((e) => e.transaction.id)).toEqual(['tx_g', 'tx_d', 'tx_d_ref']);
+      expect(multiEntries[multiEntries.length - 1]!.runningBalanceAfterPaise).toBe(
+        multiItem.closingPaise,
+      );
+
+      const combinedReport = computeAllocationReport({
+        buckets: [combinedBucket],
+        transactions: txs,
+        budgetConfig,
+        snapshot,
+      });
+      const combinedItem = combinedReport.items[0]!;
+      expect(combinedItem.contributionPaise).toBe(1_900_000); // 500k + 400k + 1,000k
+      expect(combinedItem.contributionSource).toBe('budget_limit');
+      expect(combinedItem.actualUsedPaise).toBe(800_000); // 300k + (600k - 100k)
+      expect(combinedItem.closingPaise).toBe(1_275_000); // 200k + 1,900k - 800k - 25k
+      const combinedEntries = computeAllocationBucketEntries(combinedItem, txs);
+      expect(combinedEntries.map((e) => e.transaction.id)).toEqual([
+        'tx_g',
+        'tx_d',
+        'tx_d_ref',
+        'tx_inv_out',
+        'tx_inv_in',
+      ]);
+      expect(
+        combinedEntries[combinedEntries.length - 1]!.runningBalanceAfterPaise +
+          combinedItem.adjustmentPaise,
+      ).toBe(combinedItem.closingPaise);
+    });
+  });
+
+  describe('Current Month Savings auto-allocation & carry-forward sweep', () => {
+    it('computes Income − Expenses Budget − Investments Budget − One-Time and balances when all budgeted units are mapped', () => {
+      const bank = makeSource({ id: 'bank_1', friendlyName: 'Bank' });
+      const budgetConfig: BudgetConfig = {
+        id: 'budgets',
+        createdByUid: 'user-1',
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+        monthlyLimitPaise: 2_000_000,
+        monthlyInvestmentTargetPaise: 3_000_000,
+        warningThresholdPct: 80,
+        categoryLimits: {
+          cat_groceries: 1_500_000, // ₹15,000
+          cat_food: 500_000, // ₹5,000
+        },
+      };
+      const buckets: AllocationBucket[] = [
+        makeBucket({
+          id: 'b_groceries',
+          name: 'Groceries',
+          kind: 'category',
+          linkedCategoryId: 'cat_groceries',
+          linkedCategoryIds: ['cat_groceries'],
+          defaultMonthlyAllocationPaise: null, // ₹15,000 from budget
+        }),
+        makeBucket({
+          id: 'b_food',
+          name: 'Food',
+          kind: 'category',
+          linkedCategoryId: 'cat_food',
+          linkedCategoryIds: ['cat_food'],
+          defaultMonthlyAllocationPaise: null, // ₹5,000 from budget
+        }),
+        makeBucket({
+          id: 'b_inv',
+          name: 'Investments',
+          kind: 'investment',
+          includesInvestments: true,
+          defaultMonthlyAllocationPaise: null, // ₹30,000 from budget
+        }),
+        makeBucket({
+          id: 'b_buffer',
+          name: 'Buffer Savings',
+          kind: 'standalone',
+          defaultMonthlyAllocationPaise: null,
+        }),
+      ];
+      // Start balanced: Bank ₹50,000 == Buffer ₹50,000
+      const decSnapshot = makeSnapshot({
+        monthKey: '2026-12',
+        accountOpeningsPaise: { bank_1: 5_000_000 },
+        allocationOpeningsPaise: { b_buffer: 5_000_000 },
+      });
+      const txs: Expense[] = [
+        // Salary income: +₹1,00,000
+        makeTx({
+          id: 'inc_1',
+          transactionDate: '2026-12-01',
+          type: 'income',
+          categoryId: 'cat_salary',
+          amountPaise: 10_000_000,
+          paymentSourceId: 'bank_1',
+        }),
+        // Bucketed Groceries: ₹12,000 (under-spent by ₹3,000)
+        makeTx({
+          id: 'exp_groc',
+          transactionDate: '2026-12-05',
+          type: 'expense',
+          categoryId: 'cat_groceries',
+          amountPaise: 1_200_000,
+          paymentSourceId: 'bank_1',
+        }),
+        // Bucketed Food: ₹7,500 (overspent by ₹2,500 -> bucket closes at -₹2,500)
+        makeTx({
+          id: 'exp_food',
+          transactionDate: '2026-12-08',
+          type: 'expense',
+          categoryId: 'cat_food',
+          amountPaise: 750_000,
+          paymentSourceId: 'bank_1',
+        }),
+        // Bucketed Investments: ₹30,000
+        makeTx({
+          id: 'inv_1',
+          transactionDate: '2026-12-06',
+          type: 'investment',
+          categoryId: 'cat_inv_mutual_funds',
+          investmentDirection: 'out',
+          amountPaise: 3_000_000,
+          paymentSourceId: 'bank_1',
+        }),
+        // One-Time: ₹20,000
+        makeTx({
+          id: 'exp_ot',
+          transactionDate: '2026-12-10',
+          type: 'expense',
+          categoryId: 'cat_one_time',
+          amountPaise: 2_000_000,
+          paymentSourceId: 'bank_1',
+        }),
+      ];
+
+      const ledgers = computeAccountLedgers({
+        paymentSources: [bank],
+        transactions: txs,
+        snapshot: decSnapshot,
+      });
+      const receivables = computePendingReceivablesAsOfPaise(txs, '2026-12-31');
+      const report = computeAllocationReport({
+        buckets,
+        transactions: txs,
+        budgetConfig,
+        snapshot: decSnapshot,
+      });
+
+      // Current Month Savings = 100k - 20k - 30k - 20k = ₹30,000
+      expect(report.currentMonthSavings).toEqual({
+        incomePaise: 10_000_000,
+        expensesBudgetPaise: 2_000_000,
+        investmentsBudgetPaise: 3_000_000,
+        oneTimeExpensePaise: 2_000_000,
+        netSavingsPaise: 3_000_000,
+      });
+
+      const recon = computeMonthReconciliation({
+        bankAndCashClosingPaise: ledgers.totalBankAndCashClosingPaise,
+        creditCardsSignedClosingPaise: ledgers.totalCreditCardClosingPaise,
+        pendingReceivablesPaise: receivables,
+        totalAllocationsClosingPaise: report.totalWithSavingsClosingPaise,
+      });
+      expect(recon.gapPaise).toBe(0);
+      expect(recon.status).toBe('balanced');
+
+      // Entries include only Income & One-Time
+      const savingsEntries = computeCurrentMonthSavingsEntries(txs);
+      expect(savingsEntries.map((e) => e.transaction.id)).toEqual(['inc_1', 'exp_ot']);
+
+      // Sweeping Dec savings into Buffer Savings carries Jan forward 100% balanced
+      const nextJan = buildNextMonthCarryForwardSnapshot({
+        currentMonthKey: '2026-12',
+        accountLedgers: ledgers,
+        allocationReport: report,
+        existingNextSnapshot: null,
+        savingsSweepTargetBucketId: 'b_buffer',
+        actorUid: 'user-1',
+        nowIso: LATER,
+      });
+      expect(nextJan.allocationOpeningsPaise).toEqual({
+        b_groceries: 300_000,
+        b_food: -250_000,
+        b_inv: 0,
+        b_buffer: 8_000_000, // ₹50,000 + ₹30,000 swept savings
+      });
+      expect(nextJan.accountOpeningsPaise.bank_1! + receivables).toBe(
+        300_000 - 250_000 + 0 + 8_000_000,
+      );
     });
   });
 });

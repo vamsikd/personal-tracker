@@ -1,6 +1,6 @@
-import { AlertTriangle, CalendarCheck2 } from 'lucide-react-native';
+import { AlertTriangle, CalendarCheck2, Check, ChevronDown, ChevronUp } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { ErrorBanner } from '@/components/feedback';
 import {
@@ -18,8 +18,10 @@ import { formatPaise } from '@/core/utils';
 import {
   type AccountLedgersReport,
   type AllocationReport,
+  bucketIncludesInvestments,
   buildClosedCurrentMonthSnapshot,
   buildNextMonthCarryForwardSnapshot,
+  getAllocationBucketCategoryIds,
   type MonthlyBalanceSnapshot,
   type MonthReconciliation,
   type MonthWindow,
@@ -74,8 +76,29 @@ function CloseMonthCarryForwardForm({
   onClose,
 }: CloseMonthCarryForwardSheetProps) {
   const { palette } = useTheme();
+  const netSavingsPaise = allocationReport.currentMonthSavings.netSavingsPaise;
+  const defaultSweepTargetId =
+    netSavingsPaise !== 0 && allocationReport.items.length > 0
+      ? (allocationReport.items.find(
+          (i) =>
+            i.bucket.isActive &&
+            getAllocationBucketCategoryIds(i.bucket).length === 0 &&
+            !bucketIncludesInvestments(i.bucket),
+        )?.bucket.id ?? null)
+      : null;
+
+  const [sweepTargetBucketId, setSweepTargetBucketId] = useState<string | null>(
+    defaultSweepTargetId,
+  );
+  const [sweepDropdownOpen, setSweepDropdownOpen] = useState(false);
   const [confirmedOverwrite, setConfirmedOverwrite] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const selectedSweepBucket = sweepTargetBucketId
+    ? allocationReport.items.find((i) => i.bucket.id === sweepTargetBucketId)?.bucket ?? null
+    : null;
+  const carriedTotalPaise =
+    allocationReport.totalClosingPaise + (selectedSweepBucket ? netSavingsPaise : 0);
 
   const isReclosing = Boolean(existingCurrentSnapshot?.closedAt);
   const hasNextOpenings = Boolean(
@@ -105,6 +128,7 @@ function CloseMonthCarryForwardForm({
       accountLedgers: ledgers,
       allocationReport,
       existingNextSnapshot,
+      savingsSweepTargetBucketId: selectedSweepBucket ? selectedSweepBucket.id : null,
       actorUid: userUid,
       nowIso,
     });
@@ -129,11 +153,11 @@ function CloseMonthCarryForwardForm({
   }
   if (ledgers.missingTransferDirectionCount > 0) {
     warningMessages.push(
-      `${ledgers.missingTransferDirectionCount} ${ledgers.missingTransferDirectionCount === 1 ? 'transfer is' : 'transfers are'} missing an In/Out direction and currently count as ₹ 0.`,
+      `${ledgers.missingTransferDirectionCount} ${ledgers.missingTransferDirectionCount === 1 ? 'transfer is' : 'transfers are'} missing an In/Out direction and currently count as ₹0.`,
     );
   }
   if (reconciliation.status !== 'balanced') {
-    const gapLabel = formatPaise(Math.abs(reconciliation.gapPaise), { round: true, spaced: true });
+    const gapLabel = formatPaise(Math.abs(reconciliation.gapPaise), { round: true });
     warningMessages.push(
       reconciliation.status === 'unallocated'
         ? `Reconciliation has ${gapLabel} unallocated. You can still edit ${currentMonth.shortLabel} after closing.`
@@ -236,6 +260,94 @@ function CloseMonthCarryForwardForm({
         )}
       </Card>
 
+      {netSavingsPaise !== 0 && allocationReport.items.length > 0 ? (
+        <Card className="gap-2 bg-muted/60 px-3 py-2.5">
+          <View className="flex-row items-center justify-between gap-2">
+            <Text variant="caption" className="font-semibold uppercase tracking-wide">
+              {`Sweep ${currentMonth.shortLabel} Savings`}
+            </Text>
+            <AmountText
+              paise={netSavingsPaise}
+              round
+              size="sm"
+              sign="auto"
+              tone={netSavingsPaise > 0 ? 'income' : 'destructive'}
+            />
+          </View>
+          <Text variant="caption">
+            {`Add ${currentMonth.shortLabel}'s auto-calculated Savings into a ${nextMonth.shortLabel} opening balance so ${nextMonth.shortLabel} starts balanced.`}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Select savings sweep bucket"
+            onPress={() => setSweepDropdownOpen((prev) => !prev)}
+            className="min-h-[44px] flex-row items-center justify-between gap-2 rounded-xl border border-input bg-background px-3 py-2 active:opacity-80"
+          >
+            <Text
+              variant="body"
+              numberOfLines={1}
+              className={
+                selectedSweepBucket
+                  ? 'flex-1 text-[14px] font-medium'
+                  : 'flex-1 text-[14px] text-muted-foreground'
+              }
+            >
+              {selectedSweepBucket ? selectedSweepBucket.name : "Don't sweep (leave unallocated)"}
+            </Text>
+            {sweepDropdownOpen ? (
+              <ChevronUp size={16} color={palette.mutedForeground} />
+            ) : (
+              <ChevronDown size={16} color={palette.mutedForeground} />
+            )}
+          </Pressable>
+          {sweepDropdownOpen ? (
+            <View className="overflow-hidden rounded-xl border border-border bg-background">
+              {allocationReport.items.map((item, idx) => (
+                <React.Fragment key={item.bucket.id}>
+                  {idx > 0 ? <Separator /> : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setSweepTargetBucketId(item.bucket.id);
+                      setSweepDropdownOpen(false);
+                    }}
+                    className="min-h-[42px] flex-row items-center justify-between gap-2 px-3 py-2 active:opacity-75"
+                  >
+                    <View className="flex-1 flex-row items-center gap-2">
+                      <CategoryBadge
+                        icon={item.bucket.icon}
+                        colorToken={item.bucket.colorToken}
+                        size="sm"
+                      />
+                      <Text variant="body" numberOfLines={1} className="flex-1 text-[14px]">
+                        {item.bucket.name}
+                      </Text>
+                    </View>
+                    {sweepTargetBucketId === item.bucket.id ? (
+                      <Check size={15} color={palette.primary} />
+                    ) : null}
+                  </Pressable>
+                </React.Fragment>
+              ))}
+              <Separator />
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setSweepTargetBucketId(null);
+                  setSweepDropdownOpen(false);
+                }}
+                className="min-h-[42px] flex-row items-center justify-between gap-2 px-3 py-2 active:opacity-75"
+              >
+                <Text variant="body" numberOfLines={1} className="flex-1 text-[14px] text-muted-foreground">
+                  Don&apos;t sweep (leave unallocated)
+                </Text>
+                {sweepTargetBucketId === null ? <Check size={15} color={palette.primary} /> : null}
+              </Pressable>
+            </View>
+          ) : null}
+        </Card>
+      ) : null}
+
       <Card className="gap-2 bg-muted/60 px-3 py-2.5">
         <Text variant="caption" className="font-semibold uppercase tracking-wide">
           {`Allocations → ${nextMonth.shortLabel} Opening`}
@@ -244,41 +356,52 @@ function CloseMonthCarryForwardForm({
           <Text variant="caption">No virtual allocation buckets configured.</Text>
         ) : (
           <View className="gap-1.5">
-            {allocationReport.items.map((item, idx) => (
-              <React.Fragment key={item.bucket.id}>
-                {idx > 0 ? <Separator /> : null}
-                <View className="flex-row items-center justify-between gap-2 py-0.5">
-                  <View className="flex-1 flex-row items-center gap-2">
-                    <CategoryBadge
-                      icon={item.bucket.icon}
-                      colorToken={item.bucket.colorToken}
+            {allocationReport.items.map((item, idx) => {
+              const isSweepTarget = selectedSweepBucket?.id === item.bucket.id;
+              const carriedPaise = item.closingPaise + (isSweepTarget ? netSavingsPaise : 0);
+              return (
+                <React.Fragment key={item.bucket.id}>
+                  {idx > 0 ? <Separator /> : null}
+                  <View className="flex-row items-center justify-between gap-2 py-0.5">
+                    <View className="flex-1 flex-row items-center gap-2">
+                      <CategoryBadge
+                        icon={item.bucket.icon}
+                        colorToken={item.bucket.colorToken}
+                        size="sm"
+                      />
+                      <View className="flex-1">
+                        <Text variant="body" numberOfLines={1} className="text-[14px]">
+                          {item.bucket.name}
+                        </Text>
+                        {isSweepTarget ? (
+                          <Text variant="caption" tabular className="text-[11px] leading-4">
+                            {`Includes ${netSavingsPaise > 0 ? '+' : '−'}${formatPaise(Math.abs(netSavingsPaise), { round: true })} ${currentMonth.shortLabel} savings`}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+                    <AmountText
+                      paise={carriedPaise}
+                      round
                       size="sm"
+                      sign="auto"
+                      tone={carriedPaise < 0 ? 'destructive' : 'default'}
                     />
-                    <Text variant="body" numberOfLines={1} className="flex-1 text-[14px]">
-                      {item.bucket.name}
-                    </Text>
                   </View>
-                  <AmountText
-                    paise={item.closingPaise}
-                    round
-                    size="sm"
-                    sign="auto"
-                    tone={item.closingPaise < 0 ? 'destructive' : 'default'}
-                  />
-                </View>
-              </React.Fragment>
-            ))}
+                </React.Fragment>
+              );
+            })}
             <Separator />
             <View className="flex-row items-center justify-between pt-0.5">
               <Text variant="caption" className="font-semibold text-foreground">
                 Total Allocations
               </Text>
               <AmountText
-                paise={allocationReport.totalClosingPaise}
+                paise={carriedTotalPaise}
                 round
                 size="sm"
                 sign="auto"
-                tone={allocationReport.totalClosingPaise < 0 ? 'destructive' : 'default'}
+                tone={carriedTotalPaise < 0 ? 'destructive' : 'default'}
               />
             </View>
           </View>

@@ -23,11 +23,17 @@ import { useTheme } from '@/core/theme';
 import { formatDisplayDateTime } from '@/core/utils';
 
 import {
+  bucketIncludesInvestments,
   buildMonthWindow,
+  computeAccountLedgers,
+  computeAllocationReport,
   computeLatestByPaymentSource,
   computeMonthlySummary,
+  computeMonthReconciliation,
+  computePendingReceivablesAsOfPaise,
   computePendingReceivablesPaise,
   computeSafeToSpendPerDayPaise,
+  getAllocationBucketCategoryIds,
   getTransactionAdvanceDirection,
   getTransactionInvestmentDirection,
   getTransactionTransferDirection,
@@ -35,10 +41,12 @@ import {
   resolveTransactionAmountSign,
 } from '../domain';
 import {
+  useAllocationBuckets,
   useBudgetConfig,
   useExpenseCategories,
   useExpenseSpace,
   useExpensesRange,
+  useMonthlySnapshot,
   usePaymentSources,
   useSmsReviewQueue,
 } from '../hooks';
@@ -64,6 +72,8 @@ export function ExpenseHomeScreen() {
 
   const expensesQuery = useExpensesRange(selectedMonth.startDate, selectedMonth.endDate);
   const allExpensesQuery = useExpensesRange();
+  const snapshotQuery = useMonthlySnapshot(selectedMonth.monthKey);
+  const bucketsQuery = useAllocationBuckets();
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const budgetsQuery = useBudgetConfig();
@@ -97,6 +107,65 @@ export function ExpenseHomeScreen() {
   const pendingReceivablesPaise = useMemo(
     () => computePendingReceivablesPaise(allExpensesQuery.data ?? []),
     [allExpensesQuery.data],
+  );
+
+  const ledgers = useMemo(
+    () =>
+      computeAccountLedgers({
+        paymentSources,
+        transactions: expensesQuery.data ?? [],
+        snapshot: snapshotQuery.data ?? null,
+      }),
+    [expensesQuery.data, paymentSources, snapshotQuery.data],
+  );
+
+  const pendingReceivablesAsOfMonthEndPaise = useMemo(
+    () => computePendingReceivablesAsOfPaise(allExpensesQuery.data ?? [], selectedMonth.endDate),
+    [allExpensesQuery.data, selectedMonth.endDate],
+  );
+
+  const allocationReport = useMemo(
+    () =>
+      computeAllocationReport({
+        buckets: bucketsQuery.data ?? [],
+        transactions: expensesQuery.data ?? [],
+        budgetConfig: budgetsQuery.data ?? null,
+        snapshot: snapshotQuery.data ?? null,
+        categories,
+      }),
+    [bucketsQuery.data, budgetsQuery.data, categories, expensesQuery.data, snapshotQuery.data],
+  );
+
+  const { investmentAllocationsPaise, expenseAndBufferAllocationsPaise } = useMemo(() => {
+    let invPaise = 0;
+    let otherPaise = 0;
+    for (const item of allocationReport.items) {
+      if (
+        bucketIncludesInvestments(item.bucket) &&
+        getAllocationBucketCategoryIds(item.bucket).length === 0
+      ) {
+        invPaise += item.closingPaise;
+      } else {
+        otherPaise += item.closingPaise;
+      }
+    }
+    return { investmentAllocationsPaise: invPaise, expenseAndBufferAllocationsPaise: otherPaise };
+  }, [allocationReport.items]);
+
+  const reconciliation = useMemo(
+    () =>
+      computeMonthReconciliation({
+        bankAndCashClosingPaise: ledgers.totalBankAndCashClosingPaise,
+        creditCardsSignedClosingPaise: ledgers.totalCreditCardClosingPaise,
+        pendingReceivablesPaise: pendingReceivablesAsOfMonthEndPaise,
+        totalAllocationsClosingPaise: allocationReport.totalWithSavingsClosingPaise,
+      }),
+    [
+      allocationReport.totalWithSavingsClosingPaise,
+      ledgers.totalBankAndCashClosingPaise,
+      ledgers.totalCreditCardClosingPaise,
+      pendingReceivablesAsOfMonthEndPaise,
+    ],
   );
 
   const recentTransactions = useMemo(
@@ -155,10 +224,17 @@ export function ExpenseHomeScreen() {
         contentContainerClassName="gap-3 px-4 pb-24 pt-3"
         refreshControl={
           <RefreshControl
-            refreshing={expensesQuery.isRefetching || smsQueue.isRefetching}
+            refreshing={
+              expensesQuery.isRefetching ||
+              snapshotQuery.isRefetching ||
+              bucketsQuery.isRefetching ||
+              smsQueue.isRefetching
+            }
             onRefresh={() => {
               void expensesQuery.refetch();
               void allExpensesQuery.refetch();
+              void snapshotQuery.refetch();
+              void bucketsQuery.refetch();
               void budgetsQuery.refetch();
               void smsQueue.refetch();
               void refreshAccess();
@@ -243,9 +319,37 @@ export function ExpenseHomeScreen() {
               selectedMonthLabel={selectedMonth.fullLabel}
               pendingReceivablesPaise={pendingReceivablesPaise}
               safeToSpendPerDayPaise={safeToSpendPerDayPaise}
+              reconciliation={reconciliation}
+              investmentAllocationsPaise={investmentAllocationsPaise}
+              expenseAndBufferAllocationsPaise={expenseAndBufferAllocationsPaise}
+              currentMonthSavingsPaise={allocationReport.currentMonthSavings.netSavingsPaise}
               canWrite={canWrite}
               onPressBudget={() => router.push('/expenses/budgets')}
               onPressReceivables={() => router.push('/expenses/receivables')}
+              onPressNetPosition={() =>
+                router.navigate({
+                  pathname: '/(tabs)/insights',
+                  params: { tab: 'allocations', ts: String(Date.now()) },
+                })
+              }
+              onPressAccounts={() =>
+                router.navigate({
+                  pathname: '/(tabs)/insights',
+                  params: { tab: 'accounts', ts: String(Date.now()) },
+                })
+              }
+              onPressCategory={(categoryId) =>
+                router.navigate({
+                  pathname: '/(tabs)/insights',
+                  params: { tab: 'categories', categoryId, ts: String(Date.now()) },
+                })
+              }
+              onPressInvestments={() =>
+                router.navigate({
+                  pathname: '/(tabs)/insights',
+                  params: { tab: 'categories', categoryId: 'investments', ts: String(Date.now()) },
+                })
+              }
             />
 
             <SectionCard

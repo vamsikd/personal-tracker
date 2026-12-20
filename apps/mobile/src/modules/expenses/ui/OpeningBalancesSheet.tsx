@@ -295,8 +295,8 @@ function OpeningBalancesForm({
                           className={isCredit ? 'text-success' : 'text-destructive'}
                         >
                           {isCredit
-                            ? `Stored as +${formatPaise(previewPaise, { round: true, spaced: true })} credit balance`
-                            : `Stored as −${formatPaise(previewPaise, { round: true, spaced: true })} due`}
+                            ? `Stored as +${formatPaise(previewPaise, { round: true })} credit balance`
+                            : `Stored as −${formatPaise(previewPaise, { round: true })} due`}
                         </Text>
                       ) : (
                         <Text variant="caption">Enable if card starts with a positive credit</Text>
