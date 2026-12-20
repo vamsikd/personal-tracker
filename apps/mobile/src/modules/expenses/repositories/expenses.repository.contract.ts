@@ -1,6 +1,7 @@
 import { RepositoryError } from '@/core/domain';
 
 import {
+  type AllocationBucket,
   type BudgetConfig,
   buildTransaction,
   type BuildTransactionInput,
@@ -8,6 +9,7 @@ import {
   type Expense,
   type ExpenseCategory,
   type MerchantAlias,
+  type MonthlyBalanceSnapshot,
   type PaymentSource,
   type SmsDraft,
 } from '../domain';
@@ -571,6 +573,186 @@ export function runExpensesRepositoryContractTests(
         writtenOffByUid: ownerUid,
         status: 'settled',
       });
+    });
+
+    it('persists creditLimitPaise, manages allocation buckets, and handles monthly snapshots & atomic carry-forward (BOW-14)', async () => {
+      const creditCard: PaymentSource = {
+        id: 'card_limit_1',
+        friendlyName: 'Example Credit Card',
+        institutionName: 'HDFC Bank',
+        sourceType: 'credit_card',
+        lastFourDigits: '4521',
+        creditLimitPaise: 20_000_000,
+        isActive: true,
+        createdByUid: ownerUid,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      };
+      await repo.upsertPaymentSource(ownerUid, creditCard);
+      const savedCard = (await repo.listPaymentSources(ownerUid)).find((s) => s.id === 'card_limit_1');
+      expect(savedCard?.creditLimitPaise).toBe(20_000_000);
+
+      const invalidCard: PaymentSource = {
+        ...creditCard,
+        id: 'bank_bad_limit',
+        sourceType: 'bank_account',
+      };
+      await expect(repo.upsertPaymentSource(ownerUid, invalidCard)).rejects.toMatchObject({
+        name: 'RepositoryError',
+        kind: 'validation',
+      } satisfies Partial<RepositoryError>);
+
+      const bucketB: AllocationBucket = {
+        id: 'bucket_buffer',
+        name: 'Buffer Savings',
+        kind: 'standalone',
+        linkedCategoryId: null,
+        defaultMonthlyAllocationPaise: 500_000,
+        icon: 'wallet',
+        colorToken: 'blue',
+        isActive: true,
+        sortOrder: 2,
+        createdByUid: ownerUid,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      };
+      const bucketA: AllocationBucket = {
+        id: 'bucket_groceries',
+        name: 'Groceries Fund',
+        kind: 'category',
+        linkedCategoryId: 'cat_groceries',
+        defaultMonthlyAllocationPaise: 1_500_000,
+        icon: 'shopping-cart',
+        colorToken: 'emerald',
+        isActive: true,
+        sortOrder: 1,
+        createdByUid: ownerUid,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      };
+      const bucketDeleted: AllocationBucket = {
+        ...bucketB,
+        id: 'bucket_deleted',
+        name: 'Old Bucket',
+        deletedAt: LATER,
+      };
+
+      await repo.upsertAllocationBucket(ownerUid, bucketB);
+      await repo.upsertAllocationBucket(ownerUid, bucketA);
+      await repo.upsertAllocationBucket(ownerUid, bucketDeleted);
+      expect((await repo.listAllocationBuckets(ownerUid)).map((b) => b.id)).toEqual([
+        'bucket_groceries',
+        'bucket_buffer',
+      ]);
+
+      await expect(
+        repo.upsertAllocationBucket(ownerUid, {
+          ...bucketA,
+          id: 'bucket_bad',
+          linkedCategoryId: null,
+        }),
+      ).rejects.toMatchObject({ kind: 'validation' });
+
+      expect(await repo.getMonthlySnapshot(ownerUid, '2026-12')).toBeNull();
+      await expect(repo.getMonthlySnapshot(ownerUid, '2026-13')).rejects.toMatchObject({
+        kind: 'validation',
+      });
+
+      const novSnapshot: MonthlyBalanceSnapshot = {
+        id: '2026-11',
+        monthKey: '2026-11',
+        accountOpeningsPaise: { bank_1: 4_000_000 },
+        allocationOpeningsPaise: { bucket_buffer: 1_000_000 },
+        allocationContributionOverridesPaise: {},
+        allocationAdjustmentsPaise: {},
+        closedAt: null,
+        closedByUid: null,
+        createdByUid: ownerUid,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      };
+      const decSnapshot: MonthlyBalanceSnapshot = {
+        id: '2026-12',
+        monthKey: '2026-12',
+        accountOpeningsPaise: { bank_1: 5_000_000, card_limit_1: -500_000 },
+        allocationOpeningsPaise: { bucket_groceries: 200_000, bucket_buffer: 1_500_000 },
+        allocationContributionOverridesPaise: { bucket_groceries: 1_000_000 },
+        allocationAdjustmentsPaise: { bucket_buffer: -50_000 },
+        closedAt: null,
+        closedByUid: null,
+        createdByUid: ownerUid,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      };
+
+      await repo.saveMonthlySnapshot(ownerUid, novSnapshot);
+      await repo.saveMonthlySnapshot(ownerUid, decSnapshot);
+      expect(await repo.getMonthlySnapshot(ownerUid, '2026-12')).toEqual(decSnapshot);
+      expect((await repo.listMonthlySnapshots(ownerUid)).map((s) => s.monthKey)).toEqual([
+        '2026-12',
+        '2026-11',
+      ]);
+
+      // Reject closeMonthAndCarryForward without closedAt/closedByUid
+      const janSnapshot: MonthlyBalanceSnapshot = {
+        id: '2027-01',
+        monthKey: '2027-01',
+        accountOpeningsPaise: { bank_1: 6_200_000, card_limit_1: -200_000 },
+        allocationOpeningsPaise: { bucket_groceries: 400_000, bucket_buffer: 1_950_000 },
+        allocationContributionOverridesPaise: {},
+        allocationAdjustmentsPaise: {},
+        closedAt: null,
+        closedByUid: null,
+        createdByUid: ownerUid,
+        createdAt: LATER,
+        updatedAt: LATER,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      };
+      await expect(
+        repo.closeMonthAndCarryForward(ownerUid, decSnapshot, janSnapshot),
+      ).rejects.toMatchObject({ kind: 'validation' });
+
+      // Reject non-consecutive next month and ensure current month stays unclosed
+      const closedDec: MonthlyBalanceSnapshot = {
+        ...decSnapshot,
+        closedAt: LATER,
+        closedByUid: ownerUid,
+        updatedAt: LATER,
+      };
+      const febSnapshot: MonthlyBalanceSnapshot = {
+        ...janSnapshot,
+        id: '2027-02',
+        monthKey: '2027-02',
+      };
+      await expect(
+        repo.closeMonthAndCarryForward(ownerUid, closedDec, febSnapshot),
+      ).rejects.toMatchObject({ kind: 'validation' });
+      expect((await repo.getMonthlySnapshot(ownerUid, '2026-12'))?.closedAt).toBeNull();
+      expect(await repo.getMonthlySnapshot(ownerUid, '2027-02')).toBeNull();
+
+      // Valid atomic carry-forward (including Dec -> Jan year rollover)
+      const carried = await repo.closeMonthAndCarryForward(ownerUid, closedDec, janSnapshot);
+      expect(carried.current).toEqual(closedDec);
+      expect(carried.next).toEqual(janSnapshot);
+      expect((await repo.getMonthlySnapshot(ownerUid, '2026-12'))?.closedAt).toBe(LATER);
+      expect(await repo.getMonthlySnapshot(ownerUid, '2027-01')).toEqual(janSnapshot);
+
+      if (otherOwnerUid) {
+        expect(await repo.listAllocationBuckets(otherOwnerUid)).toEqual([]);
+        expect(await repo.listMonthlySnapshots(otherOwnerUid)).toEqual([]);
+        expect(await repo.getMonthlySnapshot(otherOwnerUid, '2026-12')).toBeNull();
+      }
     });
   });
 }

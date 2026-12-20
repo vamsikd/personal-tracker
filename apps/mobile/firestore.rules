@@ -531,7 +531,87 @@ service cloud.firestore {
             && request.resource.data.smsMatchPatterns.size() <= 10
           )
         )
+        && (
+          !('creditLimitPaise' in request.resource.data)
+          || request.resource.data.creditLimitPaise == null
+          || (
+            request.resource.data.sourceType == 'credit_card'
+            && request.resource.data.creditLimitPaise is int
+            && request.resource.data.creditLimitPaise > 0
+          )
+        )
         && request.resource.data.isActive is bool;
+    }
+
+    function validAllocationBucketFields() {
+      return request.resource.data.name is string
+        && request.resource.data.name.size() >= 1
+        && request.resource.data.name.size() <= 40
+        && request.resource.data.kind in ['category', 'investment', 'standalone']
+        && (
+          (
+            request.resource.data.kind == 'category'
+            && request.resource.data.linkedCategoryId is string
+            && request.resource.data.linkedCategoryId.size() >= 1
+            && request.resource.data.linkedCategoryId.size() <= 64
+          )
+          || (
+            request.resource.data.kind in ['investment', 'standalone']
+            && request.resource.data.linkedCategoryId == null
+          )
+        )
+        && (
+          request.resource.data.defaultMonthlyAllocationPaise == null
+          || (
+            request.resource.data.defaultMonthlyAllocationPaise is int
+            && request.resource.data.defaultMonthlyAllocationPaise >= 0
+          )
+        )
+        && request.resource.data.icon is string
+        && request.resource.data.icon.size() >= 1
+        && request.resource.data.icon.size() <= 40
+        && request.resource.data.colorToken is string
+        && request.resource.data.colorToken.size() >= 1
+        && request.resource.data.colorToken.size() <= 24
+        && request.resource.data.isActive is bool
+        && request.resource.data.sortOrder is int
+        && request.resource.data.sortOrder >= 0;
+    }
+
+    function validMonthlySnapshotCloseAudit(isUpdate) {
+      return (
+        request.resource.data.closedAt == null
+        && request.resource.data.closedByUid == null
+      ) || (
+        request.resource.data.closedAt is string
+        && request.resource.data.closedAt.size() >= 10
+        && request.resource.data.closedAt.size() <= 40
+        && request.resource.data.closedByUid is string
+        && request.resource.data.closedByUid.size() >= 1
+        && request.resource.data.closedByUid.size() <= 128
+        && (
+          request.resource.data.closedByUid == request.auth.uid
+          || (
+            isUpdate
+            && resource.data.closedAt == request.resource.data.closedAt
+            && resource.data.closedByUid == request.resource.data.closedByUid
+          )
+        )
+      );
+    }
+
+    function validMonthlySnapshotFields(monthKey, isUpdate) {
+      return monthKey.matches('^\\d{4}-(0[1-9]|1[0-2])$')
+        && request.resource.data.monthKey == monthKey
+        && request.resource.data.accountOpeningsPaise is map
+        && request.resource.data.accountOpeningsPaise.size() <= 200
+        && request.resource.data.allocationOpeningsPaise is map
+        && request.resource.data.allocationOpeningsPaise.size() <= 200
+        && request.resource.data.allocationContributionOverridesPaise is map
+        && request.resource.data.allocationContributionOverridesPaise.size() <= 200
+        && request.resource.data.allocationAdjustmentsPaise is map
+        && request.resource.data.allocationAdjustmentsPaise.size() <= 200
+        && validMonthlySnapshotCloseAudit(isUpdate);
     }
 
     function validMerchantAliasFields(docId) {
@@ -876,6 +956,28 @@ service cloud.firestore {
         allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
           && validBaseEntityUpdate()
           && validExpenseConfigFields(docId);
+        allow delete: if isTenantOwner(targetOwnerUid);
+      }
+
+      match /allocationBuckets/{docId} {
+        allow read: if hasModuleRead(targetOwnerUid, 'expenses');
+        allow create: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityCreate(docId)
+          && validAllocationBucketFields();
+        allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityUpdate()
+          && validAllocationBucketFields();
+        allow delete: if isTenantOwner(targetOwnerUid);
+      }
+
+      match /monthlySnapshots/{monthKey} {
+        allow read: if hasModuleRead(targetOwnerUid, 'expenses');
+        allow create: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityCreate(monthKey)
+          && validMonthlySnapshotFields(monthKey, false);
+        allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityUpdate()
+          && validMonthlySnapshotFields(monthKey, true);
         allow delete: if isTenantOwner(targetOwnerUid);
       }
 

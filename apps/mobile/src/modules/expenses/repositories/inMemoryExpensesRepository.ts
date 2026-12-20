@@ -1,6 +1,8 @@
 import { RepositoryError } from '@/core/domain';
 
 import {
+  type AllocationBucket,
+  allocationBucketSchema,
   applyReceivableWriteOff,
   type BudgetConfig,
   budgetConfigSchema,
@@ -11,9 +13,13 @@ import {
   expenseCategorySchema,
   expenseSchema,
   getLinkedTransactionId,
+  getNextMonthKey,
   isReceivableParentTransaction,
   type MerchantAlias,
   merchantAliasSchema,
+  MONTH_KEY_REGEX,
+  type MonthlyBalanceSnapshot,
+  monthlyBalanceSnapshotSchema,
   type PaymentSource,
   paymentSourceSchema,
   recomputeParentReceivable,
@@ -31,6 +37,18 @@ interface SpaceStore {
   paymentSources: Map<string, PaymentSource>;
   aliases: Map<string, MerchantAlias>;
   budgets: BudgetConfig | null;
+  allocationBuckets: Map<string, AllocationBucket>;
+  monthlySnapshots: Map<string, MonthlyBalanceSnapshot>;
+}
+
+function cloneSnapshot(snapshot: MonthlyBalanceSnapshot): MonthlyBalanceSnapshot {
+  return {
+    ...snapshot,
+    accountOpeningsPaise: { ...snapshot.accountOpeningsPaise },
+    allocationOpeningsPaise: { ...snapshot.allocationOpeningsPaise },
+    allocationContributionOverridesPaise: { ...snapshot.allocationContributionOverridesPaise },
+    allocationAdjustmentsPaise: { ...snapshot.allocationAdjustmentsPaise },
+  };
 }
 
 function validateOrThrow<T>(
@@ -62,6 +80,8 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
         paymentSources: new Map(),
         aliases: new Map(),
         budgets: null,
+        allocationBuckets: new Map(),
+        monthlySnapshots: new Map(),
       };
       spaces.set(uid, store);
     }
@@ -415,6 +435,82 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
         categoryLimits: { ...valid.categoryLimits },
       };
       return { ...valid, categoryLimits: { ...valid.categoryLimits } };
+    },
+
+    async listAllocationBuckets(spaceOwnerUid: string): Promise<AllocationBucket[]> {
+      return Array.from(getSpace(spaceOwnerUid).allocationBuckets.values())
+        .filter((item) => item.deletedAt === null)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+        .map((item) => ({ ...item }));
+    },
+
+    async upsertAllocationBucket(
+      spaceOwnerUid: string,
+      bucket: AllocationBucket,
+    ): Promise<AllocationBucket> {
+      const valid = validateOrThrow(allocationBucketSchema, bucket, 'allocation bucket');
+      getSpace(spaceOwnerUid).allocationBuckets.set(valid.id, { ...valid });
+      return { ...valid };
+    },
+
+    async getMonthlySnapshot(
+      spaceOwnerUid: string,
+      monthKey: string,
+    ): Promise<MonthlyBalanceSnapshot | null> {
+      if (!MONTH_KEY_REGEX.test(monthKey)) {
+        throw new RepositoryError('validation', 'Month key must be YYYY-MM.');
+      }
+      const found = getSpace(spaceOwnerUid).monthlySnapshots.get(monthKey);
+      return found && found.deletedAt === null ? cloneSnapshot(found) : null;
+    },
+
+    async listMonthlySnapshots(spaceOwnerUid: string): Promise<MonthlyBalanceSnapshot[]> {
+      return Array.from(getSpace(spaceOwnerUid).monthlySnapshots.values())
+        .filter((item) => item.deletedAt === null)
+        .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+        .map(cloneSnapshot);
+    },
+
+    async saveMonthlySnapshot(
+      spaceOwnerUid: string,
+      snapshot: MonthlyBalanceSnapshot,
+    ): Promise<MonthlyBalanceSnapshot> {
+      const valid = validateOrThrow(monthlyBalanceSnapshotSchema, snapshot, 'monthly snapshot');
+      getSpace(spaceOwnerUid).monthlySnapshots.set(valid.monthKey, cloneSnapshot(valid));
+      return cloneSnapshot(valid);
+    },
+
+    async closeMonthAndCarryForward(
+      spaceOwnerUid: string,
+      currentMonthSnapshot: MonthlyBalanceSnapshot,
+      nextMonthSnapshot: MonthlyBalanceSnapshot,
+    ): Promise<{ current: MonthlyBalanceSnapshot; next: MonthlyBalanceSnapshot }> {
+      const current = validateOrThrow(
+        monthlyBalanceSnapshotSchema,
+        currentMonthSnapshot,
+        'current month snapshot',
+      );
+      const next = validateOrThrow(
+        monthlyBalanceSnapshotSchema,
+        nextMonthSnapshot,
+        'next month snapshot',
+      );
+      if (current.closedAt === null || current.closedByUid === null) {
+        throw new RepositoryError(
+          'validation',
+          'Current month snapshot must include closedAt and closedByUid.',
+        );
+      }
+      if (next.monthKey !== getNextMonthKey(current.monthKey)) {
+        throw new RepositoryError(
+          'validation',
+          'Next month snapshot must immediately follow current month.',
+        );
+      }
+      const store = getSpace(spaceOwnerUid);
+      store.monthlySnapshots.set(current.monthKey, cloneSnapshot(current));
+      store.monthlySnapshots.set(next.monthKey, cloneSnapshot(next));
+      return { current: cloneSnapshot(current), next: cloneSnapshot(next) };
     },
   };
 }
