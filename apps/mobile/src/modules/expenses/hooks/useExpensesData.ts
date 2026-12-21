@@ -13,6 +13,7 @@ import { formatPaise } from '@/core/utils';
 
 import {
   type AllocationBucket,
+  type AllocationEntry,
   type BudgetConfig,
   buildMonthWindow,
   computeMonthlySummary,
@@ -138,6 +139,17 @@ export function useAllocationBuckets() {
   return useQuery({
     queryKey: expenseQueryKeys.allocationBuckets(spaceOwnerUid),
     queryFn: () => repositories.expenses.listAllocationBuckets(spaceOwnerUid),
+    enabled: canRead,
+    networkMode: 'offlineFirst',
+  });
+}
+
+export function useAllocationEntries() {
+  const { spaceOwnerUid, canRead } = useExpenseSpace();
+
+  return useQuery({
+    queryKey: expenseQueryKeys.allocationEntries(spaceOwnerUid),
+    queryFn: () => repositories.expenses.listAllocationEntries(spaceOwnerUid),
     enabled: canRead,
     networkMode: 'offlineFirst',
   });
@@ -528,9 +540,211 @@ export function useSaveMonthlySnapshot() {
   });
 }
 
+function sortAllocationEntriesDesc(items: AllocationEntry[]): AllocationEntry[] {
+  return [...items].sort((a, b) => {
+    const byDate = b.entryDate.localeCompare(a.entryDate);
+    if (byDate !== 0) {
+      return byDate;
+    }
+    const byCreated = b.createdAt.localeCompare(a.createdAt);
+    if (byCreated !== 0) {
+      return byCreated;
+    }
+    return b.id.localeCompare(a.id);
+  });
+}
+
+function upsertSortedAllocationEntries(
+  prev: AllocationEntry[] | undefined,
+  items: readonly AllocationEntry[],
+): AllocationEntry[] {
+  const byId = new Map((prev ?? []).map((entry) => [entry.id, entry]));
+  for (const item of items) {
+    if (item.deletedAt !== null) {
+      byId.delete(item.id);
+    } else {
+      byId.set(item.id, item);
+    }
+  }
+  return sortAllocationEntriesDesc(Array.from(byId.values()));
+}
+
+function removeAllocationEntryIds(
+  prev: AllocationEntry[] | undefined,
+  ids: readonly string[],
+): AllocationEntry[] {
+  if (!prev || ids.length === 0) {
+    return prev ?? [];
+  }
+  const removeSet = new Set(ids);
+  return prev.filter((entry) => !removeSet.has(entry.id));
+}
+
+export interface SaveAllocationTransferInput {
+  outEntry: AllocationEntry;
+  inEntry: AllocationEntry;
+}
+
+export interface RemoveAllocationTransferInput {
+  outId: string;
+  inId: string;
+  updatedAt?: string;
+}
+
+export function useSaveAllocationTransfer() {
+  const queryClient = useQueryClient();
+  const { spaceOwnerUid } = useExpenseSpace();
+
+  return useMutation({
+    mutationFn: ({ outEntry, inEntry }: SaveAllocationTransferInput) =>
+      repositories.expenses.saveAllocationTransferPair(spaceOwnerUid, outEntry, inEntry),
+    networkMode: 'offlineFirst',
+    onMutate: async ({ outEntry, inEntry }) => {
+      const key = expenseQueryKeys.allocationEntries(spaceOwnerUid);
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<AllocationEntry[]>(key);
+      queryClient.setQueryData<AllocationEntry[]>(key, (prev) =>
+        upsertSortedAllocationEntries(prev, [outEntry, inEntry]),
+      );
+      return { previous };
+    },
+    onError: (_error, _input, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(
+          expenseQueryKeys.allocationEntries(spaceOwnerUid),
+          context.previous,
+        );
+      }
+    },
+    onSuccess: ({ out, in: inLeg }) => {
+      queryClient.setQueryData<AllocationEntry[]>(
+        expenseQueryKeys.allocationEntries(spaceOwnerUid),
+        (prev) => upsertSortedAllocationEntries(prev, [out, inLeg]),
+      );
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: expenseQueryKeys.allocationEntries(spaceOwnerUid),
+      });
+    },
+  });
+}
+
+export function useRemoveAllocationTransfer() {
+  const queryClient = useQueryClient();
+  const { spaceOwnerUid } = useExpenseSpace();
+
+  return useMutation({
+    mutationFn: ({ outId, inId, updatedAt }: RemoveAllocationTransferInput) =>
+      repositories.expenses.removeAllocationTransferPair(
+        spaceOwnerUid,
+        outId,
+        inId,
+        updatedAt ?? new Date().toISOString(),
+      ),
+    networkMode: 'offlineFirst',
+    onMutate: async ({ outId, inId }) => {
+      const key = expenseQueryKeys.allocationEntries(spaceOwnerUid);
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<AllocationEntry[]>(key);
+      queryClient.setQueryData<AllocationEntry[]>(key, (prev) =>
+        removeAllocationEntryIds(prev, [outId, inId]),
+      );
+      return { previous };
+    },
+    onError: (_error, _input, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(
+          expenseQueryKeys.allocationEntries(spaceOwnerUid),
+          context.previous,
+        );
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: expenseQueryKeys.allocationEntries(spaceOwnerUid),
+      });
+    },
+  });
+}
+
+export function useUpsertAllocationEntry() {
+  const queryClient = useQueryClient();
+  const { spaceOwnerUid } = useExpenseSpace();
+
+  return useMutation({
+    mutationFn: (entry: AllocationEntry) =>
+      repositories.expenses.upsertAllocationEntry(spaceOwnerUid, entry),
+    networkMode: 'offlineFirst',
+    onMutate: async (entry) => {
+      const key = expenseQueryKeys.allocationEntries(spaceOwnerUid);
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<AllocationEntry[]>(key);
+      queryClient.setQueryData<AllocationEntry[]>(key, (prev) =>
+        upsertSortedAllocationEntries(prev, [entry]),
+      );
+      return { previous };
+    },
+    onError: (_error, _entry, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(
+          expenseQueryKeys.allocationEntries(spaceOwnerUid),
+          context.previous,
+        );
+      }
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData<AllocationEntry[]>(
+        expenseQueryKeys.allocationEntries(spaceOwnerUid),
+        (prev) => upsertSortedAllocationEntries(prev, [saved]),
+      );
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: expenseQueryKeys.allocationEntries(spaceOwnerUid),
+      });
+    },
+  });
+}
+
+export function useRemoveAllocationEntry() {
+  const queryClient = useQueryClient();
+  const { spaceOwnerUid } = useExpenseSpace();
+
+  return useMutation({
+    mutationFn: (id: string) =>
+      repositories.expenses.removeAllocationEntry(spaceOwnerUid, id, new Date().toISOString()),
+    networkMode: 'offlineFirst',
+    onMutate: async (id) => {
+      const key = expenseQueryKeys.allocationEntries(spaceOwnerUid);
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<AllocationEntry[]>(key);
+      queryClient.setQueryData<AllocationEntry[]>(key, (prev) =>
+        removeAllocationEntryIds(prev, [id]),
+      );
+      return { previous };
+    },
+    onError: (_error, _id, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(
+          expenseQueryKeys.allocationEntries(spaceOwnerUid),
+          context.previous,
+        );
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: expenseQueryKeys.allocationEntries(spaceOwnerUid),
+      });
+    },
+  });
+}
+
 export interface CloseMonthCarryForwardInput {
   currentMonthSnapshot: MonthlyBalanceSnapshot;
   nextMonthSnapshot: MonthlyBalanceSnapshot;
+  upsertEntries?: readonly AllocationEntry[];
+  obsoleteEntryIds?: readonly string[];
 }
 
 export function useCloseMonthCarryForward() {
@@ -538,37 +752,58 @@ export function useCloseMonthCarryForward() {
   const { spaceOwnerUid } = useExpenseSpace();
 
   return useMutation({
-    mutationFn: ({ currentMonthSnapshot, nextMonthSnapshot }: CloseMonthCarryForwardInput) =>
+    mutationFn: ({
+      currentMonthSnapshot,
+      nextMonthSnapshot,
+      upsertEntries,
+      obsoleteEntryIds,
+    }: CloseMonthCarryForwardInput) =>
       repositories.expenses.closeMonthAndCarryForward(
         spaceOwnerUid,
         currentMonthSnapshot,
         nextMonthSnapshot,
+        upsertEntries || obsoleteEntryIds ? { upsertEntries, obsoleteEntryIds } : undefined,
       ),
     networkMode: 'offlineFirst',
-    onMutate: async ({ currentMonthSnapshot, nextMonthSnapshot }) => {
+    onMutate: async ({
+      currentMonthSnapshot,
+      nextMonthSnapshot,
+      upsertEntries,
+      obsoleteEntryIds,
+    }) => {
       const listKey = expenseQueryKeys.monthlySnapshots(spaceOwnerUid);
       const currentKey = expenseQueryKeys.monthlySnapshot(
         spaceOwnerUid,
         currentMonthSnapshot.monthKey,
       );
       const nextKey = expenseQueryKeys.monthlySnapshot(spaceOwnerUid, nextMonthSnapshot.monthKey);
+      const entriesKey = expenseQueryKeys.allocationEntries(spaceOwnerUid);
       await Promise.all([
         queryClient.cancelQueries({ queryKey: listKey }),
         queryClient.cancelQueries({ queryKey: currentKey }),
         queryClient.cancelQueries({ queryKey: nextKey }),
+        queryClient.cancelQueries({ queryKey: entriesKey }),
       ]);
       const previousList = queryClient.getQueryData<MonthlyBalanceSnapshot[]>(listKey);
       const previousCurrent = queryClient.getQueryData<MonthlyBalanceSnapshot | null>(currentKey);
       const previousNext = queryClient.getQueryData<MonthlyBalanceSnapshot | null>(nextKey);
+      const previousEntries = queryClient.getQueryData<AllocationEntry[]>(entriesKey);
       queryClient.setQueryData<MonthlyBalanceSnapshot | null>(currentKey, currentMonthSnapshot);
       queryClient.setQueryData<MonthlyBalanceSnapshot | null>(nextKey, nextMonthSnapshot);
       queryClient.setQueryData<MonthlyBalanceSnapshot[]>(listKey, (prev) =>
         upsertSortedMonthlySnapshots(prev, [currentMonthSnapshot, nextMonthSnapshot]),
       );
+      if (upsertEntries?.length || obsoleteEntryIds?.length) {
+        queryClient.setQueryData<AllocationEntry[]>(entriesKey, (prev) => {
+          const withoutObsolete = removeAllocationEntryIds(prev, obsoleteEntryIds ?? []);
+          return upsertSortedAllocationEntries(withoutObsolete, upsertEntries ?? []);
+        });
+      }
       return {
         previousList,
         previousCurrent,
         previousNext,
+        previousEntries,
         currentMonthKey: currentMonthSnapshot.monthKey,
         nextMonthKey: nextMonthSnapshot.monthKey,
       };
@@ -589,6 +824,12 @@ export function useCloseMonthCarryForward() {
         queryClient.setQueryData(
           expenseQueryKeys.monthlySnapshots(spaceOwnerUid),
           context.previousList,
+        );
+      }
+      if (context.previousEntries !== undefined) {
+        queryClient.setQueryData(
+          expenseQueryKeys.allocationEntries(spaceOwnerUid),
+          context.previousEntries,
         );
       }
     },
@@ -615,6 +856,9 @@ export function useCloseMonthCarryForward() {
       });
       void queryClient.invalidateQueries({
         queryKey: expenseQueryKeys.monthlySnapshots(spaceOwnerUid),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: expenseQueryKeys.allocationEntries(spaceOwnerUid),
       });
     },
   });

@@ -1,8 +1,15 @@
 import {
   allocationBucketSchema,
+  allocationEntrySchema,
   bucketIncludesInvestments,
+  buildClosingSweepGroupId,
+  buildClosingSweepInEntryId,
+  buildClosingSweepOutEntryId,
+  buildMonthlyClosingEntryId,
+  buildSavingsSweepEntryId,
   EXPENSE_SCHEMA_VERSION,
   getAllocationBucketCategoryIds,
+  getAllocationBucketMonthEndPolicy,
   getNextMonthKey,
   MAX_SNAPSHOT_MAP_ENTRIES,
   monthlyBalanceSnapshotSchema,
@@ -323,6 +330,186 @@ describe('BOW-14 schemas & helpers', () => {
       expect(getNextMonthKey('2026-12')).toBe('2027-01');
       expect(() => getNextMonthKey('2026-13')).toThrow('Month key must be YYYY-MM.');
       expect(() => getNextMonthKey('2026-1')).toThrow('Month key must be YYYY-MM.');
+    });
+  });
+
+  describe('BOW-15 monthEndPolicy & allocationEntrySchema', () => {
+    it('supports monthEndPolicy defaulting to rollover and rejects sweep_to_buffer on standalone', () => {
+      const catBucket = {
+        ...BASE,
+        id: 'bucket_edu',
+        name: 'Education',
+        kind: 'category' as const,
+        linkedCategoryId: 'cat_education',
+        defaultMonthlyAllocationPaise: 2_000_000,
+        icon: 'graduation-cap' as const,
+        colorToken: 'blue' as const,
+        isActive: true,
+        sortOrder: 0,
+      };
+      expect(allocationBucketSchema.safeParse(catBucket).success).toBe(true);
+      expect(getAllocationBucketMonthEndPolicy(catBucket)).toBe('rollover');
+      expect(
+        allocationBucketSchema.safeParse({ ...catBucket, monthEndPolicy: 'sweep_to_buffer' })
+          .success,
+      ).toBe(true);
+      expect(
+        getAllocationBucketMonthEndPolicy({
+          kind: 'category',
+          monthEndPolicy: 'sweep_to_buffer',
+        }),
+      ).toBe('sweep_to_buffer');
+      expect(
+        getAllocationBucketMonthEndPolicy({
+          kind: 'standalone',
+          monthEndPolicy: 'sweep_to_buffer',
+        }),
+      ).toBe('rollover');
+      expect(
+        allocationBucketSchema.safeParse({
+          ...catBucket,
+          kind: 'standalone',
+          linkedCategoryId: null,
+          monthEndPolicy: 'sweep_to_buffer',
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates all AllocationEntryKind variants and deterministic system IDs', () => {
+      const baseEntry = {
+        ...BASE,
+        id: 'ae_1',
+        bucketId: 'bkt_edu',
+        monthKey: '2026-12',
+        entryDate: '2026-12-31',
+        transferGroupId: null,
+        counterpartyBucketId: null,
+        counterpartyBucketName: null,
+        note: null,
+      };
+
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          entryKind: 'transfer_out',
+          amountPaise: -500_000,
+          transferGroupId: 'grp_1',
+          counterpartyBucketId: 'bkt_buffer',
+          counterpartyBucketName: 'Buffer',
+        }).success,
+      ).toBe(true);
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          id: 'ae_2',
+          bucketId: 'bkt_buffer',
+          entryKind: 'transfer_in',
+          amountPaise: 500_000,
+          transferGroupId: 'grp_1',
+          counterpartyBucketId: 'bkt_edu',
+          counterpartyBucketName: 'Education',
+        }).success,
+      ).toBe(true);
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          entryKind: 'adjustment',
+          amountPaise: -25_000,
+          note: 'Manual correction',
+        }).success,
+      ).toBe(true);
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          id: buildMonthlyClosingEntryId('2026-12', 'bkt_edu'),
+          entryKind: 'monthly_closing',
+          amountPaise: 1_000_000,
+        }).success,
+      ).toBe(true);
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          id: buildClosingSweepOutEntryId('2026-12', 'bkt_edu'),
+          entryKind: 'closing_sweep_out',
+          amountPaise: -1_000_000,
+          transferGroupId: buildClosingSweepGroupId('2026-12', 'bkt_edu'),
+          counterpartyBucketId: 'bkt_buffer',
+          counterpartyBucketName: 'Buffer',
+        }).success,
+      ).toBe(true);
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          id: buildClosingSweepInEntryId('2026-12', 'bkt_edu'),
+          bucketId: 'bkt_buffer',
+          entryKind: 'closing_sweep_in',
+          amountPaise: 1_000_000,
+          transferGroupId: buildClosingSweepGroupId('2026-12', 'bkt_edu'),
+          counterpartyBucketId: 'bkt_edu',
+          counterpartyBucketName: 'Education',
+        }).success,
+      ).toBe(true);
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          id: buildSavingsSweepEntryId('2026-12'),
+          bucketId: 'bkt_buffer',
+          entryKind: 'savings_sweep',
+          amountPaise: -150_000,
+        }).success,
+      ).toBe(true);
+
+      // Reject invalid payloads
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          entryKind: 'adjustment',
+          amountPaise: 0,
+        }).success,
+      ).toBe(false);
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          entryKind: 'transfer_out',
+          amountPaise: 500_000,
+          transferGroupId: 'grp_bad',
+          counterpartyBucketId: 'bkt_buffer',
+        }).success,
+      ).toBe(false);
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          entryKind: 'transfer_in',
+          amountPaise: -500_000,
+          transferGroupId: 'grp_bad',
+          counterpartyBucketId: 'bkt_buffer',
+        }).success,
+      ).toBe(false);
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          entryKind: 'transfer_out',
+          amountPaise: -100,
+          transferGroupId: 'grp_self',
+          counterpartyBucketId: 'bkt_edu',
+        }).success,
+      ).toBe(false);
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          entryDate: '2026-11-30',
+          entryKind: 'adjustment',
+          amountPaise: 100,
+        }).success,
+      ).toBe(false);
+      expect(
+        allocationEntrySchema.safeParse({
+          ...baseEntry,
+          entryKind: 'adjustment',
+          amountPaise: 100,
+          transferGroupId: 'should_be_null',
+        }).success,
+      ).toBe(false);
     });
   });
 });

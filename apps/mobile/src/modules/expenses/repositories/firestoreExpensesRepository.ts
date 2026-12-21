@@ -18,6 +18,8 @@ import { getFirebaseFirestore } from '@/core/firebase';
 import {
   type AllocationBucket,
   allocationBucketSchema,
+  type AllocationEntry,
+  allocationEntrySchema,
   applyReceivableWriteOff,
   type BudgetConfig,
   budgetConfigSchema,
@@ -31,6 +33,7 @@ import {
   expenseSchema,
   getLinkedTransactionId,
   getNextMonthKey,
+  isPairedAllocationEntryKind,
   isReceivableParentTransaction,
   type MerchantAlias,
   merchantAliasSchema,
@@ -44,7 +47,19 @@ import {
   smsDraftSchema,
 } from '../domain';
 
-import type { ExpenseListFilter, ExpensesRepository } from './expensesRepository';
+import {
+  compareAllocationEntriesDesc,
+  preserveExistingBaseAudit,
+  validateCloseMonthEntries,
+  validateManualSingleAllocationEntry,
+  validateTransferPair,
+} from './allocationEntryHelpers';
+import type {
+  AllocationEntryListFilter,
+  CloseMonthCarryForwardOptions,
+  ExpenseListFilter,
+  ExpensesRepository,
+} from './expensesRepository';
 
 const BUDGETS_DOC_ID = 'budgets';
 const DISMISSED_SMS_DOC_ID = 'dismissedSms';
@@ -790,6 +805,173 @@ export const firestoreExpensesRepository: ExpensesRepository = {
     }
   },
 
+  async listAllocationEntries(
+    spaceOwnerUid: string,
+    filter: AllocationEntryListFilter = {},
+  ): Promise<AllocationEntry[]> {
+    if (filter.monthKey && !MONTH_KEY_REGEX.test(filter.monthKey)) {
+      throw new RepositoryError('validation', 'Month key must be YYYY-MM.');
+    }
+    const db = getFirebaseFirestore();
+    try {
+      const colRef = collection(db, 'users', spaceOwnerUid, 'allocationEntries');
+      const constraints: ReturnType<typeof where>[] = [];
+      if (filter.monthKey) {
+        constraints.push(where('monthKey', '==', filter.monthKey));
+      }
+      if (filter.bucketId) {
+        constraints.push(where('bucketId', '==', filter.bucketId));
+      }
+      const snap =
+        constraints.length > 0 ? await getDocs(query(colRef, ...constraints)) : await getDocs(colRef);
+      const items: AllocationEntry[] = [];
+      for (const d of snap.docs) {
+        const parsed = parseDoc(allocationEntrySchema, d.data() as Record<string, unknown>, d.id);
+        if (!parsed) {
+          continue;
+        }
+        if (!filter.includeDeleted && parsed.deletedAt !== null) {
+          continue;
+        }
+        items.push(parsed);
+      }
+      return items.sort(compareAllocationEntriesDesc);
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to load allocation entries.');
+    }
+  },
+
+  async upsertAllocationEntry(
+    spaceOwnerUid: string,
+    entry: AllocationEntry,
+  ): Promise<AllocationEntry> {
+    const valid = validateManualSingleAllocationEntry(entry);
+    const db = getFirebaseFirestore();
+    try {
+      const ref = doc(db, 'users', spaceOwnerUid, 'allocationEntries', valid.id);
+      const existingSnap = await getDoc(ref);
+      const existing = existingSnap.exists()
+        ? parseDoc(
+            allocationEntrySchema,
+            existingSnap.data() as Record<string, unknown>,
+            existingSnap.id,
+          )
+        : null;
+      const saved = stripUndefinedFields(preserveExistingBaseAudit(valid, existing ?? undefined));
+      await setDoc(ref, saved);
+      return saved;
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to save allocation entry.');
+    }
+  },
+
+  async removeAllocationEntry(
+    spaceOwnerUid: string,
+    id: string,
+    updatedAt: string,
+  ): Promise<void> {
+    const db = getFirebaseFirestore();
+    try {
+      const ref = doc(db, 'users', spaceOwnerUid, 'allocationEntries', id);
+      const existingSnap = await getDoc(ref);
+      if (!existingSnap.exists()) {
+        throw new RepositoryError('not_found', 'Allocation entry not found.');
+      }
+      const existing = parseDoc(
+        allocationEntrySchema,
+        existingSnap.data() as Record<string, unknown>,
+        existingSnap.id,
+      );
+      if (existing && isPairedAllocationEntryKind(existing.entryKind)) {
+        throw new RepositoryError(
+          'validation',
+          'Paired transfer entries must be removed with removeAllocationTransferPair.',
+        );
+      }
+      await updateDoc(ref, { deletedAt: updatedAt, updatedAt });
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to delete allocation entry.');
+    }
+  },
+
+  async saveAllocationTransferPair(
+    spaceOwnerUid: string,
+    outEntry: AllocationEntry,
+    inEntry: AllocationEntry,
+  ): Promise<{ out: AllocationEntry; in: AllocationEntry }> {
+    const { out: outValid, in: inValid } = validateTransferPair(outEntry, inEntry);
+    const db = getFirebaseFirestore();
+    try {
+      const outRef = doc(db, 'users', spaceOwnerUid, 'allocationEntries', outValid.id);
+      const inRef = doc(db, 'users', spaceOwnerUid, 'allocationEntries', inValid.id);
+      const [outSnap, inSnap] = await Promise.all([getDoc(outRef), getDoc(inRef)]);
+      const outExisting = outSnap.exists()
+        ? parseDoc(allocationEntrySchema, outSnap.data() as Record<string, unknown>, outSnap.id)
+        : null;
+      const inExisting = inSnap.exists()
+        ? parseDoc(allocationEntrySchema, inSnap.data() as Record<string, unknown>, inSnap.id)
+        : null;
+      const outSaved = stripUndefinedFields(
+        preserveExistingBaseAudit(outValid, outExisting ?? undefined),
+      );
+      const inSaved = stripUndefinedFields(
+        preserveExistingBaseAudit(inValid, inExisting ?? undefined),
+      );
+      const batch = writeBatch(db);
+      batch.set(outRef, outSaved);
+      batch.set(inRef, inSaved);
+      await batch.commit();
+      return { out: outSaved, in: inSaved };
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to save allocation transfer.');
+    }
+  },
+
+  async removeAllocationTransferPair(
+    spaceOwnerUid: string,
+    outId: string,
+    inId: string,
+    updatedAt: string,
+  ): Promise<void> {
+    if (outId === inId) {
+      throw new RepositoryError('validation', 'Transfer legs must have distinct entry IDs.');
+    }
+    const db = getFirebaseFirestore();
+    try {
+      const outRef = doc(db, 'users', spaceOwnerUid, 'allocationEntries', outId);
+      const inRef = doc(db, 'users', spaceOwnerUid, 'allocationEntries', inId);
+      const [outSnap, inSnap] = await Promise.all([getDoc(outRef), getDoc(inRef)]);
+      if (!outSnap.exists() || !inSnap.exists()) {
+        throw new RepositoryError('not_found', 'Transfer leg not found.');
+      }
+      const outExisting = parseDoc(
+        allocationEntrySchema,
+        outSnap.data() as Record<string, unknown>,
+        outSnap.id,
+      );
+      const inExisting = parseDoc(
+        allocationEntrySchema,
+        inSnap.data() as Record<string, unknown>,
+        inSnap.id,
+      );
+      if (
+        !outExisting?.transferGroupId ||
+        outExisting.transferGroupId !== inExisting?.transferGroupId
+      ) {
+        throw new RepositoryError(
+          'validation',
+          'Transfer legs must belong to the same transferGroupId.',
+        );
+      }
+      const batch = writeBatch(db);
+      batch.update(outRef, { deletedAt: updatedAt, updatedAt });
+      batch.update(inRef, { deletedAt: updatedAt, updatedAt });
+      await batch.commit();
+    } catch (error) {
+      throw mapFirestoreError(error, 'Unable to delete allocation transfer.');
+    }
+  },
+
   async getMonthlySnapshot(
     spaceOwnerUid: string,
     monthKey: string,
@@ -858,6 +1040,7 @@ export const firestoreExpensesRepository: ExpensesRepository = {
     spaceOwnerUid: string,
     currentMonthSnapshot: MonthlyBalanceSnapshot,
     nextMonthSnapshot: MonthlyBalanceSnapshot,
+    options?: CloseMonthCarryForwardOptions,
   ): Promise<{ current: MonthlyBalanceSnapshot; next: MonthlyBalanceSnapshot }> {
     const current = stripUndefinedFields(
       validateOrThrow(
@@ -881,11 +1064,55 @@ export const firestoreExpensesRepository: ExpensesRepository = {
         'Next month snapshot must immediately follow current month.',
       );
     }
+    const upsertEntries = options?.upsertEntries
+      ? validateCloseMonthEntries(current.monthKey, options.upsertEntries)
+      : [];
     const db = getFirebaseFirestore();
     try {
+      const persistedUpserts: AllocationEntry[] = [];
+      for (const entry of upsertEntries) {
+        const ref = doc(db, 'users', spaceOwnerUid, 'allocationEntries', entry.id);
+        const snap = await getDoc(ref);
+        const existing = snap.exists()
+          ? parseDoc(allocationEntrySchema, snap.data() as Record<string, unknown>, snap.id)
+          : null;
+        persistedUpserts.push(
+          stripUndefinedFields(preserveExistingBaseAudit(entry, existing ?? undefined)),
+        );
+      }
+      const upsertIdSet = new Set(persistedUpserts.map((e) => e.id));
+      const candidateObsoleteIds = Array.from(new Set(options?.obsoleteEntryIds ?? [])).filter(
+        (id) => !upsertIdSet.has(id),
+      );
+      const obsoleteIdsToDelete: string[] = [];
+      for (const obsoleteId of candidateObsoleteIds) {
+        const ref = doc(db, 'users', spaceOwnerUid, 'allocationEntries', obsoleteId);
+        const snap = await getDoc(ref);
+        if (!snap.exists()) {
+          continue;
+        }
+        const existing = parseDoc(
+          allocationEntrySchema,
+          snap.data() as Record<string, unknown>,
+          snap.id,
+        );
+        if (existing && existing.deletedAt === null) {
+          obsoleteIdsToDelete.push(obsoleteId);
+        }
+      }
+
       const batch = writeBatch(db);
       batch.set(doc(db, 'users', spaceOwnerUid, 'monthlySnapshots', current.monthKey), current);
       batch.set(doc(db, 'users', spaceOwnerUid, 'monthlySnapshots', next.monthKey), next);
+      for (const entry of persistedUpserts) {
+        batch.set(doc(db, 'users', spaceOwnerUid, 'allocationEntries', entry.id), entry);
+      }
+      for (const obsoleteId of obsoleteIdsToDelete) {
+        batch.update(doc(db, 'users', spaceOwnerUid, 'allocationEntries', obsoleteId), {
+          deletedAt: current.updatedAt,
+          updatedAt: current.updatedAt,
+        });
+      }
       await batch.commit();
       return { current, next };
     } catch (error) {

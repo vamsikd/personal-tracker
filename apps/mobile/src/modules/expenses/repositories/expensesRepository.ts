@@ -1,5 +1,6 @@
 import type {
   AllocationBucket,
+  AllocationEntry,
   BudgetConfig,
   Expense,
   ExpenseCategory,
@@ -13,6 +14,17 @@ export interface ExpenseListFilter {
   startDate?: string; // YYYY-MM-DD inclusive
   endDate?: string; // YYYY-MM-DD inclusive
   includeDeleted?: boolean;
+}
+
+export interface AllocationEntryListFilter {
+  monthKey?: string; // YYYY-MM
+  bucketId?: string;
+  includeDeleted?: boolean;
+}
+
+export interface CloseMonthCarryForwardOptions {
+  upsertEntries?: readonly AllocationEntry[];
+  obsoleteEntryIds?: readonly string[];
 }
 
 /**
@@ -69,12 +81,29 @@ export interface ExpensesRepository {
   getBudgetConfig(spaceOwnerUid: string): Promise<BudgetConfig | null>;
   saveBudgetConfig(spaceOwnerUid: string, config: BudgetConfig): Promise<BudgetConfig>;
 
-  // Virtual Allocations & Monthly Balance Snapshots (BOW-14)
+  // Virtual Allocations, Stateful Ledger & Monthly Balance Snapshots (BOW-14, BOW-15)
   listAllocationBuckets(spaceOwnerUid: string): Promise<AllocationBucket[]>;
   upsertAllocationBucket(
     spaceOwnerUid: string,
     bucket: AllocationBucket,
   ): Promise<AllocationBucket>;
+  listAllocationEntries(
+    spaceOwnerUid: string,
+    filter?: AllocationEntryListFilter,
+  ): Promise<AllocationEntry[]>;
+  upsertAllocationEntry(spaceOwnerUid: string, entry: AllocationEntry): Promise<AllocationEntry>;
+  removeAllocationEntry(spaceOwnerUid: string, id: string, updatedAt: string): Promise<void>;
+  saveAllocationTransferPair(
+    spaceOwnerUid: string,
+    outEntry: AllocationEntry,
+    inEntry: AllocationEntry,
+  ): Promise<{ out: AllocationEntry; in: AllocationEntry }>;
+  removeAllocationTransferPair(
+    spaceOwnerUid: string,
+    outId: string,
+    inId: string,
+    updatedAt: string,
+  ): Promise<void>;
   getMonthlySnapshot(
     spaceOwnerUid: string,
     monthKey: string,
@@ -88,5 +117,6 @@ export interface ExpensesRepository {
     spaceOwnerUid: string,
     currentMonthSnapshot: MonthlyBalanceSnapshot,
     nextMonthSnapshot: MonthlyBalanceSnapshot,
+    options?: CloseMonthCarryForwardOptions,
   ): Promise<{ current: MonthlyBalanceSnapshot; next: MonthlyBalanceSnapshot }>;
 }

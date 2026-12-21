@@ -1576,4 +1576,220 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
       );
     }
   });
+
+  it('enforces BOW-15 allocationBuckets.monthEndPolicy and allocationEntries rules', async () => {
+    const ownerDb = authedDb(OWNER_UID, OWNER_EMAIL);
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', ALICE_UID), makeMember(ALICE_UID, ALICE_EMAIL)));
+    await assertSucceeds(setDoc(doc(ownerDb, 'members', BOB_UID), makeMember(BOB_UID, BOB_EMAIL)));
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'members', REVOKED_UID), makeMember(REVOKED_UID, REVOKED_EMAIL, 'revoked')),
+    );
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', OWNER_UID, 'moduleGrants', ALICE_UID), {
+        granteeUid: ALICE_UID,
+        email: ALICE_EMAIL,
+        modules: { expenses: 'viewer' },
+        grantedByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      await setDoc(doc(db, 'users', OWNER_UID, 'moduleGrants', BOB_UID), {
+        granteeUid: BOB_UID,
+        email: BOB_EMAIL,
+        modules: { expenses: 'editor' },
+        grantedByUid: OWNER_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+    });
+
+    const viewerDb = authedDb(ALICE_UID, ALICE_EMAIL);
+    const editorDb = authedDb(BOB_UID, BOB_EMAIL);
+    const revokedDb = authedDb(REVOKED_UID, REVOKED_EMAIL);
+    const uninvitedDb = authedDb(UNINVITED_UID, UNINVITED_EMAIL);
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    // 1. allocationBuckets.monthEndPolicy validation
+    const baseBucket = {
+      id: 'bucket_food_policy',
+      createdByUid: OWNER_UID,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      schemaVersion: 1,
+      name: 'Food',
+      kind: 'category',
+      linkedCategoryId: 'cat_food',
+      defaultMonthlyAllocationPaise: 1000000,
+      icon: 'utensils',
+      colorToken: 'emerald',
+      isActive: true,
+      sortOrder: 0,
+    };
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_food_policy'), {
+        ...baseBucket,
+        monthEndPolicy: 'sweep_to_buffer',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_buffer_policy'), {
+        ...baseBucket,
+        id: 'bucket_buffer_policy',
+        name: 'Buffer',
+        kind: 'standalone',
+        linkedCategoryId: null,
+        monthEndPolicy: 'rollover',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_standalone_sweep'), {
+        ...baseBucket,
+        id: 'bucket_standalone_sweep',
+        name: 'Buffer Bad',
+        kind: 'standalone',
+        linkedCategoryId: null,
+        monthEndPolicy: 'sweep_to_buffer',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationBuckets', 'bucket_bad_policy'), {
+        ...baseBucket,
+        id: 'bucket_bad_policy',
+        monthEndPolicy: 'reset',
+      }),
+    );
+
+    // 2. Atomic paired transfer creation by owner
+    const outLeg = {
+      id: 'tx_out_1',
+      createdByUid: OWNER_UID,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      schemaVersion: 1,
+      bucketId: 'bucket_buffer_policy',
+      monthKey: '2026-12',
+      entryDate: '2026-12-21',
+      entryKind: 'transfer_out',
+      amountPaise: -200000,
+      transferGroupId: 'grp_1',
+      counterpartyBucketId: 'bucket_food_policy',
+      counterpartyBucketName: 'Food',
+      note: 'Refill overspent bucket',
+    };
+    const inLeg = {
+      ...outLeg,
+      id: 'tx_in_1',
+      bucketId: 'bucket_food_policy',
+      entryKind: 'transfer_in',
+      amountPaise: 200000,
+      counterpartyBucketId: 'bucket_buffer_policy',
+      counterpartyBucketName: 'Buffer',
+    };
+    const txBatch = writeBatch(ownerDb);
+    txBatch.set(doc(ownerDb, 'users', OWNER_UID, 'allocationEntries', 'tx_out_1'), outLeg);
+    txBatch.set(doc(ownerDb, 'users', OWNER_UID, 'allocationEntries', 'tx_in_1'), inLeg);
+    await assertSucceeds(txBatch.commit());
+
+    // Viewer can read, cannot create/update/delete
+    await assertSucceeds(getDoc(doc(viewerDb, 'users', OWNER_UID, 'allocationEntries', 'tx_out_1')));
+    await assertFails(
+      setDoc(doc(viewerDb, 'users', OWNER_UID, 'allocationEntries', 'adj_viewer'), {
+        ...outLeg,
+        id: 'adj_viewer',
+        createdByUid: ALICE_UID,
+        entryKind: 'adjustment',
+        amountPaise: 5000,
+        transferGroupId: null,
+        counterpartyBucketId: null,
+        counterpartyBucketName: null,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(viewerDb, 'users', OWNER_UID, 'allocationEntries', 'tx_out_1'), {
+        note: 'Tampered',
+        updatedAt: '2026-12-21T11:00:00.000Z',
+      }),
+    );
+    await assertFails(
+      deleteDoc(doc(viewerDb, 'users', OWNER_UID, 'allocationEntries', 'tx_out_1')),
+    );
+
+    // Editor can update preserving createdByUid/createdAt and cannot hard-delete
+    await assertSucceeds(
+      updateDoc(doc(editorDb, 'users', OWNER_UID, 'allocationEntries', 'tx_out_1'), {
+        note: 'Editor note',
+        updatedAt: '2026-12-21T11:00:00.000Z',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(editorDb, 'users', OWNER_UID, 'allocationEntries', 'tx_out_1'), {
+        createdByUid: BOB_UID,
+        updatedAt: '2026-12-21T11:00:00.000Z',
+      }),
+    );
+    await assertFails(
+      deleteDoc(doc(editorDb, 'users', OWNER_UID, 'allocationEntries', 'tx_out_1')),
+    );
+
+    // Editor can post system monthly_closing & adjustment entries
+    await assertSucceeds(
+      setDoc(doc(editorDb, 'users', OWNER_UID, 'allocationEntries', 'sys_close_2026-12_b1'), {
+        id: 'sys_close_2026-12_b1',
+        createdByUid: BOB_UID,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: 1,
+        bucketId: 'bucket_food_policy',
+        monthKey: '2026-12',
+        entryDate: '2026-12-31',
+        entryKind: 'monthly_closing',
+        amountPaise: -50000,
+        transferGroupId: null,
+        counterpartyBucketId: null,
+        counterpartyBucketName: null,
+        note: 'Dec monthly closing',
+      }),
+    );
+
+    // Invalid payloads denied
+    const badEntries = [
+      { ...outLeg, id: 'bad_zero', amountPaise: 0 },
+      { ...outLeg, id: 'bad_out_pos', amountPaise: 1000 },
+      { ...inLeg, id: 'bad_in_neg', amountPaise: -1000 },
+      { ...outLeg, id: 'bad_self', counterpartyBucketId: outLeg.bucketId },
+      { ...outLeg, id: 'bad_month_mismatch', entryDate: '2026-11-30' },
+      {
+        ...outLeg,
+        id: 'bad_adj_group',
+        entryKind: 'adjustment',
+        amountPaise: 1000,
+      },
+      { ...outLeg, id: 'bad_kind', entryKind: 'unknown_kind' },
+      { ...outLeg, id: 'bad_note', note: 'n'.repeat(241) },
+    ];
+    for (const bad of badEntries) {
+      await assertFails(setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationEntries', bad.id), bad));
+    }
+
+    // Owner can hard-delete
+    await assertSucceeds(deleteDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationEntries', 'tx_out_1')));
+
+    // Uninvited, revoked & unauthenticated denied
+    for (const deniedDb of [uninvitedDb, revokedDb, anonDb]) {
+      await assertFails(
+        getDoc(doc(deniedDb, 'users', OWNER_UID, 'allocationEntries', 'tx_in_1')),
+      );
+      await assertFails(
+        setDoc(doc(deniedDb, 'users', OWNER_UID, 'allocationEntries', 'denied_1'), {
+          ...inLeg,
+          id: 'denied_1',
+        }),
+      );
+    }
+  });
 });

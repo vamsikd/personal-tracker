@@ -13,6 +13,34 @@ export const MAX_BUCKET_LINKED_CATEGORIES = 50;
 export const ALLOCATION_BUCKET_KINDS = ['category', 'investment', 'standalone'] as const;
 export type AllocationBucketKind = (typeof ALLOCATION_BUCKET_KINDS)[number];
 
+export const ALLOCATION_MONTH_END_POLICIES = ['rollover', 'sweep_to_buffer'] as const;
+export type AllocationMonthEndPolicy = (typeof ALLOCATION_MONTH_END_POLICIES)[number];
+
+export const ALLOCATION_ENTRY_KINDS = [
+  'transfer_out',
+  'transfer_in',
+  'adjustment',
+  'monthly_closing',
+  'closing_sweep_out',
+  'closing_sweep_in',
+  'savings_sweep',
+] as const;
+export type AllocationEntryKind = (typeof ALLOCATION_ENTRY_KINDS)[number];
+
+export const PAIRED_ALLOCATION_ENTRY_KINDS: readonly AllocationEntryKind[] = [
+  'transfer_out',
+  'transfer_in',
+  'closing_sweep_out',
+  'closing_sweep_in',
+];
+
+export const SYSTEM_ALLOCATION_ENTRY_KINDS: readonly AllocationEntryKind[] = [
+  'monthly_closing',
+  'closing_sweep_out',
+  'closing_sweep_in',
+  'savings_sweep',
+];
+
 export const TRANSACTION_TYPES = [
   'expense',
   'income',
@@ -308,10 +336,61 @@ export interface AllocationBucket extends BaseEntity {
   linkedCategoryIds?: string[];
   includesInvestments?: boolean;
   defaultMonthlyAllocationPaise: number | null;
+  monthEndPolicy?: AllocationMonthEndPolicy;
   icon: CategoryIconKey;
   colorToken: CategoryColorToken;
   isActive: boolean;
   sortOrder: number;
+}
+
+export function getAllocationBucketMonthEndPolicy(
+  bucket: Pick<AllocationBucket, 'kind' | 'monthEndPolicy'>,
+): AllocationMonthEndPolicy {
+  if (bucket.kind === 'standalone') {
+    return 'rollover';
+  }
+  return bucket.monthEndPolicy ?? 'rollover';
+}
+
+export interface AllocationEntry extends BaseEntity {
+  bucketId: string;
+  monthKey: string; // YYYY-MM accounting month
+  entryDate: string; // YYYY-MM-DD local calendar date (must match monthKey)
+  entryKind: AllocationEntryKind;
+  /** Non-zero integer paise representing the exact signed delta applied to `bucketId`. */
+  amountPaise: number;
+  transferGroupId: string | null;
+  counterpartyBucketId: string | null;
+  counterpartyBucketName: string | null;
+  note: string | null;
+}
+
+export function isPairedAllocationEntryKind(kind: AllocationEntryKind): boolean {
+  return PAIRED_ALLOCATION_ENTRY_KINDS.includes(kind);
+}
+
+export function isSystemAllocationEntryKind(kind: AllocationEntryKind): boolean {
+  return SYSTEM_ALLOCATION_ENTRY_KINDS.includes(kind);
+}
+
+export function buildMonthlyClosingEntryId(monthKey: string, bucketId: string): string {
+  return `sys_close_${monthKey}_${bucketId}`;
+}
+
+export function buildClosingSweepGroupId(monthKey: string, bucketId: string): string {
+  return `sys_sweep_${monthKey}_${bucketId}`;
+}
+
+export function buildClosingSweepOutEntryId(monthKey: string, bucketId: string): string {
+  return `sys_sweep_out_${monthKey}_${bucketId}`;
+}
+
+export function buildClosingSweepInEntryId(monthKey: string, bucketId: string): string {
+  return `sys_sweep_in_${monthKey}_${bucketId}`;
+}
+
+export function buildSavingsSweepEntryId(monthKey: string): string {
+  return `sys_savings_${monthKey}`;
 }
 
 export function getAllocationBucketCategoryIds(
@@ -604,6 +683,7 @@ export const allocationBucketSchema = baseEntitySchema
       .int('Default allocation must be an integer paise amount')
       .min(0, 'Default allocation cannot be negative')
       .nullable(),
+    monthEndPolicy: z.enum(ALLOCATION_MONTH_END_POLICIES).optional(),
     icon: z.enum(CATEGORY_ICON_KEYS),
     colorToken: z.enum(CATEGORY_COLOR_TOKENS),
     isActive: z.boolean(),
@@ -666,6 +746,97 @@ export const allocationBucketSchema = baseEntitySchema
         message: 'Standalone buckets cannot include investments.',
         path: ['includesInvestments'],
       });
+    }
+    if (val.kind === 'standalone' && val.monthEndPolicy === 'sweep_to_buffer') {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Standalone buckets must use the rollover month-end policy.',
+        path: ['monthEndPolicy'],
+      });
+    }
+  });
+
+export const allocationEntrySchema = baseEntitySchema
+  .extend({
+    bucketId: z.string().trim().min(1, 'Bucket ID is required').max(64),
+    monthKey: z.string().regex(MONTH_KEY_REGEX, 'Month key must be YYYY-MM'),
+    entryDate: z.string().regex(DATE_ONLY_REGEX, 'Entry date must be YYYY-MM-DD'),
+    entryKind: z.enum(ALLOCATION_ENTRY_KINDS),
+    amountPaise: z
+      .number()
+      .int('Amount must be an integer paise value')
+      .refine((v) => v !== 0, 'Amount must be non-zero.'),
+    transferGroupId: z.string().trim().min(1).max(128).nullable(),
+    counterpartyBucketId: z.string().trim().min(1).max(64).nullable(),
+    counterpartyBucketName: z.string().trim().min(1).max(40).nullable(),
+    note: z.string().trim().max(240).nullable(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.entryDate.slice(0, 7) !== val.monthKey) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'entryDate must belong to monthKey.',
+        path: ['entryDate'],
+      });
+    }
+    if (val.entryKind === 'transfer_out' && val.amountPaise >= 0) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'transfer_out amountPaise must be negative.',
+        path: ['amountPaise'],
+      });
+    }
+    if (val.entryKind === 'transfer_in' && val.amountPaise <= 0) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'transfer_in amountPaise must be positive.',
+        path: ['amountPaise'],
+      });
+    }
+    const isPaired = isPairedAllocationEntryKind(val.entryKind);
+    if (isPaired) {
+      if (!val.transferGroupId) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Paired allocation entries require transferGroupId.',
+          path: ['transferGroupId'],
+        });
+      }
+      if (!val.counterpartyBucketId) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Paired allocation entries require counterpartyBucketId.',
+          path: ['counterpartyBucketId'],
+        });
+      } else if (val.counterpartyBucketId === val.bucketId) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'counterpartyBucketId must differ from bucketId.',
+          path: ['counterpartyBucketId'],
+        });
+      }
+    } else {
+      if (val.transferGroupId !== null) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Non-paired allocation entries cannot specify transferGroupId.',
+          path: ['transferGroupId'],
+        });
+      }
+      if (val.counterpartyBucketId !== null) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Non-paired allocation entries cannot specify counterpartyBucketId.',
+          path: ['counterpartyBucketId'],
+        });
+      }
+      if (val.counterpartyBucketName !== null) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Non-paired allocation entries cannot specify counterpartyBucketName.',
+          path: ['counterpartyBucketName'],
+        });
+      }
     }
   });
 

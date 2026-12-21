@@ -599,6 +599,77 @@ service cloud.firestore {
               || request.resource.data.includesInvestments == false
             )
           )
+        )
+        && (
+          !('monthEndPolicy' in request.resource.data)
+          || (
+            request.resource.data.monthEndPolicy in ['rollover', 'sweep_to_buffer']
+            && (
+              request.resource.data.kind != 'standalone'
+              || request.resource.data.monthEndPolicy == 'rollover'
+            )
+          )
+        );
+    }
+
+    function validAllocationEntryFields() {
+      let data = request.resource.data;
+      let isPaired = data.entryKind in [
+        'transfer_out',
+        'transfer_in',
+        'closing_sweep_out',
+        'closing_sweep_in'
+      ];
+      return data.bucketId is string
+        && data.bucketId.size() >= 1
+        && data.bucketId.size() <= 64
+        && data.monthKey is string
+        && data.monthKey.matches('^\\d{4}-(0[1-9]|1[0-2])$')
+        && data.entryDate is string
+        && data.entryDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.entryDate[0:7] == data.monthKey
+        && data.entryKind in [
+          'transfer_out',
+          'transfer_in',
+          'adjustment',
+          'monthly_closing',
+          'closing_sweep_out',
+          'closing_sweep_in',
+          'savings_sweep'
+        ]
+        && data.amountPaise is int
+        && data.amountPaise != 0
+        && (data.entryKind != 'transfer_out' || data.amountPaise < 0)
+        && (data.entryKind != 'transfer_in' || data.amountPaise > 0)
+        && (
+          (
+            isPaired
+            && data.transferGroupId is string
+            && data.transferGroupId.size() >= 1
+            && data.transferGroupId.size() <= 128
+            && data.counterpartyBucketId is string
+            && data.counterpartyBucketId.size() >= 1
+            && data.counterpartyBucketId.size() <= 64
+            && data.counterpartyBucketId != data.bucketId
+            && (
+              data.counterpartyBucketName == null
+              || (
+                data.counterpartyBucketName is string
+                && data.counterpartyBucketName.size() >= 1
+                && data.counterpartyBucketName.size() <= 40
+              )
+            )
+          )
+          || (
+            !isPaired
+            && data.transferGroupId == null
+            && data.counterpartyBucketId == null
+            && data.counterpartyBucketName == null
+          )
+        )
+        && (
+          data.note == null
+          || (data.note is string && data.note.size() <= 240)
         );
     }
 
@@ -991,6 +1062,17 @@ service cloud.firestore {
         allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
           && validBaseEntityUpdate()
           && validAllocationBucketFields();
+        allow delete: if isTenantOwner(targetOwnerUid);
+      }
+
+      match /allocationEntries/{docId} {
+        allow read: if hasModuleRead(targetOwnerUid, 'expenses');
+        allow create: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityCreate(docId)
+          && validAllocationEntryFields();
+        allow update: if hasModuleWrite(targetOwnerUid, 'expenses')
+          && validBaseEntityUpdate()
+          && validAllocationEntryFields();
         allow delete: if isTenantOwner(targetOwnerUid);
       }
 
