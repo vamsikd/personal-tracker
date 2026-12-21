@@ -1,10 +1,12 @@
 import {
   buildClosedCurrentMonthSnapshot,
+  buildCloseMonthEntries,
   buildNextMonthCarryForwardSnapshot,
   computeAccountLedgers,
   computeAccountStatement,
   computeAllocationBucketEntries,
   computeAllocationReport,
+  computeBucketLedgerEntries,
   computeCurrentMonthSavingsEntries,
   computeMonthReconciliation,
   computePendingReceivablesAsOfPaise,
@@ -16,7 +18,10 @@ import {
 } from '../reconciliation';
 import {
   type AllocationBucket,
+  type AllocationEntry,
   type BudgetConfig,
+  buildMonthlyClosingEntryId,
+  buildSavingsSweepEntryId,
   buildTransaction,
   type BuildTransactionInput,
   EXPENSE_SCHEMA_VERSION,
@@ -1466,6 +1471,330 @@ describe('reconciliation & account ledger engine (BOW-14)', () => {
       const top = selectTopAllocations(report, 5);
       expect(top.map((entry) => entry.id)).toEqual(['b_first', 'b_second']);
       expect(selectTopAllocations(report, 0)).toEqual([]);
+    });
+  });
+
+  describe('BOW-15 stateful allocation ledger, closing entries & idempotent re-close', () => {
+    const makeEntry = (overrides: Partial<AllocationEntry> & { id: string }): AllocationEntry => ({
+      bucketId: 'b_edu',
+      monthKey: '2026-12',
+      entryDate: '2026-12-15',
+      entryKind: 'adjustment',
+      amountPaise: 0,
+      transferGroupId: null,
+      counterpartyBucketId: null,
+      counterpartyBucketName: null,
+      note: null,
+      createdByUid: 'user-1',
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+      ...overrides,
+    });
+
+    it('handles positive & negative rollover closings, negative balances, and zero-sum paired transfers without double-counting', () => {
+      const eduBucket = makeBucket({
+        id: 'b_edu',
+        name: 'Education',
+        kind: 'category',
+        linkedCategoryId: 'cat_education',
+        defaultMonthlyAllocationPaise: 2_000_000, // ₹20,000
+        monthEndPolicy: 'rollover',
+      });
+      const foodBucket = makeBucket({
+        id: 'b_food',
+        name: 'Food',
+        kind: 'category',
+        linkedCategoryId: 'cat_food',
+        defaultMonthlyAllocationPaise: 500_000, // ₹5,000
+        monthEndPolicy: 'rollover',
+      });
+      const bufferBucket = makeBucket({
+        id: 'b_buffer',
+        name: 'Buffer',
+        kind: 'standalone',
+        defaultMonthlyAllocationPaise: 0,
+      });
+
+      // Education opens at ₹100,000, allocated ₹20,000, spent ₹10,000 => +₹10,000 closing variance => ₹110,000
+      // Food opens at ₹0, allocated ₹5,000, spent ₹10,000 => -₹5,000 closing variance => -₹5,000
+      // Transfer ₹5,000 from Buffer (opening ₹20,000) to Food => Buffer ₹15,000, Food ₹0 (zero-sum!)
+      const snapshot = makeSnapshot({
+        monthKey: '2026-12',
+        allocationOpeningsPaise: { b_edu: 10_000_000, b_food: 0, b_buffer: 2_000_000 },
+      });
+      const txs: Expense[] = [
+        makeTx({ id: 'e1', type: 'expense', categoryId: 'cat_education', amountPaise: 1_000_000 }),
+        makeTx({ id: 'e2', type: 'expense', categoryId: 'cat_food', amountPaise: 1_000_000 }),
+      ];
+      const transferEntries: AllocationEntry[] = [
+        makeEntry({
+          id: 't_out',
+          bucketId: 'b_buffer',
+          entryDate: '2026-12-20',
+          entryKind: 'transfer_out',
+          amountPaise: -500_000,
+          transferGroupId: 'grp_refill',
+          counterpartyBucketId: 'b_food',
+          counterpartyBucketName: 'Food',
+          note: 'Refill Food',
+        }),
+        makeEntry({
+          id: 't_in',
+          bucketId: 'b_food',
+          entryDate: '2026-12-20',
+          entryKind: 'transfer_in',
+          amountPaise: 500_000,
+          transferGroupId: 'grp_refill',
+          counterpartyBucketId: 'b_buffer',
+          counterpartyBucketName: 'Buffer',
+          note: 'Refill Food',
+        }),
+      ];
+
+      const openReport = computeAllocationReport({
+        buckets: [eduBucket, foodBucket, bufferBucket],
+        transactions: txs,
+        budgetConfig: null,
+        snapshot,
+        allocationEntries: transferEntries,
+        monthKey: '2026-12',
+      });
+      const eduOpen = openReport.items.find((i) => i.bucket.id === 'b_edu')!;
+      const foodOpen = openReport.items.find((i) => i.bucket.id === 'b_food')!;
+      const bufOpen = openReport.items.find((i) => i.bucket.id === 'b_buffer')!;
+
+      expect(eduOpen).toMatchObject({ monthlyVariancePaise: 1_000_000, closingPaise: 11_000_000 });
+      expect(foodOpen).toMatchObject({
+        monthlyVariancePaise: -500_000,
+        transfersNetPaise: 500_000,
+        closingPaise: 0,
+      });
+      expect(bufOpen).toMatchObject({ transfersNetPaise: -500_000, closingPaise: 1_500_000 });
+      expect(openReport.totalTransfersNetPaise).toBe(0);
+      expect(openReport.totalClosingPaise).toBe(12_500_000);
+
+      // Open month ledger includes muted Pending Closing preview row summing to exact closingPaise
+      const eduLedgerOpen = computeBucketLedgerEntries({
+        item: eduOpen,
+        allEntries: transferEntries,
+        allSnapshots: [snapshot],
+        monthKey: '2026-12',
+        monthShortLabel: 'Dec',
+        scope: 'month',
+        isMonthClosed: false,
+      });
+      expect(eduLedgerOpen.rows).toHaveLength(1);
+      expect(eduLedgerOpen.rows[0]).toMatchObject({
+        isPreview: true,
+        label: 'Pending Closing',
+        amountPaise: 1_000_000,
+        runningBalanceAfterPaise: 11_000_000,
+      });
+
+      // Closing posts monthly_closing entries without double-counting monthlyVariancePaise
+      const closePlan = buildCloseMonthEntries({
+        monthKey: '2026-12',
+        monthEndDate: '2026-12-31',
+        monthShortLabel: 'Dec',
+        allocationReport: openReport,
+        savingsSweepTargetBucketId: null,
+        closingSweepTargetBucketId: 'b_buffer',
+        existingMonthEntries: transferEntries,
+        actorUid: 'user-1',
+        nowIso: LATER,
+      });
+      expect(closePlan.upsertEntries.map((e) => e.id)).toEqual([
+        buildMonthlyClosingEntryId('2026-12', 'b_edu'),
+        buildMonthlyClosingEntryId('2026-12', 'b_food'),
+      ]);
+      expect(closePlan.obsoleteEntryIds).toEqual([]);
+      expect(closePlan.postCloseAllocationOpeningsPaise).toEqual({
+        b_edu: 11_000_000,
+        b_food: 0,
+        b_buffer: 1_500_000,
+      });
+
+      const closedReport = computeAllocationReport({
+        buckets: [eduBucket, foodBucket, bufferBucket],
+        transactions: txs,
+        budgetConfig: null,
+        snapshot: { ...snapshot, closedAt: LATER, closedByUid: 'user-1' },
+        allocationEntries: [...transferEntries, ...closePlan.upsertEntries],
+        monthKey: '2026-12',
+      });
+      expect(closedReport.totalClosingPaise).toBe(12_500_000);
+      expect(closedReport.hasStaleClose).toBe(false);
+    });
+
+    it('sweeps positive and negative sweep_to_buffer buckets to ₹0, sweeps savings without double-counting, detects stale close & cleans obsolete entries on Re-close', () => {
+      const diningBucket = makeBucket({
+        id: 'b_dining',
+        name: 'Dining',
+        kind: 'category',
+        linkedCategoryId: 'cat_dining',
+        defaultMonthlyAllocationPaise: 500_000, // ₹5,000
+        monthEndPolicy: 'sweep_to_buffer',
+      });
+      const fuelBucket = makeBucket({
+        id: 'b_fuel',
+        name: 'Fuel',
+        kind: 'category',
+        linkedCategoryId: 'cat_fuel',
+        defaultMonthlyAllocationPaise: 300_000, // ₹3,000
+        monthEndPolicy: 'sweep_to_buffer',
+      });
+      const bufferBucket = makeBucket({
+        id: 'b_buffer',
+        name: 'Buffer',
+        kind: 'standalone',
+        defaultMonthlyAllocationPaise: 0,
+      });
+      const budgetConfig: BudgetConfig = {
+        id: 'budgets',
+        monthlyLimitPaise: 800_000,
+        warningThresholdPct: 80,
+        categoryLimits: { cat_dining: 500_000, cat_fuel: 300_000 },
+        createdByUid: 'user-1',
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      };
+      const decSnapshot = makeSnapshot({
+        monthKey: '2026-12',
+        allocationOpeningsPaise: { b_dining: 0, b_fuel: 0, b_buffer: 1_000_000 },
+      });
+      // Income ₹20,000; budget ₹8,000 => Net Savings ₹12,000
+      // Dining spent ₹2,000 => +₹3,000 excess swept to Buffer (Dining resets to ₹0)
+      // Fuel spent ₹4,500 => -₹1,500 deficit covered from Buffer (Fuel resets to ₹0)
+      const txs: Expense[] = [
+        makeTx({ id: 'inc_1', type: 'income', categoryId: 'cat_salary', amountPaise: 2_000_000 }),
+        makeTx({ id: 'exp_d', type: 'expense', categoryId: 'cat_dining', amountPaise: 200_000 }),
+        makeTx({ id: 'exp_f', type: 'expense', categoryId: 'cat_fuel', amountPaise: 450_000 }),
+      ];
+
+      const openReport = computeAllocationReport({
+        buckets: [diningBucket, fuelBucket, bufferBucket],
+        transactions: txs,
+        budgetConfig,
+        snapshot: decSnapshot,
+        allocationEntries: [],
+        monthKey: '2026-12',
+      });
+      expect(openReport.currentMonthSavings.netSavingsPaise).toBe(1_200_000);
+      expect(openReport.totalWithSavingsClosingPaise).toBe(2_350_000); // 1,000k + 300k - 150k + 1,200k
+
+      const closePlan = buildCloseMonthEntries({
+        monthKey: '2026-12',
+        monthEndDate: '2026-12-31',
+        monthShortLabel: 'Dec',
+        allocationReport: openReport,
+        savingsSweepTargetBucketId: 'b_buffer',
+        closingSweepTargetBucketId: 'b_buffer',
+        existingMonthEntries: [],
+        actorUid: 'user-1',
+        nowIso: LATER,
+      });
+      expect(closePlan.postCloseAllocationOpeningsPaise).toEqual({
+        b_dining: 0,
+        b_fuel: 0,
+        b_buffer: 2_350_000,
+      });
+
+      const closedReport = computeAllocationReport({
+        buckets: [diningBucket, fuelBucket, bufferBucket],
+        transactions: txs,
+        budgetConfig,
+        snapshot: { ...decSnapshot, closedAt: LATER, closedByUid: 'user-1' },
+        allocationEntries: closePlan.upsertEntries,
+        monthKey: '2026-12',
+      });
+      expect(closedReport.totalWithSavingsClosingPaise).toBe(2_350_000);
+      expect(closedReport.unsweptSavingsPaise).toBe(0);
+      expect(closedReport.hasStaleClose).toBe(false);
+      // Auto Savings row suppressed in top allocations once fully swept
+      expect(
+        selectTopAllocations(closedReport, 5).some((e) => e.id === CURRENT_MONTH_SAVINGS_BUCKET_ID),
+      ).toBe(false);
+
+      // Carry forward uses postCloseAllocationOpeningsPaise identically (no double-sweep)
+      const nextJan = buildNextMonthCarryForwardSnapshot({
+        currentMonthKey: '2026-12',
+        accountLedgers: { allAccounts: [] },
+        allocationReport: openReport,
+        existingNextSnapshot: null,
+        savingsSweepTargetBucketId: 'b_buffer',
+        postCloseAllocationOpeningsPaise: closePlan.postCloseAllocationOpeningsPaise,
+        actorUid: 'user-1',
+        nowIso: LATER,
+      });
+      expect(nextJan.allocationOpeningsPaise).toEqual({
+        b_dining: 0,
+        b_fuel: 0,
+        b_buffer: 2_350_000,
+      });
+
+      // Late transaction triggers stale-close warning
+      const lateTxs = [
+        ...txs,
+        makeTx({ id: 'exp_d_late', type: 'expense', categoryId: 'cat_dining', amountPaise: 300_000 }),
+      ];
+      const staleReport = computeAllocationReport({
+        buckets: [diningBucket, fuelBucket, bufferBucket],
+        transactions: lateTxs,
+        budgetConfig,
+        snapshot: { ...decSnapshot, closedAt: LATER, closedByUid: 'user-1' },
+        allocationEntries: closePlan.upsertEntries,
+        monthKey: '2026-12',
+      });
+      expect(staleReport.hasStaleClose).toBe(true);
+
+      // Re-close cleans obsolete dining monthly_closing & sweep legs (variance is now 0!)
+      const reclosePlan = buildCloseMonthEntries({
+        monthKey: '2026-12',
+        monthEndDate: '2026-12-31',
+        monthShortLabel: 'Dec',
+        allocationReport: staleReport,
+        savingsSweepTargetBucketId: null,
+        closingSweepTargetBucketId: 'b_buffer',
+        existingMonthEntries: closePlan.upsertEntries,
+        actorUid: 'user-1',
+        nowIso: LATER,
+      });
+      expect(reclosePlan.obsoleteEntryIds).toEqual(
+        expect.arrayContaining([
+          buildMonthlyClosingEntryId('2026-12', 'b_dining'),
+          buildSavingsSweepEntryId('2026-12'),
+        ]),
+      );
+
+      // All-time ledger tracks continuous negative/positive running balance across months
+      const janSnapshot = makeSnapshot({
+        monthKey: '2027-01',
+        allocationOpeningsPaise: nextJan.allocationOpeningsPaise,
+      });
+      const bufItem = closedReport.items.find((i) => i.bucket.id === 'b_buffer')!;
+      const janEntry = makeEntry({
+        id: 'jan_adj',
+        bucketId: 'b_buffer',
+        monthKey: '2027-01',
+        entryDate: '2027-01-05',
+        entryKind: 'adjustment',
+        amountPaise: -250_000,
+      });
+      const allTimeLedger = computeBucketLedgerEntries({
+        item: bufItem,
+        allEntries: [...closePlan.upsertEntries, janEntry],
+        allSnapshots: [decSnapshot, janSnapshot],
+        monthKey: '2026-12',
+        monthShortLabel: 'Dec',
+        scope: 'all_time',
+        isMonthClosed: true,
+      });
+      expect(allTimeLedger.openingPaise).toBe(1_000_000);
+      expect(allTimeLedger.closingPaise).toBe(2_100_000); // 2,350k - 250k
     });
   });
 });

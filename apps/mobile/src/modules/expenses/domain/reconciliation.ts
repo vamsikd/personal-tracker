@@ -3,15 +3,24 @@ import { isOneTimeCategory } from './defaults';
 import { getLinkedTransactionId, isReceivableParentTransaction } from './receivables';
 import {
   type AllocationBucket,
+  type AllocationEntry,
+  type AllocationEntryKind,
   bucketIncludesInvestments,
   type BudgetConfig,
+  buildClosingSweepGroupId,
+  buildClosingSweepInEntryId,
+  buildClosingSweepOutEntryId,
+  buildMonthlyClosingEntryId,
+  buildSavingsSweepEntryId,
   EXPENSE_SCHEMA_VERSION,
   type Expense,
   type ExpenseCategory,
   getAllocationBucketCategoryIds,
+  getAllocationBucketMonthEndPolicy,
   getNextMonthKey,
   getTransactionInvestmentDirection,
   getTransactionTransferDirection,
+  isSystemAllocationEntryKind,
   type MonthlyBalanceSnapshot,
   type PaymentSource,
   type PaymentSourceType,
@@ -444,7 +453,13 @@ export interface AllocationBucketReportItem {
   contributionPaise: number;
   contributionSource: AllocationContributionSource;
   actualUsedPaise: number;
+  monthlyVariancePaise: number;
+  transfersNetPaise: number;
   adjustmentPaise: number;
+  closingSweepNetPaise: number;
+  savingsSweepPaise: number;
+  postedMonthlyClosingPaise: number;
+  hasPostedMonthlyClosing: boolean;
   closingPaise: number;
 }
 
@@ -469,10 +484,16 @@ export interface AllocationReport {
   totalOpeningPaise: number;
   totalContributionPaise: number;
   totalActualUsedPaise: number;
+  totalTransfersNetPaise: number;
   totalAdjustmentPaise: number;
   totalClosingPaise: number;
   currentMonthSavings: CurrentMonthSavingsBreakdown;
+  postedSavingsSweepPaise: number;
+  savingsSweepTargetBucketId: string | null;
+  unsweptSavingsPaise: number;
   totalWithSavingsClosingPaise: number;
+  hasStaleClose: boolean;
+  staleCloseReasons: string[];
 }
 
 export interface ComputeAllocationReportInput {
@@ -481,6 +502,8 @@ export interface ComputeAllocationReportInput {
   budgetConfig: BudgetConfig | null;
   snapshot: MonthlyBalanceSnapshot | null;
   categories?: readonly ExpenseCategory[];
+  allocationEntries?: readonly AllocationEntry[];
+  monthKey?: string;
 }
 
 export function resolveBucketFallbackContribution(
@@ -530,8 +553,66 @@ export function resolveBucketFallbackContribution(
 }
 
 export function computeAllocationReport(input: ComputeAllocationReportInput): AllocationReport {
-  const { buckets, transactions, budgetConfig, snapshot, categories } = input;
+  const { buckets, transactions, budgetConfig, snapshot, categories, allocationEntries } = input;
+  const effectiveMonthKey = input.monthKey ?? snapshot?.monthKey ?? null;
   const activeTransactions = transactions.filter((tx) => tx.deletedAt === null);
+
+  // Aggregate active stateful ledger entries for the selected month per bucket
+  const transfersByBucket = new Map<string, number>();
+  const adjustmentsByBucket = new Map<string, number>();
+  const closingSweepByBucket = new Map<string, number>();
+  const savingsSweepByBucket = new Map<string, number>();
+  const postedClosingByBucket = new Map<string, number>();
+  const bucketsWithPostedClosing = new Set<string>();
+  const bucketsWithAnyMonthEntry = new Set<string>();
+  let postedSavingsSweepPaise = 0;
+  let savingsSweepTargetBucketId: string | null = null;
+
+  if (allocationEntries && effectiveMonthKey) {
+    for (const entry of allocationEntries) {
+      if (entry.deletedAt !== null || entry.monthKey !== effectiveMonthKey) {
+        continue;
+      }
+      bucketsWithAnyMonthEntry.add(entry.bucketId);
+      switch (entry.entryKind) {
+        case 'transfer_out':
+        case 'transfer_in':
+          transfersByBucket.set(
+            entry.bucketId,
+            (transfersByBucket.get(entry.bucketId) ?? 0) + entry.amountPaise,
+          );
+          break;
+        case 'adjustment':
+          adjustmentsByBucket.set(
+            entry.bucketId,
+            (adjustmentsByBucket.get(entry.bucketId) ?? 0) + entry.amountPaise,
+          );
+          break;
+        case 'closing_sweep_out':
+        case 'closing_sweep_in':
+          closingSweepByBucket.set(
+            entry.bucketId,
+            (closingSweepByBucket.get(entry.bucketId) ?? 0) + entry.amountPaise,
+          );
+          break;
+        case 'savings_sweep':
+          savingsSweepByBucket.set(
+            entry.bucketId,
+            (savingsSweepByBucket.get(entry.bucketId) ?? 0) + entry.amountPaise,
+          );
+          postedSavingsSweepPaise += entry.amountPaise;
+          savingsSweepTargetBucketId = entry.bucketId;
+          break;
+        case 'monthly_closing':
+          postedClosingByBucket.set(
+            entry.bucketId,
+            (postedClosingByBucket.get(entry.bucketId) ?? 0) + entry.amountPaise,
+          );
+          bucketsWithPostedClosing.add(entry.bucketId);
+          break;
+      }
+    }
+  }
 
   // Signed net personal spend per category (not clamped at 0 so excess refunds restore the bucket).
   const categoryNetSpendMap = new Map<string, number>();
@@ -573,6 +654,9 @@ export function computeAllocationReport(input: ComputeAllocationReportInput): Al
       if (bucket.isActive) {
         return true;
       }
+      if (bucketsWithAnyMonthEntry.has(bucket.id)) {
+        return true;
+      }
       if (!snapshot) {
         return false;
       }
@@ -589,6 +673,7 @@ export function computeAllocationReport(input: ComputeAllocationReportInput): Al
   let totalOpeningPaise = 0;
   let totalContributionPaise = 0;
   let totalActualUsedPaise = 0;
+  let totalTransfersNetPaise = 0;
   let totalAdjustmentPaise = 0;
   let totalClosingPaise = 0;
 
@@ -618,12 +703,30 @@ export function computeAllocationReport(input: ComputeAllocationReportInput): Al
       actualUsedPaise += netInvestmentDeployedPaise;
     }
 
-    const adjustmentPaise = snapshot?.allocationAdjustmentsPaise[bucket.id] ?? 0;
-    const closingPaise = openingPaise + contributionPaise - actualUsedPaise + adjustmentPaise;
+    const monthlyVariancePaise = contributionPaise - actualUsedPaise;
+    const transfersNetPaise = transfersByBucket.get(bucket.id) ?? 0;
+    const legacyAdjustmentPaise = snapshot?.allocationAdjustmentsPaise[bucket.id] ?? 0;
+    const statefulAdjustmentPaise = adjustmentsByBucket.get(bucket.id) ?? 0;
+    const adjustmentPaise = legacyAdjustmentPaise + statefulAdjustmentPaise;
+    const closingSweepNetPaise = closingSweepByBucket.get(bucket.id) ?? 0;
+    const savingsSweepPaise = savingsSweepByBucket.get(bucket.id) ?? 0;
+    const postedMonthlyClosingPaise = postedClosingByBucket.get(bucket.id) ?? 0;
+    const hasPostedMonthlyClosing = bucketsWithPostedClosing.has(bucket.id);
+
+    // Zero-double-counting: postedMonthlyClosingPaise records monthlyVariancePaise on close,
+    // so closingPaise adds monthlyVariancePaise once (never both).
+    const closingPaise =
+      openingPaise +
+      monthlyVariancePaise +
+      transfersNetPaise +
+      adjustmentPaise +
+      closingSweepNetPaise +
+      savingsSweepPaise;
 
     totalOpeningPaise += openingPaise;
     totalContributionPaise += contributionPaise;
     totalActualUsedPaise += actualUsedPaise;
+    totalTransfersNetPaise += transfersNetPaise;
     totalAdjustmentPaise += adjustmentPaise;
     totalClosingPaise += closingPaise;
 
@@ -633,7 +736,13 @@ export function computeAllocationReport(input: ComputeAllocationReportInput): Al
       contributionPaise,
       contributionSource,
       actualUsedPaise,
+      monthlyVariancePaise,
+      transfersNetPaise,
       adjustmentPaise,
+      closingSweepNetPaise,
+      savingsSweepPaise,
+      postedMonthlyClosingPaise,
+      hasPostedMonthlyClosing,
       closingPaise,
     };
   });
@@ -655,6 +764,7 @@ export function computeAllocationReport(input: ComputeAllocationReportInput): Al
 
   const netSavingsPaise =
     incomePaise - expensesBudgetPaise - investmentsBudgetPaise - oneTimeExpensePaise;
+  const unsweptSavingsPaise = netSavingsPaise - postedSavingsSweepPaise;
 
   const currentMonthSavings: CurrentMonthSavingsBreakdown = {
     incomePaise,
@@ -664,15 +774,44 @@ export function computeAllocationReport(input: ComputeAllocationReportInput): Al
     netSavingsPaise,
   };
 
+  const staleCloseReasons: string[] = [];
+  if (snapshot?.closedAt && allocationEntries !== undefined) {
+    const hasClosingDiff = items.some(
+      (item) => item.monthlyVariancePaise !== item.postedMonthlyClosingPaise,
+    );
+    if (hasClosingDiff) {
+      staleCloseReasons.push('Monthly closing entries differ from current month activity.');
+    }
+    const hasUnsweptPolicyBucket =
+      includedBuckets.length > 1 &&
+      items.some(
+        (item) =>
+          getAllocationBucketMonthEndPolicy(item.bucket) === 'sweep_to_buffer' &&
+          item.closingPaise !== 0,
+      );
+    if (hasUnsweptPolicyBucket) {
+      staleCloseReasons.push('A Sweep to Buffer bucket has a non-zero closing balance.');
+    }
+    if (savingsSweepTargetBucketId !== null && unsweptSavingsPaise !== 0) {
+      staleCloseReasons.push('Current Month Savings changed after closing.');
+    }
+  }
+
   return {
     items,
     totalOpeningPaise,
     totalContributionPaise,
     totalActualUsedPaise,
+    totalTransfersNetPaise,
     totalAdjustmentPaise,
     totalClosingPaise,
     currentMonthSavings,
-    totalWithSavingsClosingPaise: totalClosingPaise + netSavingsPaise,
+    postedSavingsSweepPaise,
+    savingsSweepTargetBucketId,
+    unsweptSavingsPaise,
+    totalWithSavingsClosingPaise: totalClosingPaise + unsweptSavingsPaise,
+    hasStaleClose: staleCloseReasons.length > 0,
+    staleCloseReasons,
   };
 }
 
@@ -790,6 +929,394 @@ export function computeAllocationBucketEntries(
   });
 }
 
+export type BucketLedgerScope = 'month' | 'all_time';
+
+export interface BucketLedgerRow {
+  id: string;
+  entryDate: string;
+  monthKey: string;
+  entryKind: AllocationEntryKind;
+  amountPaise: number;
+  runningBalanceAfterPaise: number;
+  label: string;
+  note: string | null;
+  counterpartyBucketName: string | null;
+  isPreview: boolean;
+  isSystem: boolean;
+  isLegacyAdjustment: boolean;
+  entry: AllocationEntry | null;
+}
+
+export interface BucketLedgerResult {
+  openingPaise: number;
+  openingMonthKey: string | null;
+  rows: BucketLedgerRow[];
+  closingPaise: number;
+}
+
+function getAllocationEntrySortPriority(kind: AllocationEntryKind): number {
+  switch (kind) {
+    case 'transfer_out':
+    case 'transfer_in':
+    case 'adjustment':
+      return 0;
+    case 'monthly_closing':
+      return 1;
+    case 'closing_sweep_out':
+    case 'closing_sweep_in':
+      return 2;
+    case 'savings_sweep':
+      return 3;
+  }
+}
+
+function getAllocationEntryDefaultLabel(kind: AllocationEntryKind): string {
+  switch (kind) {
+    case 'transfer_out':
+      return 'Transfer Out';
+    case 'transfer_in':
+      return 'Transfer In';
+    case 'adjustment':
+      return 'Adjustment';
+    case 'monthly_closing':
+      return 'Monthly Closing';
+    case 'closing_sweep_out':
+      return 'Sweep to Buffer';
+    case 'closing_sweep_in':
+      return 'Sweep Received';
+    case 'savings_sweep':
+      return 'Monthly Savings';
+  }
+}
+
+function getMonthEndDate(monthKey: string): string {
+  const [yStr, mStr] = monthKey.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const lastDay = new Date(year, month, 0).getDate();
+  return `${monthKey}-${String(lastDay).padStart(2, '0')}`;
+}
+
+function compareAllocationEntriesAsc(a: AllocationEntry, b: AllocationEntry): number {
+  const byDate = a.entryDate.localeCompare(b.entryDate);
+  if (byDate !== 0) {
+    return byDate;
+  }
+  const byKind =
+    getAllocationEntrySortPriority(a.entryKind) - getAllocationEntrySortPriority(b.entryKind);
+  if (byKind !== 0) {
+    return byKind;
+  }
+  const byCreated = a.createdAt.localeCompare(b.createdAt);
+  if (byCreated !== 0) {
+    return byCreated;
+  }
+  return a.id.localeCompare(b.id);
+}
+
+export interface ComputeBucketLedgerEntriesInput {
+  item: AllocationBucketReportItem;
+  allEntries: readonly AllocationEntry[];
+  allSnapshots?: readonly MonthlyBalanceSnapshot[];
+  monthKey: string;
+  monthShortLabel: string;
+  scope: BucketLedgerScope;
+  isMonthClosed: boolean;
+}
+
+/**
+ * Computes chronological stateful ledger rows for a single allocation bucket (`month` or `all_time`),
+ * appending a muted `Pending Closing` preview row while the selected month is open.
+ */
+export function computeBucketLedgerEntries(
+  input: ComputeBucketLedgerEntriesInput,
+): BucketLedgerResult {
+  const { item, allEntries, allSnapshots = [], monthKey, monthShortLabel, scope, isMonthClosed } =
+    input;
+  const bucketId = item.bucket.id;
+
+  const activeBucketEntries = allEntries.filter(
+    (e) =>
+      e.deletedAt === null &&
+      e.bucketId === bucketId &&
+      (scope === 'all_time' || e.monthKey === monthKey),
+  );
+  activeBucketEntries.sort(compareAllocationEntriesAsc);
+
+  let openingPaise = item.openingPaise;
+  let openingMonthKey: string | null = monthKey;
+  if (scope === 'all_time') {
+    const snapshotsWithOpening = allSnapshots
+      .filter(
+        (s) =>
+          s.deletedAt === null &&
+          Object.prototype.hasOwnProperty.call(s.allocationOpeningsPaise, bucketId),
+      )
+      .sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+    if (snapshotsWithOpening.length > 0) {
+      openingPaise = snapshotsWithOpening[0]!.allocationOpeningsPaise[bucketId] ?? 0;
+      openingMonthKey = snapshotsWithOpening[0]!.monthKey;
+    } else {
+      openingPaise = item.openingPaise;
+      openingMonthKey = activeBucketEntries[0]?.monthKey ?? monthKey;
+    }
+  }
+
+  let runningBalance = openingPaise;
+  const rows: BucketLedgerRow[] = [];
+
+  for (const entry of activeBucketEntries) {
+    runningBalance += entry.amountPaise;
+    rows.push({
+      id: entry.id,
+      entryDate: entry.entryDate,
+      monthKey: entry.monthKey,
+      entryKind: entry.entryKind,
+      amountPaise: entry.amountPaise,
+      runningBalanceAfterPaise: runningBalance,
+      label: getAllocationEntryDefaultLabel(entry.entryKind),
+      note: entry.note,
+      counterpartyBucketName: entry.counterpartyBucketName,
+      isPreview: false,
+      isSystem: isSystemAllocationEntryKind(entry.entryKind),
+      isLegacyAdjustment: false,
+      entry,
+    });
+  }
+
+  // Include legacy snapshot adjustments for the selected month so running balance stays exact
+  const snapshotForSelected = allSnapshots.find((s) => s.deletedAt === null && s.monthKey === monthKey);
+  const legacyAdjPaise = snapshotForSelected?.allocationAdjustmentsPaise[bucketId] ?? 0;
+  if (legacyAdjPaise !== 0) {
+    runningBalance += legacyAdjPaise;
+    rows.push({
+      id: `legacy_adj_${monthKey}_${bucketId}`,
+      entryDate: getMonthEndDate(monthKey),
+      monthKey,
+      entryKind: 'adjustment',
+      amountPaise: legacyAdjPaise,
+      runningBalanceAfterPaise: runningBalance,
+      label: 'Legacy Adjustment',
+      note: `${monthShortLabel} snapshot adjustment`,
+      counterpartyBucketName: null,
+      isPreview: false,
+      isSystem: true,
+      isLegacyAdjustment: true,
+      entry: null,
+    });
+  }
+
+  const shouldAppendPreview =
+    !isMonthClosed &&
+    !item.hasPostedMonthlyClosing &&
+    (item.contributionPaise !== 0 || item.actualUsedPaise !== 0);
+
+  if (shouldAppendPreview) {
+    runningBalance += item.monthlyVariancePaise;
+    rows.push({
+      id: `preview_close_${monthKey}_${bucketId}`,
+      entryDate: getMonthEndDate(monthKey),
+      monthKey,
+      entryKind: 'monthly_closing',
+      amountPaise: item.monthlyVariancePaise,
+      runningBalanceAfterPaise: runningBalance,
+      label: 'Pending Closing',
+      note: `Allocated − Used (${monthShortLabel}, posts on close)`,
+      counterpartyBucketName: null,
+      isPreview: true,
+      isSystem: true,
+      isLegacyAdjustment: false,
+      entry: null,
+    });
+  }
+
+  return {
+    openingPaise,
+    openingMonthKey,
+    rows,
+    closingPaise: runningBalance,
+  };
+}
+
+export interface BuildCloseMonthEntriesInput {
+  monthKey: string;
+  monthEndDate: string;
+  monthShortLabel: string;
+  allocationReport: AllocationReport;
+  savingsSweepTargetBucketId: string | null;
+  closingSweepTargetBucketId: string | null;
+  existingMonthEntries: readonly AllocationEntry[];
+  actorUid: string;
+  nowIso: string;
+}
+
+export interface BuildCloseMonthEntriesResult {
+  upsertEntries: AllocationEntry[];
+  obsoleteEntryIds: string[];
+  postCloseAllocationOpeningsPaise: Record<string, number>;
+}
+
+/**
+ * Generates deterministic, idempotent closing entries (`monthly_closing`, paired
+ * `closing_sweep_out`/`closing_sweep_in`, and `savings_sweep`) for a month close/re-close.
+ */
+export function buildCloseMonthEntries(
+  input: BuildCloseMonthEntriesInput,
+): BuildCloseMonthEntriesResult {
+  const {
+    monthKey,
+    monthEndDate,
+    monthShortLabel,
+    allocationReport,
+    savingsSweepTargetBucketId,
+    closingSweepTargetBucketId,
+    existingMonthEntries,
+    actorUid,
+    nowIso,
+  } = input;
+
+  const bucketNameById = new Map(allocationReport.items.map((i) => [i.bucket.id, i.bucket.name]));
+  const hasClosingTarget = Boolean(
+    closingSweepTargetBucketId && bucketNameById.has(closingSweepTargetBucketId),
+  );
+  const closingTargetName = hasClosingTarget && closingSweepTargetBucketId
+    ? (bucketNameById.get(closingSweepTargetBucketId) ?? 'Buffer')
+    : null;
+
+  const upsertEntries: AllocationEntry[] = [];
+  const postCloseAllocationOpeningsPaise: Record<string, number> = {};
+  const sweepInAccumulatorByTarget = new Map<string, number>();
+
+  for (const item of allocationReport.items) {
+    const bucketId = item.bucket.id;
+    const variance = item.monthlyVariancePaise;
+
+    if (variance !== 0) {
+      upsertEntries.push({
+        id: buildMonthlyClosingEntryId(monthKey, bucketId),
+        bucketId,
+        monthKey,
+        entryDate: monthEndDate,
+        entryKind: 'monthly_closing',
+        amountPaise: variance,
+        transferGroupId: null,
+        counterpartyBucketId: null,
+        counterpartyBucketName: null,
+        note: `${monthShortLabel} monthly closing`,
+        createdByUid: actorUid,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      });
+    }
+
+    const preSweepBalance =
+      item.openingPaise + variance + item.transfersNetPaise + item.adjustmentPaise;
+    const policy = getAllocationBucketMonthEndPolicy(item.bucket);
+    const shouldSweep =
+      policy === 'sweep_to_buffer' &&
+      hasClosingTarget &&
+      closingSweepTargetBucketId !== null &&
+      closingSweepTargetBucketId !== bucketId &&
+      preSweepBalance !== 0;
+
+    if (shouldSweep && closingSweepTargetBucketId) {
+      const groupId = buildClosingSweepGroupId(monthKey, bucketId);
+      upsertEntries.push({
+        id: buildClosingSweepOutEntryId(monthKey, bucketId),
+        bucketId,
+        monthKey,
+        entryDate: monthEndDate,
+        entryKind: 'closing_sweep_out',
+        amountPaise: -preSweepBalance,
+        transferGroupId: groupId,
+        counterpartyBucketId: closingSweepTargetBucketId,
+        counterpartyBucketName: closingTargetName,
+        note: `${monthShortLabel} closing sweep`,
+        createdByUid: actorUid,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      });
+      upsertEntries.push({
+        id: buildClosingSweepInEntryId(monthKey, bucketId),
+        bucketId: closingSweepTargetBucketId,
+        monthKey,
+        entryDate: monthEndDate,
+        entryKind: 'closing_sweep_in',
+        amountPaise: preSweepBalance,
+        transferGroupId: groupId,
+        counterpartyBucketId: bucketId,
+        counterpartyBucketName: item.bucket.name,
+        note: `${monthShortLabel} closing sweep`,
+        createdByUid: actorUid,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      });
+      postCloseAllocationOpeningsPaise[bucketId] = 0;
+      sweepInAccumulatorByTarget.set(
+        closingSweepTargetBucketId,
+        (sweepInAccumulatorByTarget.get(closingSweepTargetBucketId) ?? 0) + preSweepBalance,
+      );
+    } else {
+      postCloseAllocationOpeningsPaise[bucketId] = preSweepBalance;
+    }
+  }
+
+  for (const [targetId, delta] of sweepInAccumulatorByTarget.entries()) {
+    postCloseAllocationOpeningsPaise[targetId] =
+      (postCloseAllocationOpeningsPaise[targetId] ?? 0) + delta;
+  }
+
+  const netSavingsPaise = allocationReport.currentMonthSavings.netSavingsPaise;
+  if (
+    savingsSweepTargetBucketId &&
+    bucketNameById.has(savingsSweepTargetBucketId) &&
+    netSavingsPaise !== 0
+  ) {
+    upsertEntries.push({
+      id: buildSavingsSweepEntryId(monthKey),
+      bucketId: savingsSweepTargetBucketId,
+      monthKey,
+      entryDate: monthEndDate,
+      entryKind: 'savings_sweep',
+      amountPaise: netSavingsPaise,
+      transferGroupId: null,
+      counterpartyBucketId: null,
+      counterpartyBucketName: null,
+      note: `${monthShortLabel} savings sweep`,
+      createdByUid: actorUid,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+    });
+    postCloseAllocationOpeningsPaise[savingsSweepTargetBucketId] =
+      (postCloseAllocationOpeningsPaise[savingsSweepTargetBucketId] ?? 0) + netSavingsPaise;
+  }
+
+  const upsertIdSet = new Set(upsertEntries.map((e) => e.id));
+  const obsoleteEntryIds = existingMonthEntries
+    .filter(
+      (e) =>
+        e.deletedAt === null &&
+        e.monthKey === monthKey &&
+        isSystemAllocationEntryKind(e.entryKind) &&
+        !upsertIdSet.has(e.id),
+    )
+    .map((e) => e.id);
+
+  return {
+    upsertEntries,
+    obsoleteEntryIds,
+    postCloseAllocationOpeningsPaise,
+  };
+}
+
 export type ReconciliationStatus = 'balanced' | 'unallocated' | 'over_allocated';
 
 export interface MonthReconciliationInput {
@@ -874,6 +1401,7 @@ export interface BuildNextMonthCarryForwardSnapshotInput {
   };
   existingNextSnapshot: MonthlyBalanceSnapshot | null;
   savingsSweepTargetBucketId?: string | null;
+  postCloseAllocationOpeningsPaise?: Record<string, number>;
   actorUid: string;
   nowIso: string;
 }
@@ -887,6 +1415,7 @@ export function buildNextMonthCarryForwardSnapshot(
     allocationReport,
     existingNextSnapshot,
     savingsSweepTargetBucketId = null,
+    postCloseAllocationOpeningsPaise,
     actorUid,
     nowIso,
   } = input;
@@ -898,19 +1427,24 @@ export function buildNextMonthCarryForwardSnapshot(
     accountOpeningsPaise[acc.sourceId] = acc.closingBalancePaise;
   }
 
-  const allocationOpeningsPaise: Record<string, number> = {};
-  for (const item of allocationReport.items) {
-    allocationOpeningsPaise[item.bucket.id] = item.closingPaise;
-  }
+  let allocationOpeningsPaise: Record<string, number>;
+  if (postCloseAllocationOpeningsPaise) {
+    allocationOpeningsPaise = { ...postCloseAllocationOpeningsPaise };
+  } else {
+    allocationOpeningsPaise = {};
+    for (const item of allocationReport.items) {
+      allocationOpeningsPaise[item.bucket.id] = item.closingPaise;
+    }
 
-  const sweepPaise = allocationReport.currentMonthSavings?.netSavingsPaise ?? 0;
-  if (
-    savingsSweepTargetBucketId &&
-    sweepPaise !== 0 &&
-    Object.prototype.hasOwnProperty.call(allocationOpeningsPaise, savingsSweepTargetBucketId)
-  ) {
-    allocationOpeningsPaise[savingsSweepTargetBucketId] =
-      (allocationOpeningsPaise[savingsSweepTargetBucketId] ?? 0) + sweepPaise;
+    const sweepPaise = allocationReport.currentMonthSavings?.netSavingsPaise ?? 0;
+    if (
+      savingsSweepTargetBucketId &&
+      sweepPaise !== 0 &&
+      Object.prototype.hasOwnProperty.call(allocationOpeningsPaise, savingsSweepTargetBucketId)
+    ) {
+      allocationOpeningsPaise[savingsSweepTargetBucketId] =
+        (allocationOpeningsPaise[savingsSweepTargetBucketId] ?? 0) + sweepPaise;
+    }
   }
 
   return {
@@ -1002,12 +1536,15 @@ export function selectTopAllocations(
   }));
 
   if (hasCurrentMonthSavingsActivity(report.currentMonthSavings)) {
-    entries.push({
-      kind: 'savings',
-      id: CURRENT_MONTH_SAVINGS_BUCKET_ID,
-      closingPaise: report.currentMonthSavings.netSavingsPaise,
-      savings: report.currentMonthSavings,
-    });
+    const savingsClosing = report.unsweptSavingsPaise;
+    if (savingsClosing !== 0 || report.postedSavingsSweepPaise === 0) {
+      entries.push({
+        kind: 'savings',
+        id: CURRENT_MONTH_SAVINGS_BUCKET_ID,
+        closingPaise: savingsClosing,
+        savings: report.currentMonthSavings,
+      });
+    }
   }
 
   return entries
