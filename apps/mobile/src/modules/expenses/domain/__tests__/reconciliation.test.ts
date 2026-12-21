@@ -8,7 +8,11 @@ import {
   computeCurrentMonthSavingsEntries,
   computeMonthReconciliation,
   computePendingReceivablesAsOfPaise,
+  CURRENT_MONTH_SAVINGS_BUCKET_ID,
+  hasCurrentMonthSavingsActivity,
   resolveLedgerTransactionDeltaPaise,
+  selectTopAccounts,
+  selectTopAllocations,
 } from '../reconciliation';
 import {
   type AllocationBucket,
@@ -1348,6 +1352,120 @@ describe('reconciliation & account ledger engine (BOW-14)', () => {
       expect(nextJan.accountOpeningsPaise.bank_1! + receivables).toBe(
         300_000 - 250_000 + 0 + 8_000_000,
       );
+    });
+  });
+
+  describe('selectTopAccounts and selectTopAllocations', () => {
+    it('ranks accounts by absolute closing balance desc with deterministic tie-breakers', () => {
+      const sources: PaymentSource[] = [
+        makeSource({ id: 'bank_small', friendlyName: 'Small Bank' }),
+        makeSource({ id: 'bank_big', friendlyName: 'Big Bank' }),
+        makeSource({ id: 'cc_high', friendlyName: 'High Card', sourceType: 'credit_card' }),
+        makeSource({ id: 'cash_tie', friendlyName: 'Cash', sourceType: 'cash' }),
+        makeSource({ id: 'bank_tie', friendlyName: 'Alpha Bank' }),
+        makeSource({ id: 'cc_low', friendlyName: 'Low Card', sourceType: 'credit_card' }),
+      ];
+
+      const snapshot = makeSnapshot({
+        monthKey: '2026-12',
+        accountOpeningsPaise: {
+          bank_small: 500_000,
+          bank_big: 2_000_000,
+          cc_high: -3_500_000,
+          cash_tie: 1_000_000,
+          bank_tie: 1_000_000,
+          cc_low: -200_000,
+        },
+      });
+
+      const ledgers = computeAccountLedgers({
+        paymentSources: sources,
+        transactions: [],
+        snapshot,
+      });
+
+      const top5 = selectTopAccounts(ledgers.allAccounts, 5);
+      expect(top5.map((a) => a.sourceId)).toEqual([
+        'cc_high',
+        'bank_big',
+        'bank_tie',
+        'cash_tie',
+        'bank_small',
+      ]);
+      expect(selectTopAccounts(ledgers.allAccounts, 0)).toEqual([]);
+    });
+
+    it('includes active auto Savings in top allocations sorted by closing desc', () => {
+      const buckets: AllocationBucket[] = [
+        makeBucket({ id: 'b1', name: 'Emergency', sortOrder: 1 }),
+        makeBucket({ id: 'b2', name: 'Travel', sortOrder: 2 }),
+        makeBucket({ id: 'b3', name: 'Groceries', sortOrder: 3 }),
+        makeBucket({ id: 'b4', name: 'Dining', sortOrder: 4 }),
+        makeBucket({ id: 'b5', name: 'Bills', sortOrder: 5 }),
+      ];
+      const snapshot = makeSnapshot({
+        monthKey: '2026-12',
+        allocationOpeningsPaise: {
+          b1: 5_000_000,
+          b2: 2_000_000,
+          b3: 1_000_000,
+          b4: 500_000,
+          b5: 100_000,
+        },
+      });
+      const txs: Expense[] = [
+        makeTx({
+          id: 'inc_1',
+          type: 'income',
+          categoryId: 'cat_salary',
+          categoryName: 'Salary',
+          amountPaise: 3_000_000,
+        }),
+      ];
+
+      const report = computeAllocationReport({
+        buckets,
+        transactions: txs,
+        budgetConfig: null,
+        snapshot,
+      });
+
+      expect(hasCurrentMonthSavingsActivity(report.currentMonthSavings)).toBe(true);
+      const top5 = selectTopAllocations(report, 5);
+      expect(top5.map((entry) => entry.id)).toEqual([
+        'b1',
+        CURRENT_MONTH_SAVINGS_BUCKET_ID,
+        'b2',
+        'b3',
+        'b4',
+      ]);
+      expect(top5[1]?.kind).toBe('savings');
+    });
+
+    it('omits Savings when there is no activity and prefers user buckets on ties', () => {
+      const buckets: AllocationBucket[] = [
+        makeBucket({ id: 'b_second', name: 'Beta', sortOrder: 2 }),
+        makeBucket({ id: 'b_first', name: 'Alpha', sortOrder: 1 }),
+      ];
+      const snapshot = makeSnapshot({
+        monthKey: '2026-12',
+        allocationOpeningsPaise: {
+          b_second: 1_000_000,
+          b_first: 1_000_000,
+        },
+      });
+
+      const report = computeAllocationReport({
+        buckets,
+        transactions: [],
+        budgetConfig: null,
+        snapshot,
+      });
+
+      expect(hasCurrentMonthSavingsActivity(report.currentMonthSavings)).toBe(false);
+      const top = selectTopAllocations(report, 5);
+      expect(top.map((entry) => entry.id)).toEqual(['b_first', 'b_second']);
+      expect(selectTopAllocations(report, 0)).toEqual([]);
     });
   });
 });

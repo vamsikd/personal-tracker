@@ -5,6 +5,7 @@ import {
   type CategoryIconKey,
   type Expense,
   type ExpenseCategory,
+  getTransactionAdvanceDirection,
   getTransactionInvestmentDirection,
   type PaymentSource,
 } from './types';
@@ -146,6 +147,79 @@ export function buildTrailingMonthWindows(year: number, month: number, count: nu
     windows.push(buildMonthWindow(year, month + offset));
   }
   return windows;
+}
+
+export interface MonthRange {
+  start: MonthWindow;
+  end: MonthWindow;
+  startDate: string;
+  endDate: string;
+  monthCount: number;
+  isSingleMonth: boolean;
+  label: string;
+}
+
+export function buildMonthRange(start: MonthWindow, end?: MonthWindow): MonthRange {
+  const rawEnd = end ?? start;
+  const [normStart, normEnd] =
+    start.monthKey <= rawEnd.monthKey ? [start, rawEnd] : [rawEnd, start];
+  const monthCount =
+    (normEnd.year - normStart.year) * 12 + (normEnd.month - normStart.month) + 1;
+  const isSingleMonth = monthCount === 1;
+  const label = isSingleMonth
+    ? normStart.fullLabel
+    : normStart.year === normEnd.year
+      ? `${normStart.shortLabel} – ${normEnd.shortLabel} ${normEnd.year}`
+      : `${normStart.fullLabel} – ${normEnd.fullLabel}`;
+
+  return {
+    start: normStart,
+    end: normEnd,
+    startDate: normStart.startDate,
+    endDate: normEnd.endDate,
+    monthCount,
+    isSingleMonth,
+    label,
+  };
+}
+
+export function buildIndianFiscalYearRange(
+  reference: Pick<MonthWindow, 'year' | 'month'>,
+): MonthRange {
+  const fyStartYear = reference.month >= 4 ? reference.year : reference.year - 1;
+  return buildMonthRange(
+    buildMonthWindow(fyStartYear, 4),
+    buildMonthWindow(reference.year, reference.month),
+  );
+}
+
+export function scaleBudgetConfigForMonths(
+  budgetConfig: BudgetConfig | null,
+  monthCount: number,
+): BudgetConfig | null {
+  const safeCount = Math.max(1, Math.trunc(monthCount));
+  if (!budgetConfig || safeCount <= 1) {
+    return budgetConfig;
+  }
+
+  const scaledCategoryLimits: Record<string, number> = {};
+  for (const [categoryId, limitPaise] of Object.entries(budgetConfig.categoryLimits)) {
+    scaledCategoryLimits[categoryId] =
+      Number.isInteger(limitPaise) && limitPaise > 0 ? limitPaise * safeCount : limitPaise;
+  }
+
+  return {
+    ...budgetConfig,
+    monthlyLimitPaise:
+      budgetConfig.monthlyLimitPaise !== null
+        ? budgetConfig.monthlyLimitPaise * safeCount
+        : null,
+    monthlyInvestmentTargetPaise:
+      budgetConfig.monthlyInvestmentTargetPaise != null
+        ? budgetConfig.monthlyInvestmentTargetPaise * safeCount
+        : budgetConfig.monthlyInvestmentTargetPaise,
+    categoryLimits: scaledCategoryLimits,
+  };
 }
 
 export function resolveBudgetStatus(
@@ -762,10 +836,12 @@ export function computeCategoryRolloverReport(
   expenses: readonly Expense[],
   budgetConfig: BudgetConfig | null,
   categories: readonly ExpenseCategory[],
+  monthCount = 1,
 ): CategoryRolloverReport {
+  const effectiveBudget = scaleBudgetConfigForMonths(budgetConfig, monthCount);
   const active = expenses.filter((item) => item.deletedAt === null);
   const categoryById = new Map(categories.map((cat) => [cat.id, cat]));
-  const warningThresholdPct = budgetConfig?.warningThresholdPct ?? 80;
+  const warningThresholdPct = effectiveBudget?.warningThresholdPct ?? 80;
 
   let regularGross = 0;
   let regularRefund = 0;
@@ -859,7 +935,7 @@ export function computeCategoryRolloverReport(
   }
 
   const totalActualPaise = Math.max(0, regularGross - regularRefund);
-  const totalBudgetPaise = deriveExpensesMonthlyLimitPaise(budgetConfig, categories);
+  const totalBudgetPaise = deriveExpensesMonthlyLimitPaise(effectiveBudget, categories);
   const regularSummary: RegularRolloverSummary = {
     totalBudgetPaise,
     totalActualPaise,
@@ -868,8 +944,8 @@ export function computeCategoryRolloverReport(
   };
 
   const regularLimitById = new Map<string, number>();
-  if (budgetConfig) {
-    for (const [categoryId, limitPaise] of Object.entries(budgetConfig.categoryLimits)) {
+  if (effectiveBudget) {
+    for (const [categoryId, limitPaise] of Object.entries(effectiveBudget.categoryLimits)) {
       if (!Number.isInteger(limitPaise) || limitPaise <= 0 || isOneTimeCategory(categoryId)) {
         continue;
       }
@@ -937,7 +1013,7 @@ export function computeCategoryRolloverReport(
     });
 
   const investmentTotal = investmentSent - investmentReceived;
-  const invBudgetPaise = budgetConfig?.monthlyInvestmentTargetPaise ?? null;
+  const invBudgetPaise = effectiveBudget?.monthlyInvestmentTargetPaise ?? null;
   const totalAbsCategoryNet = Array.from(invCatMap.values()).reduce(
     (sum, data) => sum + Math.abs(data.sentPaise - data.receivedPaise),
     0,
@@ -1012,4 +1088,78 @@ export function computeCategoryRolloverReport(
     investments,
     oneTime,
   };
+}
+
+export interface TransactionSearchOptions {
+  categoryName?: string;
+  paymentSourceName?: string;
+}
+
+/**
+ * Matches a transaction against a user search query across:
+ * notes/merchant/description/counterparty, expense type, category, payment source, and amount.
+ */
+export function matchesTransactionSearch(
+  item: Expense,
+  rawQuery: string,
+  options?: TransactionSearchOptions,
+): boolean {
+  const queryLower = rawQuery.trim().toLowerCase();
+  if (queryLower.length === 0) {
+    return true;
+  }
+
+  const counterparty =
+    item.type === 'expense' || item.type === 'advance'
+      ? (item.receivable?.counterpartyName ?? '')
+      : '';
+  const advDir = getTransactionAdvanceDirection(item);
+  const typeHints =
+    advDir === 'given'
+      ? 'advance sent given'
+      : advDir === 'received'
+        ? 'advance received'
+        : item.type === 'expense' && item.receivable
+          ? 'shared'
+          : item.type === 'investment'
+            ? getTransactionInvestmentDirection(item) === 'in'
+              ? 'redeem'
+              : 'invest'
+            : '';
+
+  const haystack = [
+    item.merchant ?? '',
+    item.notes ?? '',
+    item.description ?? '',
+    counterparty,
+    item.type,
+    typeHints,
+    options?.categoryName ?? '',
+    item.categoryName,
+    item.subcategory ?? '',
+    options?.paymentSourceName ?? '',
+    item.paymentSourceName,
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  if (haystack.includes(queryLower)) {
+    return true;
+  }
+
+  const compactQuery = rawQuery.replace(/[₹,\s]/g, '');
+  if (compactQuery.length > 0 && /^\d+(\.\d*)?$/.test(compactQuery)) {
+    const wholeRupees = String(Math.floor(item.amountPaise / 100));
+    const exactRupees = String(item.amountPaise / 100);
+    const fixedRupees = (item.amountPaise / 100).toFixed(2);
+    if (
+      wholeRupees.includes(compactQuery) ||
+      exactRupees.includes(compactQuery) ||
+      fixedRupees.includes(compactQuery)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }

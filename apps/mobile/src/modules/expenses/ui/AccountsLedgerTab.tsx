@@ -6,7 +6,6 @@ import {
   CreditCard,
   Landmark,
   Pencil,
-  PieChart,
   Plus,
   Receipt,
 } from 'lucide-react-native';
@@ -21,7 +20,6 @@ import {
   Card,
   InfoTip,
   SectionCard,
-  SegmentedControl,
   Separator,
   Text,
 } from '@/components/ui';
@@ -32,38 +30,20 @@ import {
   type AccountLedgersReport,
   type AccountStatement,
   type AccountStatementEntry,
-  compareExpensesByRecency,
-  type Expense,
   type ExpenseCategory,
   type MonthWindow,
-  type PaymentSource,
-  type PaymentSourceBreakdownItem,
 } from '../domain';
 
 import { BankBadge } from './BankBadge';
 import { CategoryBadge } from './categoryVisuals';
-import {
-  BreakdownDrilldownView,
-  BreakdownListRow,
-  BreakdownSummaryRow,
-} from './SpendBreakdownRow';
-
-export type AccountsTabMode = 'ledger' | 'spend_only';
 
 export interface AccountsLedgerTabProps {
   selectedMonth: MonthWindow;
   ledgers: AccountLedgersReport;
-  spendBreakdown: readonly PaymentSourceBreakdownItem[];
-  monthExpenses: readonly Expense[];
   categoryById: ReadonlyMap<string, ExpenseCategory>;
-  sourceById: ReadonlyMap<string, PaymentSource>;
   canWrite: boolean;
-  mode: AccountsTabMode;
-  onModeChange: (next: AccountsTabMode) => void;
   selectedLedgerAccountId: string | null;
   onSelectLedgerAccount: (sourceId: string | null) => void;
-  selectedSpendSourceId: string | null;
-  onSelectSpendSource: (sourceId: string | null) => void;
   onOpenOpeningBalances: (focusSourceId?: string | null) => void;
   onAddMissingTransaction: (sourceId: string) => void;
   onSelectTransaction: (expenseId: string) => void;
@@ -214,17 +194,10 @@ function StatementEntryRow({
 export function AccountsLedgerTab({
   selectedMonth,
   ledgers,
-  spendBreakdown,
-  monthExpenses,
   categoryById,
-  sourceById,
   canWrite,
-  mode,
-  onModeChange,
   selectedLedgerAccountId,
   onSelectLedgerAccount,
-  selectedSpendSourceId,
-  onSelectSpendSource,
   onOpenOpeningBalances,
   onAddMissingTransaction,
   onSelectTransaction,
@@ -233,34 +206,6 @@ export function AccountsLedgerTab({
   onOpenCloseMonth,
 }: AccountsLedgerTabProps) {
   const { palette } = useTheme();
-
-  const totalSourceOutflowPaise = useMemo(
-    () => spendBreakdown.reduce((sum, src) => sum + src.amountPaise, 0),
-    [spendBreakdown],
-  );
-
-  const selectedSpendSummary = useMemo(
-    () =>
-      selectedSpendSourceId
-        ? (spendBreakdown.find((s) => s.paymentSourceId === selectedSpendSourceId) ?? null)
-        : null,
-    [selectedSpendSourceId, spendBreakdown],
-  );
-
-  const selectedSpendTransactions = useMemo(
-    () =>
-      selectedSpendSourceId
-        ? monthExpenses
-            .filter(
-              (item) =>
-                (item.type === 'expense' ||
-                  (item.type === 'advance' && item.advanceDirection === 'given')) &&
-                (item.paymentSourceId ?? 'src_other') === selectedSpendSourceId,
-            )
-            .sort(compareExpensesByRecency)
-        : [],
-    [monthExpenses, selectedSpendSourceId],
-  );
 
   const selectedAccountStatement: AccountStatement | null = useMemo(() => {
     if (!selectedLedgerAccountId || selectedLedgerAccountId === 'src_other') {
@@ -272,7 +217,7 @@ export function AccountsLedgerTab({
   const isViewingOther = selectedLedgerAccountId === 'src_other';
 
   // Drill-down: Account Ledger statement (normal account or Other)
-  if (mode === 'ledger' && (selectedAccountStatement || isViewingOther)) {
+  if (selectedAccountStatement || isViewingOther) {
     const isCreditCard = selectedAccountStatement?.sourceType === 'credit_card';
     const entries = isViewingOther
       ? ledgers.otherSourceSummary.entries
@@ -497,124 +442,9 @@ export function AccountsLedgerTab({
     );
   }
 
-  // Drill-down: Spend Only breakdown
-  if (mode === 'spend_only' && selectedSpendSummary) {
-    const meta = sourceById.get(selectedSpendSummary.paymentSourceId);
-    return (
-      <BreakdownDrilldownView
-        backLabel="Back to Accounts"
-        onBack={() => onSelectSpendSource(null)}
-        summary={
-          <BreakdownSummaryRow
-            icon={
-              <BankBadge
-                name={selectedSpendSummary.paymentSourceName}
-                institutionName={meta?.institutionName}
-                sourceType={meta?.sourceType}
-                size="sm"
-              />
-            }
-            title={selectedSpendSummary.paymentSourceName}
-            amountPaise={selectedSpendSummary.amountPaise}
-            percentage={selectedSpendSummary.sharePct}
-            denominatorPaise={totalSourceOutflowPaise}
-            barColor={palette.primary}
-          />
-        }
-        transactions={selectedSpendTransactions}
-        categoryById={categoryById}
-        onSelectTransaction={onSelectTransaction}
-      />
-    );
-  }
-
   return (
     <View className="gap-3">
-      <SegmentedControl<AccountsTabMode>
-        accessibilityLabel="Accounts view mode"
-        value={mode}
-        onChange={(next) => {
-          onModeChange(next);
-          onSelectLedgerAccount(null);
-          onSelectSpendSource(null);
-        }}
-        options={[
-          {
-            value: 'ledger',
-            label: 'Account Ledger',
-            renderIcon: (selected) => (
-              <Landmark
-                size={14}
-                color={selected ? palette.primary : palette.mutedForeground}
-              />
-            ),
-          },
-          {
-            value: 'spend_only',
-            label: 'Spend Only',
-            renderIcon: (selected) => (
-              <PieChart
-                size={14}
-                color={selected ? palette.primary : palette.mutedForeground}
-              />
-            ),
-          },
-        ]}
-      />
-
-      {mode === 'spend_only' ? (
-        <View className="gap-3">
-          <Card className="px-3 py-2.5">
-            <Text variant="caption">
-              Spend-only view: shows expenses and advances given at full swipe amount. Excludes
-              income, refunds, investments, and transfers.
-            </Text>
-          </Card>
-
-          <SectionCard
-            title="By Payment Source"
-            icon={<CreditCard size={16} color={palette.primary} />}
-            count={spendBreakdown.length}
-            compact
-          >
-            {spendBreakdown.length === 0 ? (
-              <Text variant="caption">
-                {`No expenses recorded for ${selectedMonth.fullLabel}.`}
-              </Text>
-            ) : (
-              <View className="gap-3 pt-1">
-                {spendBreakdown.map((src, idx) => {
-                  const meta = sourceById.get(src.paymentSourceId);
-                  return (
-                    <React.Fragment key={src.paymentSourceId}>
-                      {idx > 0 ? <Separator /> : null}
-                      <BreakdownListRow
-                        icon={
-                          <BankBadge
-                            name={src.paymentSourceName}
-                            institutionName={meta?.institutionName}
-                            sourceType={meta?.sourceType}
-                            size="sm"
-                          />
-                        }
-                        title={src.paymentSourceName}
-                        transactionCount={src.transactionCount}
-                        amountPaise={src.amountPaise}
-                        percentage={src.sharePct}
-                        denominatorPaise={totalSourceOutflowPaise}
-                        barColor={palette.primary}
-                        onPress={() => onSelectSpendSource(src.paymentSourceId)}
-                      />
-                    </React.Fragment>
-                  );
-                })}
-              </View>
-            )}
-          </SectionCard>
-        </View>
-      ) : (
-        <View className="gap-3">
-          <Card className="gap-3">
+      <Card className="gap-3">
             <View className="flex-row items-center justify-between gap-2">
               <View className="flex-row items-center gap-1.5">
                 <Text variant="caption" className="font-medium">
@@ -843,8 +673,6 @@ export function AccountsLedgerTab({
               onPress={onOpenCloseMonth}
             />
           ) : null}
-        </View>
-      )}
     </View>
   );
 }

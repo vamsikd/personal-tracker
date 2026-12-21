@@ -933,3 +933,100 @@ export function buildNextMonthCarryForwardSnapshot(
     closedByUid: existingNextSnapshot?.closedByUid ?? null,
   };
 }
+
+export function hasCurrentMonthSavingsActivity(cms: CurrentMonthSavingsBreakdown): boolean {
+  return (
+    cms.netSavingsPaise !== 0 ||
+    cms.incomePaise !== 0 ||
+    cms.expensesBudgetPaise !== 0 ||
+    cms.investmentsBudgetPaise !== 0 ||
+    cms.oneTimeExpensePaise !== 0
+  );
+}
+
+/**
+ * Selects top accounts sorted descending by absolute closing balance (`|closingBalancePaise|`),
+ * so high credit card dues surface alongside large bank balances.
+ */
+export function selectTopAccounts(
+  accounts: readonly AccountStatement[],
+  limit = 5,
+): AccountStatement[] {
+  const safeLimit = Math.max(0, limit);
+  if (safeLimit === 0 || accounts.length === 0) {
+    return [];
+  }
+  return [...accounts]
+    .sort(
+      (a, b) =>
+        Math.abs(b.closingBalancePaise) - Math.abs(a.closingBalancePaise) ||
+        b.closingBalancePaise - a.closingBalancePaise ||
+        b.transactionCount - a.transactionCount ||
+        a.sourceName.localeCompare(b.sourceName, undefined, { sensitivity: 'base' }),
+    )
+    .slice(0, safeLimit);
+}
+
+export type TopAllocationEntry =
+  | {
+      kind: 'bucket';
+      id: string;
+      closingPaise: number;
+      item: AllocationBucketReportItem;
+    }
+  | {
+      kind: 'savings';
+      id: typeof CURRENT_MONTH_SAVINGS_BUCKET_ID;
+      closingPaise: number;
+      savings: CurrentMonthSavingsBreakdown;
+    };
+
+/**
+ * Selects top allocations sorted descending by `closingPaise`, including the dynamic
+ * auto Savings row when it has activity in the month.
+ */
+export function selectTopAllocations(
+  report: AllocationReport,
+  limit = 5,
+): TopAllocationEntry[] {
+  const safeLimit = Math.max(0, limit);
+  if (safeLimit === 0) {
+    return [];
+  }
+
+  const entries: TopAllocationEntry[] = report.items.map((item) => ({
+    kind: 'bucket',
+    id: item.bucket.id,
+    closingPaise: item.closingPaise,
+    item,
+  }));
+
+  if (hasCurrentMonthSavingsActivity(report.currentMonthSavings)) {
+    entries.push({
+      kind: 'savings',
+      id: CURRENT_MONTH_SAVINGS_BUCKET_ID,
+      closingPaise: report.currentMonthSavings.netSavingsPaise,
+      savings: report.currentMonthSavings,
+    });
+  }
+
+  return entries
+    .sort((a, b) => {
+      if (b.closingPaise !== a.closingPaise) {
+        return b.closingPaise - a.closingPaise;
+      }
+      if (a.kind !== b.kind) {
+        return a.kind === 'bucket' ? -1 : 1;
+      }
+      if (a.kind === 'bucket' && b.kind === 'bucket') {
+        return (
+          a.item.bucket.sortOrder - b.item.bucket.sortOrder ||
+          a.item.bucket.name.localeCompare(b.item.bucket.name, undefined, {
+            sensitivity: 'base',
+          })
+        );
+      }
+      return 0;
+    })
+    .slice(0, safeLimit);
+}

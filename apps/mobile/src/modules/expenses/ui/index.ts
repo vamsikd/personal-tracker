@@ -15,7 +15,12 @@ export { ExpenseInsightsScreen } from './ExpenseInsightsScreen';
 export { ExpenseSettingsScreen } from './ExpenseSettingsScreen';
 export { ExpenseTransactionsScreen } from './ExpenseTransactionsScreen';
 export { MerchantAliasesScreen } from './MerchantAliasesScreen';
-export { MonthSwitcher, type MonthSwitcherProps } from './MonthSwitcher';
+export {
+  MonthRangeSwitcher,
+  type MonthRangeSwitcherProps,
+  MonthSwitcher,
+  type MonthSwitcherProps,
+} from './MonthSwitcher';
 export { PaymentSourcesScreen } from './PaymentSourcesScreen';
 export { ReceivablesScreen } from './ReceivablesScreen';
 export {

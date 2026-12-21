@@ -4,9 +4,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  CreditCard,
-  Landmark,
-  PiggyBank,
   Sparkles,
   Tag,
   TrendingUp,
@@ -27,10 +24,8 @@ import { useTheme } from '@/core/theme';
 import { formatPaise } from '@/core/utils';
 
 import {
-  type BudgetStatus,
   isOneTimeCategory,
   type MonthlySummary,
-  type MonthReconciliation,
   ONE_TIME_CATEGORY_ID,
   resolveBudgetStatus,
 } from '../domain';
@@ -38,22 +33,16 @@ import {
 import { BudgetRing } from './BudgetRing';
 import { CATEGORY_ICON_MAP, getCategorySwatch } from './categoryVisuals';
 
-type KpiCardIndex = 0 | 1 | 2;
+type KpiCardIndex = 0 | 1;
 
 export interface HomeKpiCarouselProps {
   summary: MonthlySummary;
   selectedMonthLabel: string;
   pendingReceivablesPaise: number;
   safeToSpendPerDayPaise: number | null;
-  reconciliation: MonthReconciliation;
-  investmentAllocationsPaise: number;
-  expenseAndBufferAllocationsPaise: number;
-  currentMonthSavingsPaise: number;
   canWrite: boolean;
   onPressBudget: () => void;
   onPressReceivables?: () => void;
-  onPressNetPosition?: () => void;
-  onPressAccounts?: () => void;
   onPressCategory?: (categoryId: string) => void;
   onPressInvestments?: () => void;
 }
@@ -63,15 +52,9 @@ export function HomeKpiCarousel({
   selectedMonthLabel,
   pendingReceivablesPaise,
   safeToSpendPerDayPaise,
-  reconciliation,
-  investmentAllocationsPaise,
-  expenseAndBufferAllocationsPaise,
-  currentMonthSavingsPaise,
   canWrite,
   onPressBudget,
   onPressReceivables,
-  onPressNetPosition,
-  onPressAccounts,
   onPressCategory,
   onPressInvestments,
 }: HomeKpiCarouselProps) {
@@ -105,7 +88,7 @@ export function HomeKpiCarousel({
     const finishDrag = (dx: number, vx: number) => {
       const threshold = Math.min(24, pageWidth * 0.08);
       let nextIdx: KpiCardIndex = activeIndex;
-      if ((dx < -threshold || vx < -0.25) && activeIndex < 2) {
+      if ((dx < -threshold || vx < -0.25) && activeIndex < 1) {
         nextIdx = (activeIndex + 1) as KpiCardIndex;
       } else if ((dx > threshold || vx > 0.25) && activeIndex > 0) {
         nextIdx = (activeIndex - 1) as KpiCardIndex;
@@ -128,7 +111,7 @@ export function HomeKpiCarousel({
       onPanResponderMove: (_evt, g) => {
         const baseX = -activeIndex * pageWidth;
         const atStartEdge = activeIndex === 0 && g.dx > 0;
-        const atEndEdge = activeIndex === 2 && g.dx < 0;
+        const atEndEdge = activeIndex === 1 && g.dx < 0;
         const dampedDx = atStartEdge || atEndEdge ? g.dx * 0.35 : g.dx;
         translateX.setValue(baseX + dampedDx);
       },
@@ -140,19 +123,6 @@ export function HomeKpiCarousel({
       },
     });
   }, [activeIndex, pageWidth, translateX]);
-
-  const allocatedPaise = reconciliation.totalAllocationsClosingPaise;
-  const netPositionPaise = reconciliation.realNetPositionPaise;
-  const allocationPct =
-    netPositionPaise > 0 ? Math.round((Math.max(0, allocatedPaise) / netPositionPaise) * 100) : null;
-  const allocationRingStatus: BudgetStatus =
-    netPositionPaise <= 0
-      ? 'unset'
-      : reconciliation.status === 'balanced'
-        ? 'ok'
-        : reconciliation.status === 'unallocated'
-          ? 'warning'
-          : 'exceeded';
 
   const isOverBudget = (summary.remainingBudgetPaise ?? 0) < 0;
   const topOperatingCategories = summary.categoryBreakdown
@@ -210,7 +180,7 @@ export function HomeKpiCarousel({
             style={{
               flexDirection: 'row',
               alignItems: 'stretch',
-              width: pageWidth * 3,
+              width: pageWidth * 2,
               transform: [{ translateX }],
             }}
           >
@@ -614,262 +584,6 @@ export function HomeKpiCarousel({
               </View>
             </Card>
           </View>
-
-          {/* Card 3 — Net Position */}
-          <View style={{ width: pageWidth }}>
-            <Card className="justify-between gap-2.5 p-3.5" style={{ flexGrow: 1 }}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Open allocations and reconciliation"
-                disabled={!onPressNetPosition}
-                onPress={onPressNetPosition}
-                className="flex-row items-center gap-4 active:opacity-85"
-              >
-                <BudgetRing
-                  percentage={allocationPct}
-                  status={allocationRingStatus}
-                  size={78}
-                  accessibilityLabel={
-                    allocationPct === null
-                      ? 'Net position not positive'
-                      : `${allocationPct} percent of net position allocated`
-                  }
-                />
-
-                <View className="flex-1 gap-1">
-                  <View className="flex-row items-center justify-between">
-                    <Text variant="caption" className="font-medium">
-                      Net Position
-                    </Text>
-                    <View className="flex-row items-center gap-1">
-                      <Text variant="caption" className="font-medium">
-                        {selectedMonthLabel}
-                      </Text>
-                      {onPressNetPosition ? (
-                        <ChevronRight size={15} color={palette.mutedForeground} />
-                      ) : null}
-                    </View>
-                  </View>
-
-                  <View className="flex-row flex-wrap items-baseline gap-1.5">
-                    <AmountText
-                      paise={allocatedPaise}
-                      round
-                      size="hero"
-                      sign="auto"
-                      tone={allocatedPaise < 0 ? 'destructive' : 'default'}
-                    />
-                    <Text
-                      tabular
-                      className="text-[15px] font-medium leading-6 text-muted-foreground"
-                    >
-                      / {formatPaise(netPositionPaise, { round: true })}
-                    </Text>
-                  </View>
-
-                  <Text
-                    variant="caption"
-                    tabular
-                    className={
-                      reconciliation.status === 'balanced'
-                        ? 'font-medium text-success'
-                        : reconciliation.status === 'unallocated'
-                          ? 'font-medium text-warning'
-                          : 'font-medium text-destructive'
-                    }
-                  >
-                    {reconciliation.status === 'balanced'
-                      ? `Balanced · ${selectedMonthLabel}`
-                      : reconciliation.status === 'unallocated'
-                        ? `Under-allocated: ${formatPaise(reconciliation.gapPaise, { round: true })}`
-                        : `Over-allocated: ${formatPaise(Math.abs(reconciliation.gapPaise), { round: true })}`}
-                  </Text>
-                </View>
-              </Pressable>
-
-              <View className="gap-2">
-                {/* Row 1 (Denominator = Real Net Position): Bank & Cash | Cards | Receivables */}
-                <View className="flex-row gap-2">
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Open accounts ledger"
-                    disabled={!onPressAccounts}
-                    onPress={onPressAccounts}
-                    className="min-w-0 flex-1 basis-0 gap-0.5 rounded-xl bg-muted px-2 py-2 active:opacity-80"
-                  >
-                    <View className="flex-row items-center gap-1">
-                      <Landmark size={11} color={palette.primary} />
-                      <Text
-                        variant="caption"
-                        numberOfLines={1}
-                        className="shrink text-[11px] leading-4"
-                      >
-                        Bank &amp; Cash
-                      </Text>
-                    </View>
-                    <AmountText
-                      paise={reconciliation.bankAndCashClosingPaise}
-                      abbreviate
-                      size="sm"
-                      sign="auto"
-                    />
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Open credit card accounts"
-                    disabled={!onPressAccounts}
-                    onPress={onPressAccounts}
-                    className="min-w-0 flex-1 basis-0 gap-0.5 rounded-xl bg-muted px-2 py-2 active:opacity-80"
-                  >
-                    <View className="flex-row items-center gap-1">
-                      <CreditCard
-                        size={11}
-                        color={
-                          reconciliation.creditCardsSignedClosingPaise < 0
-                            ? palette.destructive
-                            : palette.primary
-                        }
-                      />
-                      <Text
-                        variant="caption"
-                        numberOfLines={1}
-                        className="shrink text-[11px] leading-4"
-                      >
-                        Cards
-                      </Text>
-                    </View>
-                    <AmountText
-                      paise={reconciliation.creditCardsSignedClosingPaise}
-                      abbreviate
-                      size="sm"
-                      sign="auto"
-                      tone={
-                        reconciliation.creditCardsSignedClosingPaise < 0
-                          ? 'destructive'
-                          : reconciliation.creditCardsSignedClosingPaise > 0
-                            ? 'income'
-                            : 'muted'
-                      }
-                    />
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Open pending receivables"
-                    disabled={!onPressReceivables}
-                    onPress={onPressReceivables}
-                    className="min-w-0 flex-1 basis-0 gap-0.5 rounded-xl bg-muted px-2 py-2 active:opacity-80"
-                  >
-                    <View className="flex-row items-center gap-1">
-                      <Clock size={11} color={palette.primary} />
-                      <Text
-                        variant="caption"
-                        numberOfLines={1}
-                        className="shrink text-[11px] leading-4"
-                      >
-                        Receivables
-                      </Text>
-                    </View>
-                    <AmountText
-                      paise={reconciliation.pendingReceivablesPaise}
-                      abbreviate
-                      size="sm"
-                      sign={reconciliation.pendingReceivablesPaise > 0 ? 'plus' : 'none'}
-                      tone={reconciliation.pendingReceivablesPaise > 0 ? 'income' : 'muted'}
-                    />
-                  </Pressable>
-                </View>
-
-                {/* Row 2 (Numerator = Total Allocations): Investments | Exp & Buffer | Savings */}
-                <View className="flex-row gap-2">
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Open investment allocations"
-                    disabled={!onPressNetPosition}
-                    onPress={onPressNetPosition}
-                    className="min-w-0 flex-1 basis-0 gap-0.5 rounded-xl bg-muted px-2 py-2 active:opacity-80"
-                  >
-                    <View className="flex-row items-center gap-1">
-                      <TrendingUp size={11} color={palette.primary} />
-                      <Text
-                        variant="caption"
-                        numberOfLines={1}
-                        className="shrink text-[11px] leading-4"
-                      >
-                        Investments
-                      </Text>
-                    </View>
-                    <AmountText
-                      paise={investmentAllocationsPaise}
-                      abbreviate
-                      size="sm"
-                      sign="auto"
-                      tone={investmentAllocationsPaise < 0 ? 'destructive' : 'default'}
-                    />
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Open expense and buffer allocations"
-                    disabled={!onPressNetPosition}
-                    onPress={onPressNetPosition}
-                    className="min-w-0 flex-1 basis-0 gap-0.5 rounded-xl bg-muted px-2 py-2 active:opacity-80"
-                  >
-                    <View className="flex-row items-center gap-1">
-                      <PiggyBank size={11} color={palette.primary} />
-                      <Text
-                        variant="caption"
-                        numberOfLines={1}
-                        className="shrink text-[11px] leading-4"
-                      >
-                        Exp &amp; Buffer
-                      </Text>
-                    </View>
-                    <AmountText
-                      paise={expenseAndBufferAllocationsPaise}
-                      abbreviate
-                      size="sm"
-                      sign="auto"
-                      tone={expenseAndBufferAllocationsPaise < 0 ? 'destructive' : 'default'}
-                    />
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Open current month savings"
-                    disabled={!onPressNetPosition}
-                    onPress={onPressNetPosition}
-                    className="min-w-0 flex-1 basis-0 gap-0.5 rounded-xl bg-muted px-2 py-2 active:opacity-80"
-                  >
-                    <View className="flex-row items-center gap-1">
-                      <Sparkles size={11} color={palette.success} />
-                      <Text
-                        variant="caption"
-                        numberOfLines={1}
-                        className="shrink text-[11px] leading-4"
-                      >
-                        Savings
-                      </Text>
-                    </View>
-                    <AmountText
-                      paise={currentMonthSavingsPaise}
-                      abbreviate
-                      size="sm"
-                      sign="auto"
-                      tone={
-                        currentMonthSavingsPaise < 0
-                          ? 'destructive'
-                          : currentMonthSavingsPaise > 0
-                            ? 'income'
-                            : 'default'
-                      }
-                    />
-                  </Pressable>
-                </View>
-              </View>
-            </Card>
-          </View>
           </Animated.View>
         </View>
 
@@ -879,14 +593,10 @@ export function HomeKpiCarousel({
       <View className="flex-row items-center justify-center gap-3">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={
-            activeIndex === 1
-              ? 'Previous card: Real Cash Flow'
-              : 'Previous card: Operating Budget'
-          }
+          accessibilityLabel="Previous card: Real Cash Flow"
           disabled={activeIndex === 0}
           hitSlop={8}
-          onPress={() => animateToCard((activeIndex - 1) as KpiCardIndex)}
+          onPress={() => animateToCard(0)}
           className={
             activeIndex === 0
               ? 'h-6 w-6 items-center justify-center rounded-full opacity-25'
@@ -897,18 +607,14 @@ export function HomeKpiCarousel({
         </Pressable>
 
         <View className="flex-row items-center justify-center gap-1.5">
-          {([0, 1, 2] as const).map((index) => {
+          {([0, 1] as const).map((index) => {
             const isActive = activeIndex === index;
             return (
               <Pressable
                 key={index}
                 accessibilityRole="button"
                 accessibilityLabel={
-                  index === 0
-                    ? 'Show Real Cash Flow card'
-                    : index === 1
-                      ? 'Show Operating Budget card'
-                      : 'Show Net Position card'
+                  index === 0 ? 'Show Real Cash Flow card' : 'Show Operating Budget card'
                 }
                 hitSlop={8}
                 onPress={() => animateToCard(index)}
@@ -928,16 +634,12 @@ export function HomeKpiCarousel({
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={
-            activeIndex === 0
-              ? 'Next card: Operating Budget'
-              : 'Next card: Net Position'
-          }
-          disabled={activeIndex === 2}
+          accessibilityLabel="Next card: Operating Budget"
+          disabled={activeIndex === 1}
           hitSlop={8}
-          onPress={() => animateToCard((activeIndex + 1) as KpiCardIndex)}
+          onPress={() => animateToCard(1)}
           className={
-            activeIndex === 2
+            activeIndex === 1
               ? 'h-6 w-6 items-center justify-center rounded-full opacity-25'
               : 'h-6 w-6 items-center justify-center rounded-full active:opacity-70'
           }

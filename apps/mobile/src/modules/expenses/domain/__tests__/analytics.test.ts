@@ -1,4 +1,6 @@
 import {
+  buildIndianFiscalYearRange,
+  buildMonthRange,
   buildMonthWindow,
   buildTrailingMonthWindows,
   computeLatestByPaymentSource,
@@ -9,6 +11,7 @@ import {
   computePendingReceivablesPaise,
   computeSafeToSpendPerDayPaise,
   groupExpensesByDate,
+  matchesTransactionSearch,
   shiftMonthWindow,
 } from '../analytics';
 import {
@@ -1383,5 +1386,182 @@ describe('expense analytics & schema', () => {
 
     expect(resolveTransactionAmountSign('investment', null, null, 'out')).toBe('minus');
     expect(resolveTransactionAmountSign('investment', null, null, 'in')).toBe('plus');
+  });
+
+  describe('matchesTransactionSearch', () => {
+    const baseTx = makeExpense({
+      id: 'search_1',
+      amountPaise: 147_550, // ₹1,475.50
+      type: 'expense',
+      categoryId: 'cat_groceries',
+      categoryName: 'Groceries',
+      subcategory: 'Organic',
+      merchant: 'Fresh Mart',
+      notes: 'Monthly veggies',
+      description: 'Weekly basket',
+      paymentSourceId: 'cc_1',
+      paymentSourceName: 'HDFC Regalia',
+      receivable: {
+        counterpartyName: 'Asha',
+        expectedAmountPaise: 47_550,
+        receivedAmountPaise: 0,
+        writtenOffAmountPaise: 0,
+        status: 'pending',
+      },
+    });
+
+    it('matches empty or whitespace query', () => {
+      expect(matchesTransactionSearch(baseTx, '')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, '   ')).toBe(true);
+    });
+
+    it('matches notes, merchant, description, and counterparty', () => {
+      expect(matchesTransactionSearch(baseTx, 'veggies')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, 'fresh')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, 'basket')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, 'asha')).toBe(true);
+    });
+
+    it('matches expense type and subtype hints', () => {
+      expect(matchesTransactionSearch(baseTx, 'expense')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, 'shared')).toBe(true);
+
+      const invRedeem = makeExpense({
+        id: 'search_inv',
+        type: 'investment',
+        investmentDirection: 'in',
+        categoryId: 'cat_inv_mutual_funds',
+        categoryName: 'Mutual Funds',
+        amountPaise: 1_500_000, // ₹15,000
+      });
+      expect(matchesTransactionSearch(invRedeem, 'investment')).toBe(true);
+      expect(matchesTransactionSearch(invRedeem, 'redeem')).toBe(true);
+      expect(matchesTransactionSearch(invRedeem, 'transfer')).toBe(false);
+    });
+
+    it('matches category, subcategory, and resolved overrides', () => {
+      expect(matchesTransactionSearch(baseTx, 'grocer')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, 'organic')).toBe(true);
+      expect(
+        matchesTransactionSearch(baseTx, 'essentials', { categoryName: 'Household Essentials' }),
+      ).toBe(true);
+    });
+
+    it('matches payment source snapshot and resolved override', () => {
+      expect(matchesTransactionSearch(baseTx, 'regalia')).toBe(true);
+      expect(
+        matchesTransactionSearch(baseTx, 'sapphiro', { paymentSourceName: 'ICICI Sapphiro' }),
+      ).toBe(true);
+    });
+
+    it('matches integer, comma-formatted, currency-prefixed, decimal, and partial amounts', () => {
+      expect(matchesTransactionSearch(baseTx, '1475')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, '1,475')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, '₹1,475.50')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, '1475.5')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, '1475.50')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, '147')).toBe(true);
+      expect(matchesTransactionSearch(baseTx, '99999')).toBe(false);
+
+      const roundTx = makeExpense({
+        id: 'search_round',
+        amountPaise: 1_500_000, // ₹15,000
+      });
+      expect(matchesTransactionSearch(roundTx, '15000')).toBe(true);
+      expect(matchesTransactionSearch(roundTx, '15,000')).toBe(true);
+      expect(matchesTransactionSearch(roundTx, '₹15,000')).toBe(true);
+    });
+  });
+
+  describe('MonthRange helpers and scaled rollover budgets', () => {
+    it('builds single, same-year, cross-year, and normalized reversed ranges', () => {
+      const dec = buildMonthWindow(2026, 12);
+      const nov = buildMonthWindow(2026, 11);
+      const feb26 = buildMonthWindow(2026, 2);
+      const nov25 = buildMonthWindow(2025, 11);
+
+      const single = buildMonthRange(dec);
+      expect(single.isSingleMonth).toBe(true);
+      expect(single.monthCount).toBe(1);
+      expect(single.label).toBe('Dec 2026');
+      expect(single.startDate).toBe('2026-12-01');
+      expect(single.endDate).toBe('2026-12-31');
+
+      const twoMonth = buildMonthRange(dec, nov);
+      expect(twoMonth.isSingleMonth).toBe(false);
+      expect(twoMonth.monthCount).toBe(2);
+      expect(twoMonth.label).toBe('Nov – Dec 2026');
+      expect(twoMonth.startDate).toBe('2026-11-01');
+      expect(twoMonth.endDate).toBe('2026-12-31');
+
+      const crossYear = buildMonthRange(nov25, feb26);
+      expect(crossYear.monthCount).toBe(4);
+      expect(crossYear.label).toBe('Nov 2025 – Feb 2026');
+      expect(crossYear.startDate).toBe('2025-11-01');
+      expect(crossYear.endDate).toBe('2026-02-28');
+    });
+
+    it('builds Indian fiscal year ranges starting in April', () => {
+      const apr = buildIndianFiscalYearRange({ year: 2026, month: 4 });
+      expect(apr.label).toBe('Apr 2026');
+      expect(apr.monthCount).toBe(1);
+
+      const dec = buildIndianFiscalYearRange({ year: 2026, month: 12 });
+      expect(dec.label).toBe('Apr – Dec 2026');
+      expect(dec.monthCount).toBe(9);
+
+      const feb = buildIndianFiscalYearRange({ year: 2027, month: 2 });
+      expect(feb.label).toBe('Apr 2026 – Feb 2027');
+      expect(feb.monthCount).toBe(11);
+    });
+
+    it('scales Regular and Investment budgets by monthCount in rollover report', () => {
+      const budget: BudgetConfig = {
+        id: 'budgets',
+        createdByUid: 'u1',
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-11-01T00:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+        monthlyLimitPaise: 500_000,
+        monthlyInvestmentTargetPaise: 300_000,
+        warningThresholdPct: 80,
+        categoryLimits: {
+          cat_groceries: 200_000,
+        },
+      };
+      const items: Expense[] = [
+        makeExpense({
+          id: 'g_nov',
+          transactionDate: '2026-11-15',
+          amountPaise: 150_000,
+          categoryId: 'cat_groceries',
+          categoryName: 'Groceries',
+        }),
+        makeExpense({
+          id: 'g_dec',
+          transactionDate: '2026-12-15',
+          amountPaise: 180_000,
+          categoryId: 'cat_groceries',
+          categoryName: 'Groceries',
+        }),
+        makeExpense({
+          id: 'inv_nov',
+          type: 'investment',
+          transactionDate: '2026-11-10',
+          amountPaise: 250_000,
+          categoryId: 'cat_inv_mutual_funds',
+          categoryName: 'Mutual Funds',
+        }),
+      ];
+
+      const report = computeCategoryRolloverReport(items, budget, categories, 2);
+      expect(report.regularSummary.totalBudgetPaise).toBe(400_000); // 2 × ₹2,000 derived from categoryLimits
+      expect(report.regularSummary.totalActualPaise).toBe(330_000);
+      expect(report.regularSummary.netBalancePaise).toBe(70_000);
+      expect(report.regularItems[0]?.budgetPaise).toBe(400_000);
+      expect(report.investments.budgetPaise).toBe(600_000); // 2 × ₹3,000
+      expect(report.investments.netBalancePaise).toBe(350_000);
+    });
   });
 });
