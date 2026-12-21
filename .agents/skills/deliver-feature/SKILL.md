@@ -121,16 +121,18 @@ Reason about each finding with the user before creating an issue—never log eve
    - Moves `BOW-NN` in [docs/book-of-work.md](../../../docs/book-of-work.md) from **Active & Planned Workboard** to **Completed Work** with today's date (`YYYY-MM-DD`).
 5. Wait for green CI (`ci.yml`), squash-merge to `main`, and close the GitHub Feature Issue (`gh issue close <feature-num> --comment "Completed in mobile/vX.Y.Z"`).
 
-## Phase 4 — Tag, Push & Preview APK Build
+## Phase 4 — Tag, Push & Optional Preview APK Build
 
 1. Pull merged `main` and confirm `HEAD` is clean and CI is green.
-2. **Explicit Confirmation Gate:** Confirm the exact annotated tag (`mobile/vX.Y.Z`) and commit SHA with the user **before** pushing, because pushing any `mobile/v*.*.*` tag immediately triggers `.github/workflows/eas-build-preview.yml` (EAS free-tier build).
-3. Create and push the annotated tag using PowerShell-safe commands:
+2. Create and push the annotated tag using PowerShell-safe commands (pushing a `mobile/vX.Y.Z` tag does **not** trigger an EAS build):
    ```powershell
    git tag -a mobile/vX.Y.Z -m "Release mobile/vX.Y.Z — BOW-NN: <Title>"
    git push origin mobile/vX.Y.Z
    ```
-4. Monitor the triggered GitHub Actions run (`gh run list --workflow eas-build-preview.yml`, then `gh run watch <run-id>`) and share the resulting EAS preview APK build link.
+3. **Explicit Confirmation Gate (EAS Build Quota):** Only when the user wants to build an APK and conserve the ₹0 EAS monthly quota, confirm before publishing a GitHub Release or dispatching the workflow:
+   - **Recommended (keeps release notes in sync):** `gh release create mobile/vX.Y.Z --generate-notes` (triggers `.github/workflows/eas-build-preview.yml` with `profile: preview`).
+   - **Manual escape hatch:** `gh workflow run eas-build-preview.yml --ref mobile/vX.Y.Z -f profile=preview` (or `development`).
+4. Monitor the triggered GitHub Actions run (`gh run list --workflow eas-build-preview.yml`, then `gh run watch <run-id>`) and share the resulting EAS APK build link.
 5. Remind the user to sideload via `adb install -r` per [apk-build-sideload.md](../../../docs/runbooks/apk-build-sideload.md) and smoke-test cold start + core flows on their own phone first before sharing with family devices.
 
 ## Guardrails & References

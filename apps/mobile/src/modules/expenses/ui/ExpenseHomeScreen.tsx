@@ -2,7 +2,9 @@ import { useRouter } from 'expo-router';
 import {
   ChevronRight,
   CreditCard,
+  Landmark,
   PieChart,
+  PiggyBank,
   Receipt,
   Wallet,
 } from 'lucide-react-native';
@@ -20,25 +22,23 @@ import {
 } from '@/components/ui';
 import { useAccess } from '@/core/access';
 import { useTheme } from '@/core/theme';
-import { formatDisplayDateTime } from '@/core/utils';
+import { formatDisplayDateTime, formatPaise } from '@/core/utils';
 
 import {
-  bucketIncludesInvestments,
   buildMonthWindow,
   computeAccountLedgers,
   computeAllocationReport,
   computeLatestByPaymentSource,
   computeMonthlySummary,
-  computeMonthReconciliation,
-  computePendingReceivablesAsOfPaise,
   computePendingReceivablesPaise,
   computeSafeToSpendPerDayPaise,
-  getAllocationBucketCategoryIds,
   getTransactionAdvanceDirection,
   getTransactionInvestmentDirection,
   getTransactionTransferDirection,
   isReceivableParentTransaction,
   resolveTransactionAmountSign,
+  selectTopAccounts,
+  selectTopAllocations,
 } from '../domain';
 import {
   useAllocationBuckets,
@@ -53,6 +53,7 @@ import {
 
 import { BankBadge } from './BankBadge';
 import { CategorySpendRow } from './CategorySpendRow';
+import { CategoryBadge } from './categoryVisuals';
 import { HomeKpiCarousel } from './HomeKpiCarousel';
 import { MonthSwitcher } from './MonthSwitcher';
 import { TransactionRow } from './TransactionRow';
@@ -119,11 +120,6 @@ export function ExpenseHomeScreen() {
     [expensesQuery.data, paymentSources, snapshotQuery.data],
   );
 
-  const pendingReceivablesAsOfMonthEndPaise = useMemo(
-    () => computePendingReceivablesAsOfPaise(allExpensesQuery.data ?? [], selectedMonth.endDate),
-    [allExpensesQuery.data, selectedMonth.endDate],
-  );
-
   const allocationReport = useMemo(
     () =>
       computeAllocationReport({
@@ -134,38 +130,6 @@ export function ExpenseHomeScreen() {
         categories,
       }),
     [bucketsQuery.data, budgetsQuery.data, categories, expensesQuery.data, snapshotQuery.data],
-  );
-
-  const { investmentAllocationsPaise, expenseAndBufferAllocationsPaise } = useMemo(() => {
-    let invPaise = 0;
-    let otherPaise = 0;
-    for (const item of allocationReport.items) {
-      if (
-        bucketIncludesInvestments(item.bucket) &&
-        getAllocationBucketCategoryIds(item.bucket).length === 0
-      ) {
-        invPaise += item.closingPaise;
-      } else {
-        otherPaise += item.closingPaise;
-      }
-    }
-    return { investmentAllocationsPaise: invPaise, expenseAndBufferAllocationsPaise: otherPaise };
-  }, [allocationReport.items]);
-
-  const reconciliation = useMemo(
-    () =>
-      computeMonthReconciliation({
-        bankAndCashClosingPaise: ledgers.totalBankAndCashClosingPaise,
-        creditCardsSignedClosingPaise: ledgers.totalCreditCardClosingPaise,
-        pendingReceivablesPaise: pendingReceivablesAsOfMonthEndPaise,
-        totalAllocationsClosingPaise: allocationReport.totalWithSavingsClosingPaise,
-      }),
-    [
-      allocationReport.totalWithSavingsClosingPaise,
-      ledgers.totalBankAndCashClosingPaise,
-      ledgers.totalCreditCardClosingPaise,
-      pendingReceivablesAsOfMonthEndPaise,
-    ],
   );
 
   const recentTransactions = useMemo(
@@ -191,6 +155,16 @@ export function ExpenseHomeScreen() {
   const latestBySource = useMemo(
     () => computeLatestByPaymentSource(paymentSources, allExpensesQuery.data ?? []),
     [allExpensesQuery.data, paymentSources],
+  );
+
+  const topAccounts = useMemo(
+    () => selectTopAccounts(ledgers.allAccounts, 5),
+    [ledgers.allAccounts],
+  );
+
+  const topAllocations = useMemo(
+    () => selectTopAllocations(allocationReport, 5),
+    [allocationReport],
   );
 
   const safeToSpendPerDayPaise = useMemo(
@@ -220,8 +194,18 @@ export function ExpenseHomeScreen() {
 
   return (
     <View className="flex-1 bg-background">
+      <View className="flex-row items-center justify-between gap-2 border-b border-border bg-card px-4 py-1">
+        <MonthSwitcher
+          value={selectedMonth}
+          onChange={setSelectedMonth}
+          isCurrentMonth={isCurrentMonth}
+          onResetCurrent={() => setSelectedMonth(currentMonth)}
+        />
+        {!canWrite ? <Badge label="Read-only" variant="warning" /> : null}
+      </View>
+
       <ScrollView
-        contentContainerClassName="gap-3 px-4 pb-24 pt-3"
+        contentContainerClassName="gap-3 px-4 pb-24 pt-2.5"
         refreshControl={
           <RefreshControl
             refreshing={
@@ -243,15 +227,6 @@ export function ExpenseHomeScreen() {
           />
         }
       >
-        <View className="flex-row items-center justify-between gap-2">
-          <MonthSwitcher
-            value={selectedMonth}
-            onChange={setSelectedMonth}
-            isCurrentMonth={isCurrentMonth}
-            onResetCurrent={() => setSelectedMonth(currentMonth)}
-          />
-          {!canWrite ? <Badge label="Read-only" variant="warning" /> : null}
-        </View>
 
         {smsQueue.pendingCount > 0 ? (
           <Pressable
@@ -319,34 +294,18 @@ export function ExpenseHomeScreen() {
               selectedMonthLabel={selectedMonth.fullLabel}
               pendingReceivablesPaise={pendingReceivablesPaise}
               safeToSpendPerDayPaise={safeToSpendPerDayPaise}
-              reconciliation={reconciliation}
-              investmentAllocationsPaise={investmentAllocationsPaise}
-              expenseAndBufferAllocationsPaise={expenseAndBufferAllocationsPaise}
-              currentMonthSavingsPaise={allocationReport.currentMonthSavings.netSavingsPaise}
               canWrite={canWrite}
               onPressBudget={() => router.push('/expenses/budgets')}
               onPressReceivables={() => router.push('/expenses/receivables')}
-              onPressNetPosition={() =>
-                router.navigate({
-                  pathname: '/(tabs)/insights',
-                  params: { tab: 'allocations', ts: String(Date.now()) },
-                })
-              }
-              onPressAccounts={() =>
-                router.navigate({
-                  pathname: '/(tabs)/insights',
-                  params: { tab: 'accounts', ts: String(Date.now()) },
-                })
-              }
               onPressCategory={(categoryId) =>
                 router.navigate({
-                  pathname: '/(tabs)/insights',
+                  pathname: '/(tabs)/transactions',
                   params: { tab: 'categories', categoryId, ts: String(Date.now()) },
                 })
               }
               onPressInvestments={() =>
                 router.navigate({
-                  pathname: '/(tabs)/insights',
+                  pathname: '/(tabs)/transactions',
                   params: { tab: 'categories', categoryId: 'investments', ts: String(Date.now()) },
                 })
               }
@@ -426,7 +385,7 @@ export function ExpenseHomeScreen() {
                     accessibilityRole="button"
                     onPress={() =>
                       router.navigate({
-                        pathname: '/(tabs)/insights',
+                        pathname: '/(tabs)/transactions',
                         params: { tab: 'categories', ts: String(Date.now()) },
                       })
                     }
@@ -454,7 +413,7 @@ export function ExpenseHomeScreen() {
                         accessibilityLabel={`View ${item.categoryName} breakdown`}
                         onPress={() =>
                           router.navigate({
-                            pathname: '/(tabs)/insights',
+                            pathname: '/(tabs)/transactions',
                             params: {
                               tab: 'categories',
                               categoryId: item.categoryId,
@@ -598,6 +557,265 @@ export function ExpenseHomeScreen() {
                       </React.Fragment>
                     );
                   })}
+                </View>
+              </SectionCard>
+            ) : null}
+
+            {topAccounts.length > 0 ? (
+              <SectionCard
+                title="Accounts"
+                subtitle="Top balances"
+                icon={<Landmark size={16} color={palette.primary} />}
+                compact
+                rightSlot={
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="View all accounts"
+                    onPress={() =>
+                      router.navigate({
+                        pathname: '/(tabs)/insights',
+                        params: { tab: 'accounts', ts: String(Date.now()) },
+                      })
+                    }
+                    className="py-1 active:opacity-75"
+                  >
+                    <Text variant="caption" className="font-medium text-primary">
+                      View All
+                    </Text>
+                  </Pressable>
+                }
+              >
+                <View>
+                  {topAccounts.map((acc, index) => {
+                    const isCreditCard = acc.sourceType === 'credit_card';
+                    const txnLabel = `${acc.transactionCount} ${acc.transactionCount === 1 ? 'txn' : 'txns'}`;
+                    const subtitle = isCreditCard
+                      ? `${
+                          acc.closingBalancePaise < 0
+                            ? `Due ${formatPaise(Math.abs(acc.closingBalancePaise), { round: true })}`
+                            : acc.closingBalancePaise > 0
+                              ? `Cr ${formatPaise(acc.closingBalancePaise, { round: true })}`
+                              : 'Settled'
+                        } · ${txnLabel}`
+                      : `Open ${formatPaise(acc.openingBalancePaise, { round: true })} · ${txnLabel}`;
+
+                    return (
+                      <React.Fragment key={acc.sourceId}>
+                        {index > 0 ? <Separator /> : null}
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Open ${acc.sourceName} statement`}
+                          onPress={() =>
+                            router.navigate({
+                              pathname: '/(tabs)/insights',
+                              params: {
+                                tab: 'accounts',
+                                accountId: acc.sourceId,
+                                ts: String(Date.now()),
+                              },
+                            })
+                          }
+                          className="min-h-[54px] flex-row items-center gap-3 py-2 active:opacity-75"
+                        >
+                          <BankBadge
+                            name={acc.sourceName}
+                            institutionName={acc.institutionName}
+                            sourceType={acc.sourceType}
+                            size="sm"
+                          />
+                          <View className="flex-1 gap-0.5">
+                            <View className="flex-row items-center gap-1.5">
+                              <Text
+                                variant="body"
+                                numberOfLines={1}
+                                className="shrink font-medium"
+                              >
+                                {acc.sourceName}
+                              </Text>
+                              {acc.lastFourDigits ? (
+                                <Text
+                                  variant="caption"
+                                  tabular
+                                  className="text-muted-foreground"
+                                >
+                                  {`··${acc.lastFourDigits}`}
+                                </Text>
+                              ) : null}
+                            </View>
+                            <Text variant="caption" tabular numberOfLines={1}>
+                              {subtitle}
+                            </Text>
+                          </View>
+                          <View className="flex-row items-center gap-1">
+                            <AmountText
+                              paise={
+                                isCreditCard
+                                  ? Math.abs(acc.closingBalancePaise)
+                                  : acc.closingBalancePaise
+                              }
+                              round
+                              sign={
+                                isCreditCard
+                                  ? acc.closingBalancePaise > 0
+                                    ? 'plus'
+                                    : 'none'
+                                  : 'auto'
+                              }
+                              tone={
+                                isCreditCard
+                                  ? acc.closingBalancePaise < 0
+                                    ? 'destructive'
+                                    : acc.closingBalancePaise > 0
+                                      ? 'income'
+                                      : 'muted'
+                                  : acc.closingBalancePaise < 0
+                                    ? 'destructive'
+                                    : 'default'
+                              }
+                            />
+                            <ChevronRight size={16} color={palette.mutedForeground} />
+                          </View>
+                        </Pressable>
+                      </React.Fragment>
+                    );
+                  })}
+                </View>
+              </SectionCard>
+            ) : null}
+
+            {topAllocations.length > 0 ? (
+              <SectionCard
+                title="Allocations"
+                subtitle="Top balances"
+                icon={<PiggyBank size={16} color={palette.primary} />}
+                compact
+                rightSlot={
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="View all allocations"
+                    onPress={() =>
+                      router.navigate({
+                        pathname: '/(tabs)/insights',
+                        params: { tab: 'allocations', ts: String(Date.now()) },
+                      })
+                    }
+                    className="py-1 active:opacity-75"
+                  >
+                    <Text variant="caption" className="font-medium text-primary">
+                      View All
+                    </Text>
+                  </Pressable>
+                }
+              >
+                <View>
+                  {topAllocations.map((entry, index) => (
+                    <React.Fragment key={entry.id}>
+                      {index > 0 ? <Separator /> : null}
+                      {entry.kind === 'bucket' ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Open ${entry.item.bucket.name} allocation statement`}
+                          onPress={() =>
+                            router.navigate({
+                              pathname: '/(tabs)/insights',
+                              params: {
+                                tab: 'allocations',
+                                bucketId: entry.id,
+                                ts: String(Date.now()),
+                              },
+                            })
+                          }
+                          className="min-h-[54px] flex-row items-center gap-3 py-2 active:opacity-75"
+                        >
+                          <CategoryBadge
+                            icon={entry.item.bucket.icon}
+                            colorToken={entry.item.bucket.colorToken}
+                            size="sm"
+                          />
+                          <View className="flex-1 gap-0.5">
+                            <View className="flex-row items-center gap-1.5">
+                              <Text
+                                variant="body"
+                                numberOfLines={1}
+                                className="shrink font-medium"
+                              >
+                                {entry.item.bucket.name}
+                              </Text>
+                              {!entry.item.bucket.isActive ? (
+                                <Badge label="Inactive" variant="default" />
+                              ) : null}
+                            </View>
+                            <Text variant="caption" tabular numberOfLines={1}>
+                              {[
+                                `Open ${formatPaise(entry.item.openingPaise, { round: true })}`,
+                                `+${formatPaise(entry.item.contributionPaise, { round: true })}`,
+                                entry.item.actualUsedPaise < 0
+                                  ? `+${formatPaise(Math.abs(entry.item.actualUsedPaise), { round: true })}`
+                                  : `−${formatPaise(entry.item.actualUsedPaise, { round: true })}`,
+                              ].join(' · ')}
+                            </Text>
+                          </View>
+                          <View className="flex-row items-center gap-1">
+                            <AmountText
+                              paise={entry.item.closingPaise}
+                              round
+                              sign="auto"
+                              tone={entry.item.closingPaise < 0 ? 'destructive' : 'default'}
+                            />
+                            <ChevronRight size={16} color={palette.mutedForeground} />
+                          </View>
+                        </Pressable>
+                      ) : (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Open Savings breakdown"
+                          onPress={() =>
+                            router.navigate({
+                              pathname: '/(tabs)/insights',
+                              params: {
+                                tab: 'allocations',
+                                bucketId: entry.id,
+                                ts: String(Date.now()),
+                              },
+                            })
+                          }
+                          className="min-h-[54px] flex-row items-center gap-3 py-2 active:opacity-75"
+                        >
+                          <CategoryBadge icon="sparkles" colorToken="emerald" size="sm" />
+                          <View className="flex-1 gap-0.5">
+                            <View className="flex-row items-center gap-1.5">
+                              <Text
+                                variant="body"
+                                numberOfLines={1}
+                                className="shrink font-medium"
+                              >
+                                Savings
+                              </Text>
+                              <Badge label="Auto" variant="primary" />
+                            </View>
+                            <Text variant="caption" tabular numberOfLines={1}>
+                              {`Auto-calculated · Inc ${formatPaise(entry.savings.incomePaise, { round: true })}`}
+                            </Text>
+                          </View>
+                          <View className="flex-row items-center gap-1">
+                            <AmountText
+                              paise={entry.closingPaise}
+                              round
+                              sign="auto"
+                              tone={
+                                entry.closingPaise < 0
+                                  ? 'destructive'
+                                  : entry.closingPaise > 0
+                                    ? 'income'
+                                    : 'default'
+                              }
+                            />
+                            <ChevronRight size={16} color={palette.mutedForeground} />
+                          </View>
+                        </Pressable>
+                      )}
+                    </React.Fragment>
+                  ))}
                 </View>
               </SectionCard>
             ) : null}

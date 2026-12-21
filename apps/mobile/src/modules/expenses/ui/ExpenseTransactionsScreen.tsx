@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Filter,
+  Layers,
   List,
   MessageSquareText,
   Receipt,
@@ -8,8 +9,9 @@ import {
   Search,
   X,
 } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BackHandler,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -41,22 +43,26 @@ import { useTheme } from '@/core/theme';
 import { formatDisplayDate, generateId } from '@/core/utils';
 
 import {
+  buildMonthRange,
   buildMonthWindow,
   buildTransaction,
   type CategoryKind,
+  computeCategoryRolloverReport,
   type EntryMethod,
   EXPENSE_SCHEMA_VERSION,
   type ExpenseType,
   formatLocalDateIso,
-  getTransactionAdvanceDirection,
   groupExpensesByDate,
   isReceivableParentTransaction,
+  matchesTransactionSearch,
+  type MonthRange,
   parseSmsCashFlowDirection,
   type ReceivableStatus,
   resolveExpenseTypeForCategory,
   type SmsDraft,
 } from '../domain';
 import {
+  useBudgetConfig,
   useExpenseCategories,
   useExpenseSpace,
   useExpensesRange,
@@ -64,19 +70,24 @@ import {
   useSmsReviewQueue,
 } from '../hooks';
 
+import {
+  CategoriesBreakdownTab,
+  type CategoryDrilldown,
+  resolveInitialCategoryDrilldown,
+} from './CategoriesBreakdownTab';
 import { CategoryPickerSheet } from './CategoryPickerSheet';
-import { MonthSwitcher } from './MonthSwitcher';
+import { MonthRangeSwitcher } from './MonthSwitcher';
 import { PaymentSourcePickerSheet } from './PaymentSourcePickerSheet';
 import { SmsDraftReviewRow } from './SmsDraftReviewRow';
 import { TransactionRow } from './TransactionRow';
 
-type TransactionsTab = 'transactions' | 'review';
+type TransactionsTab = 'transactions' | 'categories' | 'review';
 type TypeFilter = 'all' | ExpenseType;
-const TAB_ORDER: readonly TransactionsTab[] = ['transactions', 'review'];
+const TAB_ORDER: readonly TransactionsTab[] = ['transactions', 'categories', 'review'];
 
 function parseInitialTab(raw: string | string[] | undefined): TransactionsTab {
   const val = Array.isArray(raw) ? raw[0] : raw;
-  if (val === 'review') {
+  if (val === 'categories' || val === 'review') {
     return val;
   }
   return 'transactions';
@@ -99,7 +110,7 @@ function formatSectionDateHeader(dateIso: string): string {
 
 export function ExpenseTransactionsScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ tab?: string; ts?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; categoryId?: string; ts?: string }>();
   const { palette } = useTheme();
   const { userUid, permission, canRead, canWrite } = useExpenseSpace();
 
@@ -109,19 +120,40 @@ export function ExpenseTransactionsScreen() {
     [now],
   );
   const paramTab = Array.isArray(params.tab) ? params.tab[0] : params.tab;
+  const paramCategoryId = Array.isArray(params.categoryId)
+    ? params.categoryId[0]
+    : params.categoryId;
   const paramTs = Array.isArray(params.ts) ? params.ts[0] : params.ts;
-  const paramTabKey = paramTab ? `${paramTab}:${paramTs ?? ''}` : undefined;
+  const paramTabKey = paramTab ? `${paramTab}:${paramCategoryId ?? ''}:${paramTs ?? ''}` : undefined;
   const [activeTab, setActiveTab] = useState<TransactionsTab>(() => parseInitialTab(paramTab));
   const [lastParamTabKey, setLastParamTabKey] = useState<string | undefined>(paramTabKey);
+  const [categoryDrilldown, setCategoryDrilldown] = useState<CategoryDrilldown>(() =>
+    resolveInitialCategoryDrilldown(paramCategoryId),
+  );
   if (paramTab && paramTabKey !== lastParamTabKey) {
     setLastParamTabKey(paramTabKey);
     setActiveTab(parseInitialTab(paramTab));
+    setCategoryDrilldown(resolveInitialCategoryDrilldown(paramCategoryId));
   }
 
   useResetOnTabPress(() => {
     setActiveTab('transactions');
+    setCategoryDrilldown(null);
   });
-  const [selectedMonth, setSelectedMonth] = useState(currentMonth);
+
+  useEffect(() => {
+    if (activeTab !== 'categories' || !categoryDrilldown) {
+      return;
+    }
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setCategoryDrilldown(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [activeTab, categoryDrilldown]);
+  const [selectedRange, setSelectedRange] = useState<MonthRange>(() =>
+    buildMonthRange(currentMonth),
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [receivableStatusFilter, setReceivableStatusFilter] = useState<
@@ -138,11 +170,23 @@ export function ExpenseTransactionsScreen() {
   const [categoryPickerDraft, setCategoryPickerDraft] = useState<SmsDraft | null>(null);
   const [sourcePickerDraft, setSourcePickerDraft] = useState<SmsDraft | null>(null);
 
-  const expensesQuery = useExpensesRange(selectedMonth.startDate, selectedMonth.endDate);
+  const expensesQuery = useExpensesRange(selectedRange.startDate, selectedRange.endDate);
   const allExpensesQuery = useExpensesRange();
+  const budgetsQuery = useBudgetConfig();
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const smsQueue = useSmsReviewQueue();
+
+  const rollover = useMemo(
+    () =>
+      computeCategoryRolloverReport(
+        expensesQuery.data ?? [],
+        budgetsQuery.data ?? null,
+        categories,
+        selectedRange.monthCount,
+      ),
+    [budgetsQuery.data, categories, expensesQuery.data, selectedRange.monthCount],
+  );
 
   const settledReceivableParentIds = useMemo(
     () =>
@@ -162,6 +206,10 @@ export function ExpenseTransactionsScreen() {
   const categoryById = useMemo(
     () => new Map(categories.map((cat) => [cat.id, cat])),
     [categories],
+  );
+  const sourceById = useMemo(
+    () => new Map(paymentSources.map((src) => [src.id, src])),
+    [paymentSources],
   );
 
   const activeFilterCount =
@@ -199,43 +247,27 @@ export function ExpenseTransactionsScreen() {
       if (entryFilter && item.entryMethod !== entryFilter) {
         return false;
       }
-      if (queryLower.length > 0) {
-        const counterparty =
-          item.type === 'expense' || item.type === 'advance'
-            ? (item.receivable?.counterpartyName ?? '')
-            : '';
-        const receivableLabel =
-          getTransactionAdvanceDirection(item) === 'given'
-            ? 'advance sent given'
-            : getTransactionAdvanceDirection(item) === 'received'
-              ? 'advance received'
-              : item.type === 'expense' && item.receivable
-                ? 'shared'
-                : '';
-        const haystack = [
-          item.merchant ?? '',
-          item.notes ?? '',
-          item.description ?? '',
-          counterparty,
-          receivableLabel,
-          item.categoryName,
-          item.subcategory ?? '',
-          item.paymentSourceName,
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(queryLower)) {
-          return false;
-        }
+      if (
+        queryLower.length > 0 &&
+        !matchesTransactionSearch(item, searchQuery, {
+          categoryName: categoryById.get(item.categoryId)?.name,
+          paymentSourceName: item.paymentSourceId
+            ? sourceById.get(item.paymentSourceId)?.friendlyName
+            : undefined,
+        })
+      ) {
+        return false;
       }
       return true;
     });
   }, [
+    categoryById,
     categoryFilter,
     entryFilter,
     expensesQuery.data,
     receivableStatusFilter,
     searchQuery,
+    sourceById,
     sourceFilter,
     typeFilter,
   ]);
@@ -440,33 +472,49 @@ export function ExpenseTransactionsScreen() {
     );
   }
 
-  const isCurrentMonth = selectedMonth.monthKey === currentMonth.monthKey;
-
   return (
     <View className="flex-1 bg-background">
+      <View className="flex-row items-center justify-between gap-2 border-b border-border bg-card px-4 py-1">
+        <MonthRangeSwitcher
+          value={selectedRange}
+          currentMonth={currentMonth}
+          onChange={(next) => {
+            setSelectedRange(next);
+            setCategoryDrilldown(null);
+          }}
+        />
+      </View>
+
       <TabBar<TransactionsTab>
         accessibilityLabel="Transactions view tabs"
         value={activeTab}
-        onChange={setActiveTab}
+        onChange={(nextTab) => {
+          setActiveTab(nextTab);
+          if (nextTab !== 'categories') {
+            setCategoryDrilldown(null);
+          }
+        }}
         options={[
-          { value: 'transactions', label: 'All', Icon: List },
+          { value: 'transactions', label: 'All', count: filteredExpenses.length, Icon: List },
+          { value: 'categories', label: 'Categories', Icon: Layers },
           {
             value: 'review',
             label: 'In Review',
+            count: smsQueue.pendingCount,
             Icon: MessageSquareText,
           },
         ]}
       />
 
       {activeTab === 'transactions' ? (
-        <View className="gap-2.5 border-b border-border bg-card px-4 py-2.5">
+        <View className="gap-2.5 border-b border-border bg-card px-4 py-2">
           <View className="flex-row items-center gap-2">
               <View className="h-10 flex-1 flex-row items-center gap-2 rounded-xl border border-input bg-muted px-3">
                 <Search size={15} color={palette.mutedForeground} />
                 <TextInput
                   value={searchQuery}
                   onChangeText={setSearchQuery}
-                  placeholder="Search merchant, notes, category..."
+                  placeholder="Search notes, type, category, source, amount..."
                   placeholderTextColor={palette.mutedForeground}
                   style={{ color: palette.foreground }}
                   className="flex-1 text-[14px]"
@@ -589,18 +637,6 @@ export function ExpenseTransactionsScreen() {
               </Pressable>
             </ScrollView>
           ) : null}
-
-          <View className="flex-row items-center justify-between">
-            <MonthSwitcher
-              value={selectedMonth}
-              onChange={setSelectedMonth}
-              isCurrentMonth={isCurrentMonth}
-              onResetCurrent={() => setSelectedMonth(currentMonth)}
-            />
-            <Text variant="caption" tabular>
-              {`${filteredExpenses.length} ${filteredExpenses.length === 1 ? 'entry' : 'entries'}`}
-            </Text>
-          </View>
         </View>
       ) : null}
 
@@ -609,11 +645,18 @@ export function ExpenseTransactionsScreen() {
         refreshControl={
           <RefreshControl
             refreshing={
-              activeTab === 'review' ? smsQueue.isRefetching : expensesQuery.isRefetching
+              activeTab === 'review'
+                ? smsQueue.isRefetching
+                : activeTab === 'categories'
+                  ? expensesQuery.isRefetching || budgetsQuery.isRefetching
+                  : expensesQuery.isRefetching
             }
             onRefresh={() => {
               if (activeTab === 'review') {
                 void smsQueue.refetch();
+              } else if (activeTab === 'categories') {
+                void expensesQuery.refetch();
+                void budgetsQuery.refetch();
               } else {
                 void expensesQuery.refetch();
               }
@@ -648,7 +691,7 @@ export function ExpenseTransactionsScreen() {
                   description={
                     activeFilterCount > 0 || searchQuery.length > 0
                       ? 'Try clearing your search or filters.'
-                      : `No entries recorded for ${selectedMonth.fullLabel}.`
+                      : `No entries recorded for ${selectedRange.label}.`
                   }
                   actionLabel={
                     activeFilterCount > 0 || searchQuery.length > 0 ? 'Reset Filters' : undefined
@@ -710,6 +753,43 @@ export function ExpenseTransactionsScreen() {
                     </Card>
                   </View>
                 ))
+              )}
+            </>
+          ) : activeTab === 'categories' ? (
+            <>
+              {expensesQuery.error || budgetsQuery.error ? (
+                <ErrorBanner
+                  message={
+                    (expensesQuery.error ?? budgetsQuery.error) instanceof Error
+                      ? ((expensesQuery.error ?? budgetsQuery.error) as Error).message
+                      : 'Could not load category breakdown.'
+                  }
+                  onRetry={() => {
+                    void expensesQuery.refetch();
+                    void budgetsQuery.refetch();
+                  }}
+                />
+              ) : null}
+
+              {expensesQuery.isLoading || budgetsQuery.isLoading ? (
+                <>
+                  <CardSkeleton />
+                  <CardSkeleton />
+                </>
+              ) : (
+                <TabContent activeIndex={categoryDrilldown ? 1 : 0}>
+                  <CategoriesBreakdownTab
+                    periodLabel={selectedRange.label}
+                    rollover={rollover}
+                    monthExpenses={expensesQuery.data ?? []}
+                    categoryById={categoryById}
+                    categoryDrilldown={categoryDrilldown}
+                    onSelectDrilldown={setCategoryDrilldown}
+                    onSelectTransaction={(id) =>
+                      router.push({ pathname: '/expenses/entry', params: { id } })
+                    }
+                  />
+                </TabContent>
               )}
             </>
           ) : (
@@ -806,7 +886,7 @@ export function ExpenseTransactionsScreen() {
         </TabContent>
       </ScrollView>
 
-      {canWrite ? (
+      {canWrite && !(activeTab === 'categories' && categoryDrilldown) ? (
         <FloatingActionButton
           accessibilityLabel="Add transaction"
           onPress={() => router.push('/expenses/entry')}
