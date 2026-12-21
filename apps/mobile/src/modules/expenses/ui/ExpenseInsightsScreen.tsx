@@ -22,6 +22,8 @@ import { generateId } from '@/core/utils';
 
 import {
   type AllocationBucket,
+  type AllocationBucketReportItem,
+  type AllocationEntry,
   bucketIncludesInvestments,
   buildMonthRange,
   buildMonthWindow,
@@ -43,19 +45,29 @@ import {
 } from '../domain';
 import {
   useAllocationBuckets,
+  useAllocationEntries,
   useBudgetConfig,
   useCloseMonthCarryForward,
   useExpenseCategories,
   useExpenseSpace,
   useExpensesRange,
   useMonthlySnapshot,
+  useMonthlySnapshots,
   usePaymentSources,
+  useRemoveAllocationEntry,
+  useRemoveAllocationTransfer,
+  useSaveAllocationTransfer,
   useSaveMonthlySnapshot,
   useUpsertAllocationBucket,
+  useUpsertAllocationEntry,
 } from '../hooks';
 
 import { AccountsLedgerTab } from './AccountsLedgerTab';
 import { AllocationsTab } from './AllocationsTab';
+import {
+  AllocationTransferSheet,
+  type AllocationTransferSheetMode,
+} from './AllocationTransferSheet';
 import { CloseMonthCarryForwardSheet } from './CloseMonthCarryForwardSheet';
 import { InsightsOverviewTab } from './InsightsOverviewTab';
 import { ManageAllocationBucketsSheet } from './ManageAllocationBucketsSheet';
@@ -115,6 +127,20 @@ export function ExpenseInsightsScreen() {
   const [manageBucketsMode, setManageBucketsMode] = useState<'list' | 'create'>('list');
   const [isCreatingStarters, setIsCreatingStarters] = useState(false);
   const [closeSheetOpen, setCloseSheetOpen] = useState(false);
+  const [transferSheetOpen, setTransferSheetOpen] = useState(false);
+  const [transferSheetState, setTransferSheetState] = useState<{
+    mode: AllocationTransferSheetMode;
+    fromBucketId: string | null;
+    toBucketId: string | null;
+    amountPaise: number | null;
+    editEntry: AllocationEntry | null;
+  }>({
+    mode: 'transfer',
+    fromBucketId: null,
+    toBucketId: null,
+    amountPaise: null,
+    editEntry: null,
+  });
   const [actionError, setActionError] = useState<string | null>(null);
 
   if (paramTab && paramTabKey !== lastParamTabKey) {
@@ -148,10 +174,16 @@ export function ExpenseInsightsScreen() {
   const allExpensesQuery = useExpensesRange();
   const snapshotQuery = useMonthlySnapshot(selectedMonth.monthKey);
   const nextMonthSnapshotQuery = useMonthlySnapshot(nextMonth.monthKey);
+  const allSnapshotsQuery = useMonthlySnapshots();
   const bucketsQuery = useAllocationBuckets();
+  const allocationEntriesQuery = useAllocationEntries();
   const saveSnapshotMutation = useSaveMonthlySnapshot();
   const closeMonthMutation = useCloseMonthCarryForward();
   const upsertBucketMutation = useUpsertAllocationBucket();
+  const saveTransferMutation = useSaveAllocationTransfer();
+  const removeTransferMutation = useRemoveAllocationTransfer();
+  const upsertEntryMutation = useUpsertAllocationEntry();
+  const removeEntryMutation = useRemoveAllocationEntry();
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const budgetsQuery = useBudgetConfig();
@@ -242,8 +274,18 @@ export function ExpenseInsightsScreen() {
         budgetConfig: budgetsQuery.data ?? null,
         snapshot: snapshotQuery.data ?? null,
         categories,
+        allocationEntries: allocationEntriesQuery.data ?? [],
+        monthKey: selectedMonth.monthKey,
       }),
-    [bucketsQuery.data, budgetsQuery.data, categories, currentMonthExpenses, snapshotQuery.data],
+    [
+      allocationEntriesQuery.data,
+      bucketsQuery.data,
+      budgetsQuery.data,
+      categories,
+      currentMonthExpenses,
+      selectedMonth.monthKey,
+      snapshotQuery.data,
+    ],
   );
 
   const reconciliation = useMemo(
@@ -449,9 +491,69 @@ export function ExpenseInsightsScreen() {
     : selectedMonth.endDate;
 
   const isLoading =
-    allExpensesQuery.isLoading || snapshotQuery.isLoading || bucketsQuery.isLoading;
+    allExpensesQuery.isLoading ||
+    snapshotQuery.isLoading ||
+    bucketsQuery.isLoading ||
+    allocationEntriesQuery.isLoading;
   const error =
-    allExpensesQuery.error ?? snapshotQuery.error ?? bucketsQuery.error;
+    allExpensesQuery.error ??
+    snapshotQuery.error ??
+    bucketsQuery.error ??
+    allocationEntriesQuery.error;
+
+  const openNewTransfer = () => {
+    setTransferSheetState({
+      mode: 'transfer',
+      fromBucketId: null,
+      toBucketId: null,
+      amountPaise: null,
+      editEntry: null,
+    });
+    setTransferSheetOpen(true);
+  };
+
+  const openTransferForBucket = (item: AllocationBucketReportItem) => {
+    if (item.closingPaise < 0) {
+      const bufferCandidate =
+        allocationReport.items.find(
+          (i) => i.bucket.kind === 'standalone' && i.bucket.isActive && i.bucket.id !== item.bucket.id,
+        ) ??
+        allocationReport.items.find(
+          (i) => i.bucket.id !== item.bucket.id && i.closingPaise > 0,
+        ) ??
+        null;
+      setTransferSheetState({
+        mode: 'transfer',
+        fromBucketId: bufferCandidate?.bucket.id ?? null,
+        toBucketId: item.bucket.id,
+        amountPaise: Math.abs(item.closingPaise),
+        editEntry: null,
+      });
+    } else {
+      setTransferSheetState({
+        mode: 'transfer',
+        fromBucketId: item.bucket.id,
+        toBucketId: null,
+        amountPaise: null,
+        editEntry: null,
+      });
+    }
+    setTransferSheetOpen(true);
+  };
+
+  const openEditLedgerEntry = (entry: AllocationEntry) => {
+    setTransferSheetState({
+      mode:
+        entry.entryKind === 'transfer_out' || entry.entryKind === 'transfer_in'
+          ? 'transfer'
+          : 'adjustment',
+      fromBucketId: null,
+      toBucketId: null,
+      amountPaise: null,
+      editEntry: entry,
+    });
+    setTransferSheetOpen(true);
+  };
 
   const clearDrilldowns = () => {
     setSelectedLedgerAccountId(null);
@@ -533,12 +635,16 @@ export function ExpenseInsightsScreen() {
             refreshing={
               allExpensesQuery.isRefetching ||
               snapshotQuery.isRefetching ||
-              bucketsQuery.isRefetching
+              bucketsQuery.isRefetching ||
+              allocationEntriesQuery.isRefetching ||
+              allSnapshotsQuery.isRefetching
             }
             onRefresh={() => {
               void allExpensesQuery.refetch();
               void snapshotQuery.refetch();
+              void allSnapshotsQuery.refetch();
               void bucketsQuery.refetch();
+              void allocationEntriesQuery.refetch();
               void budgetsQuery.refetch();
             }}
             tintColor={palette.primary}
@@ -552,7 +658,9 @@ export function ExpenseInsightsScreen() {
             onRetry={() => {
               void allExpensesQuery.refetch();
               void snapshotQuery.refetch();
+              void allSnapshotsQuery.refetch();
               void bucketsQuery.refetch();
+              void allocationEntriesQuery.refetch();
             }}
           />
         ) : null}
@@ -650,6 +758,8 @@ export function ExpenseInsightsScreen() {
                   selectedMonth={selectedMonth}
                   allocationReport={allocationReport}
                   reconciliation={reconciliation}
+                  allAllocationEntries={allocationEntriesQuery.data ?? []}
+                  allSnapshots={allSnapshotsQuery.data ?? []}
                   monthExpenses={currentMonthExpenses}
                   categoryById={categoryById}
                   canWrite={canWrite}
@@ -661,6 +771,9 @@ export function ExpenseInsightsScreen() {
                     setManageBucketsMode('list');
                     setManageBucketsOpen(true);
                   }}
+                  onOpenTransfer={openNewTransfer}
+                  onTransferForBucket={openTransferForBucket}
+                  onEditLedgerEntry={openEditLedgerEntry}
                   onAddMissingForBucket={(bucket) => {
                     const linkedCatIds = getAllocationBucketCategoryIds(bucket);
                     if (linkedCatIds.length > 0) {
@@ -827,6 +940,39 @@ export function ExpenseInsightsScreen() {
               });
             }}
             onClose={() => setCloseSheetOpen(false)}
+          />
+
+          <AllocationTransferSheet
+            visible={transferSheetOpen}
+            selectedMonth={selectedMonth}
+            isCurrentMonth={isCurrentMonth}
+            items={allocationReport.items}
+            allEntries={allocationEntriesQuery.data ?? []}
+            userUid={userUid}
+            isSaving={
+              saveTransferMutation.isPending ||
+              removeTransferMutation.isPending ||
+              upsertEntryMutation.isPending ||
+              removeEntryMutation.isPending
+            }
+            initialMode={transferSheetState.mode}
+            initialFromBucketId={transferSheetState.fromBucketId}
+            initialToBucketId={transferSheetState.toBucketId}
+            initialAmountPaise={transferSheetState.amountPaise}
+            initialEditEntry={transferSheetState.editEntry}
+            onSaveTransfer={async (outEntry, inEntry) => {
+              await saveTransferMutation.mutateAsync({ outEntry, inEntry });
+            }}
+            onDeleteTransfer={async (outId, inId) => {
+              await removeTransferMutation.mutateAsync({ outId, inId });
+            }}
+            onSaveAdjustment={async (entry) => {
+              await upsertEntryMutation.mutateAsync(entry);
+            }}
+            onDeleteAdjustment={async (id) => {
+              await removeEntryMutation.mutateAsync(id);
+            }}
+            onClose={() => setTransferSheetOpen(false)}
           />
         </>
       ) : null}

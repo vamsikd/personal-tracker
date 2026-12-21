@@ -127,7 +127,7 @@ export function InsightsOverviewTab({
     };
   }, [ledgers.creditCards]);
 
-  const currentMonthSavingsPaise = allocationReport.currentMonthSavings.netSavingsPaise;
+  const currentMonthSavingsPaise = allocationReport.unsweptSavingsPaise;
   const invMix = Math.max(0, investmentAllocationsPaise);
   const expBufMix = Math.max(0, expenseAndBufferAllocationsPaise);
   const savMix = Math.max(0, currentMonthSavingsPaise);
