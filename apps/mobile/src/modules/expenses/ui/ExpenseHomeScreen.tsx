@@ -442,17 +442,21 @@ export function ExpenseHomeScreen() {
                 icon={<CreditCard size={16} color={palette.primary} />}
                 compact
                 rightSlot={
-                  canWrite ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => router.push('/expenses/payment-sources')}
-                      className="py-1 active:opacity-75"
-                    >
-                      <Text variant="caption" className="font-medium text-primary">
-                        Manage
-                      </Text>
-                    </Pressable>
-                  ) : undefined
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="View all spend by payment source"
+                    onPress={() =>
+                      router.navigate({
+                        pathname: '/(tabs)/insights',
+                        params: { tab: 'spend', ts: String(Date.now()) },
+                      })
+                    }
+                    className="py-1 active:opacity-75"
+                  >
+                    <Text variant="caption" className="font-medium text-primary">
+                      View All
+                    </Text>
+                  </Pressable>
                 }
               >
                 <View>
