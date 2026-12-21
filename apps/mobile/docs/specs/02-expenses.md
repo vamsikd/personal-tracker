@@ -4,7 +4,7 @@
 - **BoW:** [02-expenses.md](../bow/02-expenses.md)
 - **Related ADRs:** [ADR-0001](../../../../docs/adr/0001-phased-zero-cost-architecture.md), [ADR-0002](../../../../docs/adr/0002-mobile-app-architecture.md), [ADR-0004](../../../../docs/adr/0004-decoupled-invites-and-peer-module-sharing.md), [ADR-0005](../../../../docs/adr/0005-on-device-sms-module-and-native-capabilities.md), [ADR-0006](../../../../docs/adr/0006-shared-firestore-sms-review-queue.md), [ADR-0007](../../../../docs/adr/0007-background-sms-sync-and-generic-notification-service.md), [ADR-0008](../../../../docs/adr/0008-gmail-apps-script-email-ingestion-and-cross-channel-dedupe.md)
 - **Status:** Approved
-- **Last Updated:** 2026-12-18
+- **Last Updated:** 2026-12-21
 
 ## Problem & Goal
 
@@ -45,8 +45,8 @@ Logging personal and family daily expenses across UPI, credit cards, debit cards
 - **Insights (Analytics & Month-End Reconciliation — `BOW-14`):** `TabBar` (`Accounts` [default] | `Categories` | `Allocations`), month selector, and all-client in-memory computation (zero Cloud Functions):
   - **Accounts:** Segmented toggle between **`Account Ledger`** (full real-money statement view per Bank Account, Credit Card, and `Cash` using unified signed formula `Closing = Opening + Inflows − Outflows` at full `amountPaise` across all 6 transaction types, Credit Cards as negative outstanding due + optional `creditLimitPaise` Available-to-Swipe bar, chronological running-balance drill-down, pre-filled `+ Add Missing`, bulk per-month Opening Balances sheet, and warning banners for `Other` exclusions or missing `transferDirection`) and **`Spend Only`** (expenses + advances-given breakdown, clearly labeled as spend-only).
   - **Categories:** Monthly Net Balance & Rollover report (`Regular`, `Investments`, `One-Time`) with 2-level drill-down (and Android hardware back support).
-  - **Allocations:** Hybrid Virtual Sinking-Fund buckets (`category`-linked, `investment`-linked, and `standalone` e.g. Buffer Savings) computing `Closing = Opening + Contribution − ActualUsed + Adjustment`, per-month opening/contribution-override/manual-adjustment editing, and a top **Month-End Reconciliation Equation Card** (`Bank & Cash − CC Due + Pending Receivables (as of month-end) = Real Net Position` vs `Total Allocations` → `Balanced ✓` / `Unallocated` / `Over-allocated`), plus a shared **Close Month → Carry to Next Month** preview sheet.
-- **Sharing & Global Data Export:** Full `owner`/`editor`/`viewer` enforcement in UI and `firestore.rules`; wire Expenses module data (including `allocationBuckets` and `monthlySnapshots` in JSON export) into `src/core/export/` and activate **Settings → Data Export** (JSON/CSV via native share sheet).
+  - **Allocations:** Hybrid Virtual Sinking-Fund buckets (`category`-linked, `investment`-linked, and `standalone` e.g. Buffer Savings) computing `Closing = Opening + Contribution − ActualUsed + Adjustment` with a top **Month-End Reconciliation Equation Card** (`Bank & Cash − CC Due + Pending Receivables (as of month-end) = Real Net Position` vs `Total Allocations` → `Balanced ✓` / `Unallocated` / `Over-allocated`), plus a shared **Close Month → Carry to Next Month** preview sheet. Extended in **`BOW-15`** with a **stateful virtual allocation ledger** (`allocationEntries`, strictly isolated from real-money `expenses` and `AccountStatement`, negative balances allowed): atomic paired zero-sum bucket-to-bucket Transfers (`transfer_out` + `transfer_in`, with 1-tap refill pre-fill from `Buffer` when negative) and single-bucket Adjustments (`adjustment`), per-bucket `monthEndPolicy` (`rollover` default vs `sweep_to_buffer`), atomic month-end closing entries (`monthly_closing`, paired `closing_sweep_out`/`closing_sweep_in`, `savings_sweep`) posted in the closing month so `Current Closing === Next Month Opening` with idempotent Re-close and stale-close detection, and bucket drill-down sub-tabs (`Ledger` with `This Month` | `All Time` + open-month `Pending Closing` preview, and `Transactions`; standalone/Buffer buckets show `Ledger` directly).
+- **Sharing & Global Data Export:** Full `owner`/`editor`/`viewer` enforcement in UI and `firestore.rules`; wire Expenses module data (including `allocationBuckets`, `allocationEntries`, and `monthlySnapshots` in JSON export) into `src/core/export/` and activate **Settings → Data Export** (JSON/CSV via native share sheet).
 
 ### Out of Scope
 
@@ -92,8 +92,17 @@ All Firestore entities extend `BaseEntity` (`id` UUIDv4, `createdByUid`, `create
 | `AllocationBucket` | `defaultMonthlyAllocationPaise` | `int \| null` | Optional default monthly allocation (`>= 0` integer paise) |
 | `AllocationBucket` | `icon` | `string` | Curated `lucide-react-native` icon key |
 | `AllocationBucket` | `colorToken` | `string` | Curated semantic/chart palette key |
+| `AllocationBucket` | `monthEndPolicy` | `enum` *(optional)* | `'rollover' \| 'sweep_to_buffer'` (default `'rollover'`; standalone/Buffer stays `'rollover'`, `BOW-15`) |
 | `AllocationBucket` | `isActive` | `boolean` | Soft-disable instead of hard-deleting historical buckets |
 | `AllocationBucket` | `sortOrder` | `int` | Display order (`>= 0`) |
+| `AllocationEntry` | `bucketId` | `string` | Target virtual `AllocationBucket` ID (`BOW-15`, strictly isolated from real-money `expenses`) |
+| `AllocationEntry` | `monthKey` | `string` | Accounting month key (`YYYY-MM`; closing entries post in the closing month) |
+| `AllocationEntry` | `entryDate` | `string` | Local calendar date (`YYYY-MM-DD`) |
+| `AllocationEntry` | `entryKind` | `enum` | `'transfer_out' \| 'transfer_in' \| 'adjustment' \| 'monthly_closing' \| 'closing_sweep_out' \| 'closing_sweep_in' \| 'savings_sweep'` |
+| `AllocationEntry` | `amountPaise` | `int` | Signed/positive integer paise depending on `entryKind` (negative balances allowed) |
+| `AllocationEntry` | `transferGroupId` | `string \| null` | Optional shared ID pairing both legs of a transfer or closing sweep |
+| `AllocationEntry` | `counterpartyBucketId` | `string \| null` | Optional paired bucket ID for transfers and closing sweeps |
+| `AllocationEntry` | `note` | `string \| null` | Optional description/reason (`<= 240` chars) |
 | `MonthlyBalanceSnapshot` | `id` | `string` | `YYYY-MM` month key (`id === monthKey`, `BOW-14`) |
 | `MonthlyBalanceSnapshot` | `accountOpeningsPaise` | `Record<string, int>` | Map of `paymentSourceId -> signed integer paise` (CC due stored negative) |
 | `MonthlyBalanceSnapshot` | `allocationOpeningsPaise` | `Record<string, int>` | Map of `allocationBucketId -> signed integer paise` |
@@ -158,9 +167,23 @@ export interface ExpensesRepository {
   getBudgetConfig(spaceOwnerUid: string): Promise<BudgetConfig | null>;
   saveBudgetConfig(spaceOwnerUid: string, config: BudgetConfig): Promise<BudgetConfig>;
 
-  // Virtual Allocations & Monthly Balance Snapshots (BOW-14)
+  // Virtual Allocations, Stateful Ledger & Monthly Balance Snapshots (BOW-14, BOW-15)
   listAllocationBuckets(spaceOwnerUid: string): Promise<AllocationBucket[]>;
   upsertAllocationBucket(spaceOwnerUid: string, bucket: AllocationBucket): Promise<AllocationBucket>;
+  listAllocationEntries(spaceOwnerUid: string): Promise<AllocationEntry[]>;
+  upsertAllocationEntry(spaceOwnerUid: string, entry: AllocationEntry): Promise<AllocationEntry>;
+  removeAllocationEntry(spaceOwnerUid: string, id: string, updatedAt: string): Promise<void>;
+  saveAllocationTransferPair(
+    spaceOwnerUid: string,
+    outEntry: AllocationEntry,
+    inEntry: AllocationEntry,
+  ): Promise<{ out: AllocationEntry; in: AllocationEntry }>;
+  removeAllocationTransferPair(
+    spaceOwnerUid: string,
+    transferGroupId: string,
+    entryIds: readonly string[],
+    updatedAt: string,
+  ): Promise<void>;
   getMonthlySnapshot(spaceOwnerUid: string, monthKey: string): Promise<MonthlyBalanceSnapshot | null>;
   listMonthlySnapshots(spaceOwnerUid: string): Promise<MonthlyBalanceSnapshot[]>;
   saveMonthlySnapshot(spaceOwnerUid: string, snapshot: MonthlyBalanceSnapshot): Promise<MonthlyBalanceSnapshot>;
@@ -168,6 +191,8 @@ export interface ExpensesRepository {
     spaceOwnerUid: string,
     currentMonthSnapshot: MonthlyBalanceSnapshot,
     nextMonthSnapshot: MonthlyBalanceSnapshot,
+    closingEntries?: readonly AllocationEntry[],
+    obsoleteEntryIds?: readonly string[],
   ): Promise<{ current: MonthlyBalanceSnapshot; next: MonthlyBalanceSnapshot }>;
 }
 ```
@@ -199,7 +224,8 @@ All screens handle Loading (`CardSkeleton`), Empty (`EmptyState`), Error/Offline
   - `users/{ownerUid}/paymentSources/{docId}`
   - `users/{ownerUid}/merchantAliases/{docId}`
   - `users/{ownerUid}/expenseConfig/{docId}` (`budgets` and `dismissedSms` 500-hash ring buffer)
-  - `users/{ownerUid}/allocationBuckets/{docId}` (virtual sinking-fund buckets, `BOW-14`)
+  - `users/{ownerUid}/allocationBuckets/{docId}` (virtual sinking-fund buckets with optional `monthEndPolicy`, `BOW-14`, `BOW-15`)
+  - `users/{ownerUid}/allocationEntries/{docId}` (stateful virtual allocation ledger: paired transfers, manual adjustments, and deterministic month-end closing/sweep entries, `BOW-15`)
   - `users/{ownerUid}/monthlySnapshots/{YYYY-MM}` (per-month opening/override/adjustment & close snapshots, `BOW-14`)
   - `users/{uid}/emailIngestConfig/default` (self-only hashed Apps Script sync key + target space + Gmail label)
 - **Sharing & Permissions:** Shareable via `users/{ownerUid}/moduleGrants/{granteeUid}.modules.expenses` (`viewer` / `editor`) plus tenant owner (`isTenantOwner(targetOwnerUid)`). Uninvited/non-granted users are denied by default.
@@ -207,8 +233,8 @@ All screens handle Loading (`CardSkeleton`), Empty (`EmptyState`), Error/Offline
   - `expenses`: `validBaseEntityCreate`/`Update` + `amountPaise is int && amountPaise > 0`, valid `type` enum, non-empty `categoryId` & `categoryName`, `transactionDate` matches `YYYY-MM-DD`, valid `sourceType` (including `'planned'`) & `entryMethod` (including `'email_auto'`), optional `cardLastFour` is null or 4 digits, optional `transactionRef` ≤ 64 chars, optional `sourceSms` ≤ 600 chars, immutable `id`/`createdByUid`/`createdAt`.
   - `smsDrafts`: `read` & `create` (with `createdByUid == auth.uid`) allowed for `hasModuleRead` so Viewers can opt in to scan bank SMS or ingest emails; `update` restricted to `hasModuleWrite` or own `createdByUid`; `delete` restricted strictly to `hasModuleWrite` (Owner & Editor).
   - `emailIngestConfig/default`: strict self-only CRUD (`isTenantOwner(targetOwnerUid)`), validating 64-char hex `tokenHash`, `gmailLabel` bounds, and `targetSpaceOwnerUid` access.
-  - `expenseCategories`, `paymentSources` (with optional `smsMatchPatterns` list ≤ 10 and optional positive integer `creditLimitPaise`), `merchantAliases`, `expenseConfig` (`budgets` & `dismissedSms` ≤ 500 hashes), `allocationBuckets`, and `monthlySnapshots` (`YYYY-MM` doc ID, bounded integer paise maps, immutable `id`/`createdByUid`/`createdAt`): `hasModuleRead` / `hasModuleWrite` + field length/type bounds.
-- **Export:** `src/core/export/` aggregates `expenses`, `expenseCategories`, `paymentSources`, `merchantAliases`, `budgets`, `allocationBuckets`, and `monthlySnapshots` for the active `spaceOwnerUid` into downloadable/shareable JSON (full fidelity) and CSV (transactions ledger with `en-IN` formatted rupees + raw paise).
+  - `expenseCategories`, `paymentSources` (with optional `smsMatchPatterns` list ≤ 10 and optional positive integer `creditLimitPaise`), `merchantAliases`, `expenseConfig` (`budgets` & `dismissedSms` ≤ 500 hashes), `allocationBuckets` (with optional `monthEndPolicy` in `['rollover', 'sweep_to_buffer']`), `allocationEntries` (valid `entryKind`, `YYYY-MM` `monthKey`, `YYYY-MM-DD` `entryDate`, integer `amountPaise`, bounded `note` ≤ 240 chars, optional paired `transferGroupId`/`counterpartyBucketId`, immutable `id`/`createdByUid`/`createdAt`), and `monthlySnapshots` (`YYYY-MM` doc ID, bounded integer paise maps, immutable `id`/`createdByUid`/`createdAt`): `hasModuleRead` / `hasModuleWrite` + field length/type bounds.
+- **Export:** `src/core/export/` aggregates `expenses`, `expenseCategories`, `paymentSources`, `merchantAliases`, `budgets`, `allocationBuckets`, `allocationEntries`, and `monthlySnapshots` for the active `spaceOwnerUid` into downloadable/shareable JSON (full fidelity) and CSV (transactions ledger with `en-IN` formatted rupees + raw paise).
 
 ## Acceptance Criteria
 
