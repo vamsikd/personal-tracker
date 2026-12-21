@@ -1,3 +1,8 @@
+export {
+  AllocationTransferSheet,
+  type AllocationTransferSheetMode,
+  type AllocationTransferSheetProps,
+} from './AllocationTransferSheet';
 export { BankBadge, type BankBadgeProps } from './BankBadge';
 export { BudgetRing, type BudgetRingProps } from './BudgetRing';
 export { BudgetsConfigScreen } from './BudgetsConfigScreen';
