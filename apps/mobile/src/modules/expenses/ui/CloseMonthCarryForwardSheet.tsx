@@ -365,47 +365,86 @@ function CloseMonthCarryForwardForm({
               const isSweepTarget = selectedSweepBucket?.id === item.bucket.id;
               const carriedPaise =
                 closePreview.postCloseAllocationOpeningsPaise[item.bucket.id] ?? item.closingPaise;
-              const subtitleParts: string[] = [];
-              if (item.monthlyVariancePaise !== 0) {
-                const sign = item.monthlyVariancePaise > 0 ? '+' : '−';
-                subtitleParts.push(
-                  `${sign}${formatPaise(Math.abs(item.monthlyVariancePaise), { round: true })} ${currentMonth.shortLabel} net`,
-                );
-              }
-              if (isSweepTarget && netSavingsPaise !== 0) {
-                const sign = netSavingsPaise > 0 ? '+' : '−';
-                subtitleParts.push(
-                  `${sign}${formatPaise(Math.abs(netSavingsPaise), { round: true })} savings`,
-                );
-              }
+              const changePaise = carriedPaise - item.openingPaise;
+              const movesPaise = item.transfersNetPaise + item.adjustmentPaise;
+              const hasBudgetActivity = item.contributionPaise !== 0 || item.actualUsedPaise !== 0;
+              const showSavingsLine = isSweepTarget && netSavingsPaise !== 0;
+              const showMovesLine = movesPaise !== 0;
+              const showLine3 = hasBudgetActivity || showSavingsLine || showMovesLine;
+
               return (
                 <React.Fragment key={item.bucket.id}>
                   {idx > 0 ? <Separator /> : null}
-                  <View className="flex-row items-center justify-between gap-2 py-0.5">
-                    <View className="flex-1 flex-row items-center gap-2">
-                      <CategoryBadge
-                        icon={item.bucket.icon}
-                        colorToken={item.bucket.colorToken}
-                        size="sm"
-                      />
-                      <View className="flex-1">
-                        <Text variant="body" numberOfLines={1} className="text-[14px]">
+                  <View className="gap-1 py-1">
+                    {/* Line 1: Bucket name | Next month opening */}
+                    <View className="flex-row items-center justify-between gap-2">
+                      <View className="flex-1 flex-row items-center gap-2">
+                        <CategoryBadge
+                          icon={item.bucket.icon}
+                          colorToken={item.bucket.colorToken}
+                          size="sm"
+                        />
+                        <Text variant="body" numberOfLines={1} className="flex-1 text-[14px] font-medium">
                           {item.bucket.name}
                         </Text>
-                        {subtitleParts.length > 0 ? (
-                          <Text variant="caption" tabular className="text-[11px] leading-4">
-                            {subtitleParts.join(' · ')}
-                          </Text>
-                        ) : null}
                       </View>
+                      <AmountText
+                        paise={carriedPaise}
+                        round
+                        size="sm"
+                        sign="auto"
+                        tone={carriedPaise < 0 ? 'destructive' : 'default'}
+                      />
                     </View>
-                    <AmountText
-                      paise={carriedPaise}
-                      round
-                      size="sm"
-                      sign="auto"
-                      tone={carriedPaise < 0 ? 'destructive' : 'default'}
-                    />
+
+                    {/* Line 2: Opening | Monthly change (Opening + Change === Line 1) */}
+                    <View className="flex-row items-center justify-between gap-2 pl-9">
+                      <Text variant="caption" tabular className="text-[11px] leading-4">
+                        {`Opening: ${formatPaise(item.openingPaise, { round: true })}`}
+                      </Text>
+                      <AmountText
+                        paise={Math.abs(changePaise)}
+                        round
+                        size="sm"
+                        sign={changePaise > 0 ? 'plus' : changePaise < 0 ? 'minus' : 'none'}
+                        tone={
+                          changePaise > 0
+                            ? 'income'
+                            : changePaise < 0
+                              ? 'destructive'
+                              : 'muted'
+                        }
+                      />
+                    </View>
+
+                    {/* Line 3: Allocated | Used (or Savings | Moves for standalone Buffer) */}
+                    {showLine3 ? (
+                      <View className="flex-row items-center justify-between gap-2 pl-9">
+                        {hasBudgetActivity ? (
+                          <>
+                            <Text variant="caption" tabular className="text-[11px] leading-4">
+                              {`Allocated: ${formatPaise(item.contributionPaise, { round: true })}`}
+                            </Text>
+                            <Text variant="caption" tabular className="text-[11px] leading-4">
+                              {`Used: ${formatPaise(item.actualUsedPaise, { round: true })}`}
+                            </Text>
+                          </>
+                        ) : (
+                          <>
+                            <Text variant="caption" tabular className="text-[11px] leading-4">
+                              {showSavingsLine
+                                ? `Savings: ${netSavingsPaise > 0 ? '+' : '−'}${formatPaise(Math.abs(netSavingsPaise), { round: true })}`
+                                : ''}
+                            </Text>
+                            {showMovesLine ? (
+                              <Text variant="caption" tabular className="text-[11px] leading-4">
+                                {`Moves: ${movesPaise > 0 ? '+' : '−'}${formatPaise(Math.abs(movesPaise), { round: true })}`}
+                              </Text>
+                            ) : null}
+                          </>
+                        )}
+                      </View>
+                    ) : null}
                   </View>
                 </React.Fragment>
               );
