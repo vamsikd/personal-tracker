@@ -36,6 +36,8 @@ import {
   type CurrentMonthSavingsEntry,
   type Expense,
   type ExpenseCategory,
+  getFullMonthLabel,
+  getFullMonthName,
   type MonthlyBalanceSnapshot,
   type MonthReconciliation,
   type MonthWindow,
@@ -158,6 +160,8 @@ export function AllocationsTab({
   onOpenCloseMonth,
 }: AllocationsTabProps) {
   const { palette } = useTheme();
+  const selectedMonthName = getFullMonthName(selectedMonth.month);
+  const selectedMonthFullLabel = getFullMonthLabel(selectedMonth);
   const statusBadge = getReconciliationBadge(reconciliation);
 
   const isViewingSavings = selectedAllocationBucketId === CURRENT_MONTH_SAVINGS_BUCKET_ID;
@@ -188,7 +192,7 @@ export function AllocationsTab({
 
   // Drill-down: Read-only Current Month Savings breakdown
   if (isViewingSavings) {
-    const savingsSubtitleParts = [`Auto-calculated · ${selectedMonth.fullLabel}`];
+    const savingsSubtitleParts = [`Auto-calculated · ${selectedMonthFullLabel}`];
     return (
       <View className="gap-3">
         <Pressable
@@ -311,7 +315,7 @@ export function AllocationsTab({
           </View>
 
           <Text variant="caption">
-            {`Read-only auto calculation. Sweeps into your chosen savings bucket when you close ${selectedMonth.shortLabel}.`}
+            {`Read-only auto calculation. Sweeps into your chosen savings bucket when you settle ${selectedMonthName}.`}
           </Text>
         </Card>
 
@@ -324,7 +328,7 @@ export function AllocationsTab({
           {savingsEntries.length === 0 ? (
             <View className="py-3">
               <Text variant="caption">
-                {`No income or One-Time entries recorded in ${selectedMonth.fullLabel}.`}
+                {`No income or One-Time entries recorded in ${selectedMonthFullLabel}.`}
               </Text>
             </View>
           ) : (
@@ -476,7 +480,7 @@ export function AllocationsTab({
           >
             <AlertTriangle size={15} color={palette.warning} />
             <Text variant="caption" className="flex-1 text-foreground">
-              {`${selectedMonth.shortLabel} activity changed after settlement. ${canWrite ? 'Tap to re-settle & sync entries.' : 'Re-settle to sync closing entries.'}`}
+              {`${selectedMonthName} activity changed after settlement. ${canWrite ? 'Tap to re-settle & sync entries.' : 'Re-settle to sync closing entries.'}`}
             </Text>
             {canWrite && onOpenCloseMonth ? (
               <ChevronRight size={15} color={palette.warning} />
@@ -687,7 +691,7 @@ export function AllocationsTab({
 
       {canWrite && onOpenCloseMonth && nextMonthShortLabel ? (
         <Button
-          label={`${isMonthClosed ? 'Re-settle' : 'Settle'} ${selectedMonth.shortLabel}`}
+          label={`${isMonthClosed ? 'Re-settle' : 'Settle'} ${selectedMonthName}`}
           variant="secondary"
           leftIcon={<CalendarCheck2 size={16} color={palette.foreground} />}
           onPress={onOpenCloseMonth}

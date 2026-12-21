@@ -934,12 +934,15 @@ export type BucketLedgerScope = 'month' | 'all_time';
 export interface BucketLedgerRow {
   id: string;
   entryDate: string;
+  entryAt: string | null;
   monthKey: string;
   entryKind: AllocationEntryKind;
   amountPaise: number;
+  runningBalanceBeforePaise: number;
   runningBalanceAfterPaise: number;
   label: string;
   note: string | null;
+  description: string | null;
   counterpartyBucketName: string | null;
   isPreview: boolean;
   isSystem: boolean;
@@ -1007,6 +1010,10 @@ function compareAllocationEntriesAsc(a: AllocationEntry, b: AllocationEntry): nu
   if (byKind !== 0) {
     return byKind;
   }
+  const byEntryAt = (a.entryAt ?? a.createdAt).localeCompare(b.entryAt ?? b.createdAt);
+  if (byEntryAt !== 0) {
+    return byEntryAt;
+  }
   const byCreated = a.createdAt.localeCompare(b.createdAt);
   if (byCreated !== 0) {
     return byCreated;
@@ -1022,6 +1029,7 @@ export interface ComputeBucketLedgerEntriesInput {
   monthShortLabel: string;
   scope: BucketLedgerScope;
   isMonthClosed: boolean;
+  includePendingPreview?: boolean;
 }
 
 /**
@@ -1031,8 +1039,16 @@ export interface ComputeBucketLedgerEntriesInput {
 export function computeBucketLedgerEntries(
   input: ComputeBucketLedgerEntriesInput,
 ): BucketLedgerResult {
-  const { item, allEntries, allSnapshots = [], monthKey, monthShortLabel, scope, isMonthClosed } =
-    input;
+  const {
+    item,
+    allEntries,
+    allSnapshots = [],
+    monthKey,
+    monthShortLabel,
+    scope,
+    isMonthClosed,
+    includePendingPreview = true,
+  } = input;
   const bucketId = item.bucket.id;
 
   const activeBucketEntries = allEntries.filter(
@@ -1066,16 +1082,20 @@ export function computeBucketLedgerEntries(
   const rows: BucketLedgerRow[] = [];
 
   for (const entry of activeBucketEntries) {
+    const balanceBefore = runningBalance;
     runningBalance += entry.amountPaise;
     rows.push({
       id: entry.id,
       entryDate: entry.entryDate,
+      entryAt: entry.entryAt ?? null,
       monthKey: entry.monthKey,
       entryKind: entry.entryKind,
       amountPaise: entry.amountPaise,
+      runningBalanceBeforePaise: balanceBefore,
       runningBalanceAfterPaise: runningBalance,
       label: getAllocationEntryDefaultLabel(entry.entryKind),
       note: entry.note,
+      description: entry.description ?? null,
       counterpartyBucketName: entry.counterpartyBucketName,
       isPreview: false,
       isSystem: isSystemAllocationEntryKind(entry.entryKind),
@@ -1088,16 +1108,20 @@ export function computeBucketLedgerEntries(
   const snapshotForSelected = allSnapshots.find((s) => s.deletedAt === null && s.monthKey === monthKey);
   const legacyAdjPaise = snapshotForSelected?.allocationAdjustmentsPaise[bucketId] ?? 0;
   if (legacyAdjPaise !== 0) {
+    const balanceBefore = runningBalance;
     runningBalance += legacyAdjPaise;
     rows.push({
       id: `legacy_adj_${monthKey}_${bucketId}`,
       entryDate: getMonthEndDate(monthKey),
+      entryAt: null,
       monthKey,
       entryKind: 'adjustment',
       amountPaise: legacyAdjPaise,
+      runningBalanceBeforePaise: balanceBefore,
       runningBalanceAfterPaise: runningBalance,
       label: 'Legacy Adjustment',
       note: `${monthShortLabel} snapshot adjustment`,
+      description: null,
       counterpartyBucketName: null,
       isPreview: false,
       isSystem: true,
@@ -1107,21 +1131,26 @@ export function computeBucketLedgerEntries(
   }
 
   const shouldAppendPreview =
+    includePendingPreview &&
     !isMonthClosed &&
     !item.hasPostedMonthlyClosing &&
     (item.contributionPaise !== 0 || item.actualUsedPaise !== 0);
 
   if (shouldAppendPreview) {
+    const balanceBefore = runningBalance;
     runningBalance += item.monthlyVariancePaise;
     rows.push({
       id: `preview_close_${monthKey}_${bucketId}`,
       entryDate: getMonthEndDate(monthKey),
+      entryAt: null,
       monthKey,
       entryKind: 'monthly_closing',
       amountPaise: item.monthlyVariancePaise,
+      runningBalanceBeforePaise: balanceBefore,
       runningBalanceAfterPaise: runningBalance,
       label: 'Pending Closing',
       note: `Allocated − Used (${monthShortLabel}, posts on close)`,
+      description: null,
       counterpartyBucketName: null,
       isPreview: true,
       isSystem: true,
@@ -1136,6 +1165,14 @@ export function computeBucketLedgerEntries(
     rows,
     closingPaise: runningBalance,
   };
+}
+
+/**
+ * Returns `true` when `todayIso` (`YYYY-MM-DD`) is on or after `monthEndDate`,
+ * so settlement opens on the last day of the month and stays open afterward.
+ */
+export function isMonthSettlementWindowOpen(monthEndDate: string, todayIso: string): boolean {
+  return todayIso >= monthEndDate;
 }
 
 export interface BuildCloseMonthEntriesInput {

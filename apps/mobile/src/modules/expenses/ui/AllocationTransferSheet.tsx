@@ -1,17 +1,21 @@
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import {
+  ArrowLeftRight,
   Calendar,
+  Check,
+  Clock,
   Minus,
   Plus,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import { Platform, Pressable, TextInput, View } from 'react-native';
 
 import { ConfirmDialog, ErrorBanner } from '@/components/feedback';
 import { BottomSheet, Button, SegmentedControl, Text, TextField } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { formatDisplayDate, generateId, rupeesToPaise } from '@/core/utils';
+import { formatDisplayDate, formatDisplayTime, generateId, rupeesToPaise } from '@/core/utils';
 
 import {
   type AllocationBucketReportItem,
@@ -56,6 +60,23 @@ function parseIsoDateToLocal(isoDate: string): Date {
     return new Date();
   }
   return new Date(y, m - 1, d);
+}
+
+function combineLocalDateAndTimeIso(dateIso: string, timeSourceIso?: string | null): string {
+  const [y, m, d] = dateIso.split('-').map(Number);
+  const timeRef = timeSourceIso ? new Date(timeSourceIso) : new Date();
+  const validRef = Number.isNaN(timeRef.getTime()) ? new Date() : timeRef;
+  if (y && m && d) {
+    return new Date(
+      y,
+      m - 1,
+      d,
+      validRef.getHours(),
+      validRef.getMinutes(),
+      validRef.getSeconds(),
+    ).toISOString();
+  }
+  return validRef.toISOString();
 }
 
 function parsePositiveRupees(
@@ -190,12 +211,25 @@ function AllocationTransferForm({
     }
     return '';
   });
-  const [entryDate, setEntryDate] = useState<string>(
-    initialEditEntry?.entryDate ?? resolveDefaultDate(isCurrentMonth, selectedMonth),
+  const todayIso = useMemo(() => formatLocalDateIso(new Date()), []);
+  const initialDate =
+    initialEditEntry?.entryDate ?? resolveDefaultDate(isCurrentMonth, selectedMonth);
+  const [entryDate, setEntryDate] = useState<string>(initialDate);
+  const [entryAt, setEntryAt] = useState<string>(
+    () =>
+      initialEditEntry?.entryAt ??
+      combineLocalDateAndTimeIso(
+        initialDate,
+        initialEditEntry?.createdAt ?? new Date().toISOString(),
+      ),
   );
   const [noteInput, setNoteInput] = useState<string>(initialEditEntry?.note ?? '');
+  const [descriptionInput, setDescriptionInput] = useState<string>(
+    initialEditEntry?.description ?? '',
+  );
   const [openPicker, setOpenPicker] = useState<'from' | 'to' | 'adj' | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
+  const [showTimePicker, setShowTimePicker] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -235,6 +269,7 @@ function AllocationTransferForm({
           bucketName: fromItem.bucket.name,
           icon: fromItem.bucket.icon,
           colorToken: fromItem.bucket.colorToken,
+          deltaPaise: -previewAmountPaise,
           beforePaise: fromItem.closingPaise,
           afterPaise: fromBefore - previewAmountPaise,
         },
@@ -243,6 +278,7 @@ function AllocationTransferForm({
           bucketName: toItem.bucket.name,
           icon: toItem.bucket.icon,
           colorToken: toItem.bucket.colorToken,
+          deltaPaise: previewAmountPaise,
           beforePaise: toItem.closingPaise,
           afterPaise: toBefore + previewAmountPaise,
         },
@@ -265,6 +301,7 @@ function AllocationTransferForm({
         bucketName: adjItem.bucket.name,
         icon: adjItem.bucket.icon,
         colorToken: adjItem.bucket.colorToken,
+        deltaPaise: signedDelta,
         beforePaise: adjItem.closingPaise,
         afterPaise: baseBefore + signedDelta,
       },
@@ -287,7 +324,18 @@ function AllocationTransferForm({
       setShowDatePicker(false);
     }
     if (event.type === 'set' && selected) {
-      setEntryDate(formatLocalDateIso(selected));
+      const nextDateIso = formatLocalDateIso(selected);
+      setEntryDate(nextDateIso);
+      setEntryAt((prev) => combineLocalDateAndTimeIso(nextDateIso, prev));
+    }
+  };
+
+  const handleTimeChange = (event: DateTimePickerEvent, selected?: Date) => {
+    if (Platform.OS === 'android') {
+      setShowTimePicker(false);
+    }
+    if (event.type === 'set' && selected) {
+      setEntryAt(combineLocalDateAndTimeIso(entryDate, selected.toISOString()));
     }
   };
 
@@ -298,9 +346,22 @@ function AllocationTransferForm({
       return;
     }
 
+    const trimmedNote = noteInput.trim();
+    if (!trimmedNote) {
+      setError(
+        mode === 'transfer'
+          ? 'Enter notes describing what this transfer is for.'
+          : 'Enter notes describing what this adjustment is for.',
+      );
+      return;
+    }
+
     const monthKey = entryDate.slice(0, 7);
     const nowIso = new Date().toISOString();
-    const note = noteInput.trim().length > 0 ? noteInput.trim().slice(0, 240) : null;
+    const note = trimmedNote.slice(0, 240);
+    const trimmedDescription = descriptionInput.trim();
+    const description =
+      trimmedDescription.length > 0 ? trimmedDescription.slice(0, 240) : null;
 
     try {
       if (mode === 'transfer') {
@@ -327,12 +388,14 @@ function AllocationTransferForm({
           bucketId: fromItem.bucket.id,
           monthKey,
           entryDate,
+          entryAt,
           entryKind: 'transfer_out',
           amountPaise: -parsedAmount.paise,
           transferGroupId: groupId,
           counterpartyBucketId: toItem.bucket.id,
           counterpartyBucketName: toItem.bucket.name.slice(0, 40),
           note,
+          description,
           createdByUid: pairedLegs?.outLeg?.createdByUid ?? userUid,
           createdAt: pairedLegs?.outLeg?.createdAt ?? nowIso,
           updatedAt: nowIso,
@@ -344,12 +407,14 @@ function AllocationTransferForm({
           bucketId: toItem.bucket.id,
           monthKey,
           entryDate,
+          entryAt,
           entryKind: 'transfer_in',
           amountPaise: parsedAmount.paise,
           transferGroupId: groupId,
           counterpartyBucketId: fromItem.bucket.id,
           counterpartyBucketName: fromItem.bucket.name.slice(0, 40),
           note,
+          description,
           createdByUid: pairedLegs?.inLeg?.createdByUid ?? userUid,
           createdAt: pairedLegs?.inLeg?.createdAt ?? nowIso,
           updatedAt: nowIso,
@@ -371,12 +436,14 @@ function AllocationTransferForm({
         bucketId: adjBucketId,
         monthKey,
         entryDate,
+        entryAt,
         entryKind: 'adjustment',
         amountPaise: signedPaise,
         transferGroupId: null,
         counterpartyBucketId: null,
         counterpartyBucketName: null,
         note,
+        description,
         createdByUid:
           initialEditEntry && !isEditingTransfer ? initialEditEntry.createdByUid : userUid,
         createdAt:
@@ -433,6 +500,7 @@ function AllocationTransferForm({
                 disabled={isSaving}
                 leftIcon={<Trash2 size={15} color={palette.destructiveForeground} />}
                 onPress={() => setConfirmDeleteOpen(true)}
+                className="flex-1"
               />
             ) : null}
             <Button
@@ -440,12 +508,19 @@ function AllocationTransferForm({
                 isSaving
                   ? 'Saving...'
                   : isEditing
-                    ? 'Save Changes'
+                    ? 'Save'
                     : mode === 'transfer'
                       ? 'Transfer Funds'
                       : 'Save Adjustment'
               }
               loading={isSaving}
+              leftIcon={
+                isEditing || mode !== 'transfer' ? (
+                  <Check size={15} color={palette.primaryForeground} />
+                ) : (
+                  <ArrowLeftRight size={15} color={palette.primaryForeground} />
+                )
+              }
               onPress={() => void handleSave()}
               className="flex-1"
             />
@@ -538,32 +613,108 @@ function AllocationTransferForm({
           maxLength={16}
         />
 
-        <View className="gap-1.5">
-          <Text variant="caption" className="font-medium">
-            Date *
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Select entry date"
-            onPress={() => setShowDatePicker(true)}
-            className="min-h-[48px] flex-row items-center gap-2 rounded-xl border border-input bg-muted px-3 py-2 active:opacity-80"
-          >
-            <Calendar size={16} color={palette.primary} />
-            <Text variant="body" tabular className="flex-1 font-medium">
-              {formatDisplayDate(entryDate)}
+        <View className="flex-row gap-2">
+          <View className="flex-1 gap-1">
+            <Text variant="caption" className="font-medium">
+              Date *
             </Text>
-          </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Select entry date"
+              onPress={() => setShowDatePicker(true)}
+              className="min-h-[44px] flex-row items-center gap-2 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+            >
+              <Calendar size={16} color={palette.primary} />
+              <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
+                {entryDate === todayIso
+                  ? `${formatDisplayDate(entryDate).replace(/\s+\d{4}$/, '')} (Today)`
+                  : formatDisplayDate(entryDate)}
+              </Text>
+            </Pressable>
+          </View>
+
+          <View className="w-[132px] gap-1">
+            <Text variant="caption" className="font-medium">
+              Time
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Select entry time"
+              onPress={() => setShowTimePicker(true)}
+              className="min-h-[44px] flex-row items-center gap-2 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+            >
+              <Clock size={16} color={palette.primary} />
+              <Text variant="body" tabular numberOfLines={1} className="flex-1 font-medium">
+                {formatDisplayTime(entryAt) ?? 'Now'}
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
-        <TextField
-          label="Note (optional)"
-          value={noteInput}
-          onChangeText={setNoteInput}
-          placeholder={mode === 'transfer' ? 'e.g., Refill overspent bucket' : 'e.g., Correction'}
-          maxLength={240}
-        />
+        <View className="gap-1">
+          <Text variant="caption" className="font-medium">
+            Notes *
+          </Text>
+          <View className="min-h-[44px] flex-row items-center rounded-xl border border-input bg-muted px-3">
+            <TextInput
+              value={noteInput}
+              onChangeText={setNoteInput}
+              placeholder={mode === 'transfer' ? 'Transfer reason?' : 'Adjustment reason?'}
+              placeholderTextColor={palette.mutedForeground}
+              maxLength={240}
+              returnKeyType="done"
+              submitBehavior="blurAndSubmit"
+              style={{ color: palette.foreground }}
+              className="flex-1 py-2 text-[15px]"
+            />
+            {noteInput.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear notes"
+                onPress={() => setNoteInput('')}
+                className="p-1"
+              >
+                <X size={16} color={palette.mutedForeground} />
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
 
-        <AllocationBalancePreviewCard rows={previewRows} />
+        <View className="gap-1">
+          <Text variant="caption" className="font-medium">
+            Description (optional)
+          </Text>
+          <View className="min-h-[88px] flex-row items-start rounded-xl border border-input bg-muted px-3 py-2">
+            <TextInput
+              value={descriptionInput}
+              onChangeText={setDescriptionInput}
+              multiline
+              numberOfLines={3}
+              textAlignVertical="top"
+              maxLength={240}
+              placeholder="Add extra context or memo..."
+              placeholderTextColor={palette.mutedForeground}
+              style={{ color: palette.foreground, minHeight: 72 }}
+              className="flex-1 text-[15px] leading-5"
+            />
+            {descriptionInput.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear description"
+                onPress={() => setDescriptionInput('')}
+                className="p-1"
+              >
+                <X size={16} color={palette.mutedForeground} />
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+
+        <AllocationBalancePreviewCard
+          rows={previewRows}
+          entryDate={entryDate}
+          entryAt={entryAt}
+        />
 
         {showDatePicker ? (
           <DateTimePicker
@@ -571,6 +722,15 @@ function AllocationTransferForm({
             mode="date"
             display="default"
             onChange={handleDateChange}
+          />
+        ) : null}
+
+        {showTimePicker ? (
+          <DateTimePicker
+            value={new Date(entryAt)}
+            mode="time"
+            display="default"
+            onChange={handleTimeChange}
           />
         ) : null}
       </BottomSheet>

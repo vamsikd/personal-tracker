@@ -1,3 +1,4 @@
+import { getFullMonthLabel, getFullMonthName } from '../analytics';
 import {
   buildClosedCurrentMonthSnapshot,
   buildCloseMonthEntries,
@@ -12,6 +13,7 @@ import {
   computePendingReceivablesAsOfPaise,
   CURRENT_MONTH_SAVINGS_BUCKET_ID,
   hasCurrentMonthSavingsActivity,
+  isMonthSettlementWindowOpen,
   resolveLedgerTransactionDeltaPaise,
   selectTopAccounts,
   selectTopAllocations,
@@ -1795,6 +1797,105 @@ describe('reconciliation & account ledger engine (BOW-14)', () => {
       });
       expect(allTimeLedger.openingPaise).toBe(1_000_000);
       expect(allTimeLedger.closingPaise).toBe(2_100_000); // 2,350k - 250k
+    });
+  });
+
+  describe('getFullMonthName, getFullMonthLabel, and isMonthSettlementWindowOpen', () => {
+    it('formats full month names and labels safely', () => {
+      expect(getFullMonthName(1)).toBe('January');
+      expect(getFullMonthName(12)).toBe('December');
+      expect(getFullMonthName(0)).toBe('January');
+      expect(getFullMonthName(13)).toBe('January');
+      expect(getFullMonthLabel({ month: 12, year: 2026 })).toBe('December 2026');
+      expect(getFullMonthLabel({ month: 1, year: 2027 })).toBe('January 2027');
+    });
+
+    it('opens settlement on the last day of the month and keeps it open afterward', () => {
+      const monthEnd = '2026-12-31';
+      expect(isMonthSettlementWindowOpen(monthEnd, '2026-12-15')).toBe(false);
+      expect(isMonthSettlementWindowOpen(monthEnd, '2026-12-30')).toBe(false);
+      expect(isMonthSettlementWindowOpen(monthEnd, '2026-12-31')).toBe(true);
+      expect(isMonthSettlementWindowOpen(monthEnd, '2027-01-01')).toBe(true);
+      expect(isMonthSettlementWindowOpen('2026-11-30', '2026-12-15')).toBe(true);
+    });
+  });
+
+  describe('computeBucketLedgerEntries entryAt ordering & running balance before/after', () => {
+    it('orders same-day entries by entryAt and populates runningBalanceBeforePaise and description', () => {
+      const bucket = makeBucket({ id: 'b_buf', name: 'Buffer', kind: 'standalone' });
+      const snapshot = makeSnapshot({
+        monthKey: '2026-12',
+        allocationOpeningsPaise: { b_buf: 1_000_000 },
+      });
+      const lateEntry: AllocationEntry = {
+        id: 'e_late',
+        createdByUid: 'user-1',
+        createdAt: '2026-12-15T10:00:00.000Z',
+        updatedAt: '2026-12-15T10:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+        bucketId: 'b_buf',
+        monthKey: '2026-12',
+        entryDate: '2026-12-15',
+        entryAt: '2026-12-15T18:30:00.000Z',
+        entryKind: 'transfer_out',
+        amountPaise: -200_000,
+        transferGroupId: 'grp_late',
+        counterpartyBucketId: 'b_edu',
+        counterpartyBucketName: 'Education',
+        note: 'Evening transfer',
+        description: 'Top up tuition',
+      };
+      const earlyEntry: AllocationEntry = {
+        id: 'e_early',
+        createdByUid: 'user-1',
+        createdAt: '2026-12-15T19:00:00.000Z',
+        updatedAt: '2026-12-15T19:00:00.000Z',
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+        bucketId: 'b_buf',
+        monthKey: '2026-12',
+        entryDate: '2026-12-15',
+        entryAt: '2026-12-15T09:15:00.000Z',
+        entryKind: 'transfer_in',
+        amountPaise: 500_000,
+        transferGroupId: 'grp_early',
+        counterpartyBucketId: 'b_food',
+        counterpartyBucketName: 'Food',
+        note: 'Morning transfer',
+        description: null,
+      };
+
+      const report = computeAllocationReport({
+        buckets: [bucket],
+        transactions: [],
+        budgetConfig: null,
+        snapshot,
+        allocationEntries: [lateEntry, earlyEntry],
+      });
+      const ledger = computeBucketLedgerEntries({
+        item: report.items[0]!,
+        allEntries: [lateEntry, earlyEntry],
+        allSnapshots: [snapshot],
+        monthKey: '2026-12',
+        monthShortLabel: 'December',
+        scope: 'month',
+        isMonthClosed: false,
+      });
+
+      expect(ledger.rows.map((r) => r.id)).toEqual(['e_early', 'e_late']);
+      expect(ledger.rows[0]).toMatchObject({
+        entryAt: '2026-12-15T09:15:00.000Z',
+        description: null,
+        runningBalanceBeforePaise: 1_000_000,
+        runningBalanceAfterPaise: 1_500_000,
+      });
+      expect(ledger.rows[1]).toMatchObject({
+        entryAt: '2026-12-15T18:30:00.000Z',
+        description: 'Top up tuition',
+        runningBalanceBeforePaise: 1_500_000,
+        runningBalanceAfterPaise: 1_300_000,
+      });
     });
   });
 });

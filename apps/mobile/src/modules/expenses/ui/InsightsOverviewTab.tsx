@@ -26,6 +26,8 @@ import { formatPaise } from '@/core/utils';
 import {
   type AccountLedgersReport,
   type AllocationReport,
+  getFullMonthLabel,
+  getFullMonthName,
   type MonthlySummary,
   type MonthlyTrendPoint,
   type MonthReconciliation,
@@ -80,6 +82,8 @@ export function InsightsOverviewTab({
   onOpenCloseMonth,
 }: InsightsOverviewTabProps) {
   const { palette } = useTheme();
+  const selectedMonthName = getFullMonthName(selectedMonth.month);
+  const selectedMonthFullLabel = getFullMonthLabel(selectedMonth);
 
   const savingsRatePct =
     summary.totalIncomePaise > 0
@@ -151,7 +155,7 @@ export function InsightsOverviewTab({
     <View className="gap-3">
       {/* 1. Net Position & Reconciliation Hero (shared with Home Card 3) */}
       <NetPositionKpiCard
-        selectedMonthLabel={selectedMonth.fullLabel}
+        selectedMonthLabel={selectedMonthFullLabel}
         reconciliation={reconciliation}
         investmentAllocationsPaise={investmentAllocationsPaise}
         expenseAndBufferAllocationsPaise={expenseAndBufferAllocationsPaise}
@@ -219,7 +223,7 @@ export function InsightsOverviewTab({
       {/* 3. Monthly Cash Flow & Budget Summary */}
       <SectionCard
         title="Monthly Cash Flow"
-        subtitle={selectedMonth.fullLabel}
+        subtitle={selectedMonthFullLabel}
         icon={<BarChart3 size={16} color={palette.primary} />}
         compact
       >
@@ -624,9 +628,9 @@ export function InsightsOverviewTab({
 
       {canWrite && onOpenCloseMonth && nextMonthShortLabel ? (
         <Button
-          label={`${isMonthClosed ? 'Re-settle' : 'Settle'} ${selectedMonth.shortLabel}`}
-          variant="secondary"
-          leftIcon={<CalendarCheck2 size={16} color={palette.foreground} />}
+          label={`${isMonthClosed ? 'Re-settle' : 'Settle'} ${selectedMonthName}`}
+          variant="primary"
+          leftIcon={<CalendarCheck2 size={16} color={palette.primaryForeground} />}
           onPress={onOpenCloseMonth}
         />
       ) : null}

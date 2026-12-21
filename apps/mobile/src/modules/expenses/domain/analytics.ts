@@ -25,6 +25,35 @@ const SHORT_MONTHS = [
   'Dec',
 ] as const;
 
+const LONG_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+/**
+ * Returns the full English month name for a 1-indexed month (`1..12`), e.g. `12` -> `'December'`.
+ */
+export function getFullMonthName(month: number): string {
+  return LONG_MONTHS[month - 1] ?? 'January';
+}
+
+/**
+ * Formats a month window with its full month name and year, e.g. `'December 2026'`.
+ */
+export function getFullMonthLabel(window: Pick<MonthWindow, 'month' | 'year'>): string {
+  return `${getFullMonthName(window.month)} ${window.year}`;
+}
+
 export type BudgetStatus = 'unset' | 'ok' | 'warning' | 'exceeded';
 
 export interface MonthWindow {

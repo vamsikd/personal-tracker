@@ -17,9 +17,11 @@ import {
   Info,
   MessageSquareText,
   Pencil,
+  Plus,
   RotateCcw,
   Search,
   Sparkles,
+  Trash2,
   TrendingUp,
   Users,
   X,
@@ -306,6 +308,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const readOnly = !canWrite;
   const todayIso = useMemo(() => formatLocalDateIso(new Date()), []);
   const amountInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const notesInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const advanceCounterpartyInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const expectedBackInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -425,13 +428,23 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [confirmWriteOff, setConfirmWriteOff] = useState(false);
   const [statusExpanded, setStatusExpanded] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [saveIntent, setSaveIntent] = useState<'save' | 'add_new' | null>(null);
+  const [savedBannerMessage, setSavedBannerMessage] = useState<string | null>(null);
   const [copiedSourceSms, setCopiedSourceSms] = useState(false);
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const savedBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (copyFeedbackTimerRef.current) {
         clearTimeout(copyFeedbackTimerRef.current);
+      }
+      if (savedBannerTimerRef.current) {
+        clearTimeout(savedBannerTimerRef.current);
+      }
+      if (focusTimerRef.current) {
+        clearTimeout(focusTimerRef.current);
       }
     };
   }, []);
@@ -675,11 +688,17 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     }
   };
 
-  const handleSaveManual = async () => {
+  const handleSaveManual = async (options?: { addAnother?: boolean }) => {
     if (readOnly) {
       return;
     }
+    const shouldAddAnother = Boolean(options?.addAnother && !isEditing);
     setFormError(null);
+    setSavedBannerMessage(null);
+    if (savedBannerTimerRef.current) {
+      clearTimeout(savedBannerTimerRef.current);
+      savedBannerTimerRef.current = null;
+    }
 
     const parsedRupees = Number(amountInput.replace(/,/g, '').trim());
     if (!Number.isFinite(parsedRupees) || parsedRupees <= 0) {
@@ -840,6 +859,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     });
 
     Keyboard.dismiss();
+    setSaveIntent(shouldAddAnother ? 'add_new' : 'save');
     try {
       if (isEditing) {
         await updateMutation.mutateAsync(payload);
@@ -867,9 +887,43 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           .catch(() => undefined);
       }
 
+      if (shouldAddAnother) {
+        setAmountInput('');
+        setNotesInput('');
+        setDescriptionInput('');
+        setSubcategoryInput('');
+        setCounterpartyInput('');
+        setIsSharedExpense(false);
+        setExpectedBackInput('');
+        setLinkedAdvanceId(null);
+        setLinkedSharedExpenseId(null);
+        setCategoryTouched(false);
+        setRememberAlias(false);
+        setEntryMethod('manual');
+        setSmsMessageHash(null);
+        setSourceSmsInput('');
+        setPendingDraftHash(null);
+        setPasteRawCounterparty(null);
+        setTransactionAt(combineLocalDateAndTimeIso(transactionDate));
+        setFormError(null);
+        setSavedBannerMessage(
+          `Saved ${formatPaise(amountPaise, { round: true })} · Ready for next entry`,
+        );
+        savedBannerTimerRef.current = setTimeout(() => {
+          setSavedBannerMessage(null);
+        }, 2500);
+        scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+        focusTimerRef.current = setTimeout(() => {
+          amountInputRef.current?.focus();
+        }, 80);
+        return;
+      }
+
       router.back();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to save transaction.');
+    } finally {
+      setSaveIntent(null);
     }
   };
 
@@ -1004,18 +1058,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           backLabel="Back"
           bordered={isEditing || Boolean(prefill) || readOnly}
           rightSlot={
-            isEditing && !readOnly ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Delete transaction"
-                onPress={() => setConfirmDelete(true)}
-                className="rounded-xl px-2.5 py-1.5 active:opacity-75"
-              >
-                <Text variant="body" className="font-semibold text-destructive">
-                  Delete
-                </Text>
-              </Pressable>
-            ) : !isEditing && mode === 'manual' && !readOnly ? (
+            !isEditing && mode === 'manual' && !readOnly ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Save transaction"
@@ -1047,6 +1090,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         ) : null}
 
         <ScrollView
+          ref={scrollViewRef}
           keyboardShouldPersistTaps="handled"
           contentContainerClassName="gap-3 px-4 pb-10 pt-3"
         >
@@ -1056,6 +1100,15 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
               onRetry={() => setFormError(null)}
               retryLabel="Dismiss"
             />
+          ) : null}
+
+          {savedBannerMessage ? (
+            <View className="flex-row items-center gap-2 rounded-xl border border-success/30 bg-success/10 px-3 py-2">
+              <CheckCircle2 size={15} color={palette.success} />
+              <Text variant="caption" className="flex-1 font-medium text-foreground">
+                {savedBannerMessage}
+              </Text>
+            </View>
           ) : null}
 
           <TabContent activeIndex={ENTRY_TAB_ORDER.indexOf(mode)} className="gap-3">
@@ -2168,36 +2221,6 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                     </View>
                   ) : null}
                 </Card>
-
-                {!readOnly ? (
-                  <Button
-                    label={
-                      isSaving
-                        ? 'Saving...'
-                        : isEditing
-                          ? 'Update Transaction'
-                          : prefill?.draftHash
-                            ? 'Save & Approve'
-                            : type === 'advance'
-                              ? advanceDirection === 'received'
-                                ? 'Save Return'
-                                : 'Save Advance'
-                              : type === 'investment'
-                                ? investmentDirection === 'in'
-                                  ? 'Save Redemption'
-                                  : 'Save Investment'
-                                : type === 'income'
-                                  ? 'Save Income'
-                                  : type === 'transfer'
-                                    ? 'Save Transfer'
-                                    : type === 'refund'
-                                      ? 'Save Refund'
-                                      : 'Save Expense'
-                    }
-                    loading={isSaving}
-                    onPress={() => void handleSaveManual()}
-                  />
-                ) : null}
               </>
             ) : (
               <View className="gap-3">
@@ -2292,6 +2315,45 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
             )}
           </TabContent>
         </ScrollView>
+
+        {mode === 'manual' && !readOnly ? (
+          <View className="flex-row gap-2.5 border-t border-border bg-card px-4 py-3">
+            {isEditing ? (
+              <Button
+                label="Delete"
+                variant="destructive"
+                disabled={isSaving || removeMutation.isPending}
+                leftIcon={<Trash2 size={15} color={palette.destructiveForeground} />}
+                onPress={() => setConfirmDelete(true)}
+                className="flex-1"
+              />
+            ) : (
+              <Button
+                label="Save & New"
+                variant="secondary"
+                disabled={isSaving}
+                loading={isSaving && saveIntent === 'add_new'}
+                leftIcon={<Plus size={15} color={palette.foreground} />}
+                onPress={() => void handleSaveManual({ addAnother: true })}
+                className="flex-1 px-3"
+              />
+            )}
+            <Button
+              label={
+                isSaving && saveIntent !== 'add_new'
+                  ? 'Saving...'
+                  : !isEditing && pendingDraftHash
+                    ? 'Save & Approve'
+                    : 'Save'
+              }
+              disabled={isSaving}
+              loading={isSaving && saveIntent !== 'add_new'}
+              leftIcon={<Check size={15} color={palette.primaryForeground} />}
+              onPress={() => void handleSaveManual({ addAnother: false })}
+              className="flex-1"
+            />
+          </View>
+        ) : null}
       </KeyboardAvoidingView>
 
       {showDatePicker ? (

@@ -11,7 +11,7 @@ import { Pressable, View } from 'react-native';
 
 import { AmountText, Badge, Text } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { formatDisplayDate, formatPaise } from '@/core/utils';
+import { formatDisplayTime } from '@/core/utils';
 
 import type { BucketLedgerRow } from '../domain';
 
@@ -48,55 +48,61 @@ export function AllocationLedgerEntryRow({
 }: AllocationLedgerEntryRowProps) {
   const { palette } = useTheme();
   const { Icon, color, bgClass } = resolveRowIcon(row, palette);
-  const isEditable = canWrite && !row.isPreview && !row.isSystem && !row.isLegacyAdjustment && row.entry !== null;
+  const isEditable =
+    canWrite && !row.isPreview && !row.isSystem && !row.isLegacyAdjustment && row.entry !== null;
   const isPositive = row.amountPaise > 0;
   const isNegative = row.amountPaise < 0;
+  const isManualNoteTitle = !row.isSystem && Boolean(row.note);
 
-  const subtitleParts: string[] = [formatDisplayDate(row.entryDate)];
+  const primaryTitle = isManualNoteTitle && row.note ? row.note : row.label;
+  const timeLabel = formatDisplayTime(row.entryAt);
+  const subtitleParts: string[] = [];
   if (row.counterpartyBucketName) {
     const arrow = isPositive ? 'From' : 'To';
     subtitleParts.push(`${arrow} ${row.counterpartyBucketName}`);
-  }
-  if (row.note) {
+  } else if (row.isSystem && row.note) {
     subtitleParts.push(row.note);
   }
 
   const content = (
     <View
-      className={`min-h-[56px] flex-row items-center gap-3 py-2 ${row.isPreview ? 'opacity-65' : ''}`}
+      className={`min-h-[54px] flex-row items-center gap-3 py-2 ${row.isPreview ? 'opacity-65' : ''}`}
     >
-      <View className={`h-9 w-9 items-center justify-center rounded-xl ${bgClass}`}>
-        <Icon size={16} color={color} />
+      <View className={`h-10 w-10 items-center justify-center rounded-xl ${bgClass}`}>
+        <Icon size={18} color={color} />
       </View>
 
       <View className="flex-1 gap-0.5">
         <View className="flex-row items-center gap-1.5">
-          <Text variant="body" numberOfLines={1} className="shrink font-medium">
-            {row.label}
+          <Text
+            variant="body"
+            numberOfLines={1}
+            className={isManualNoteTitle ? 'shrink font-medium uppercase' : 'shrink font-medium'}
+          >
+            {primaryTitle}
           </Text>
           {row.isPreview ? <Badge label="Preview" variant="default" /> : null}
           {!row.isPreview && row.isSystem ? <Badge label="Auto" variant="default" /> : null}
         </View>
-        <Text variant="caption" tabular numberOfLines={1}>
-          {subtitleParts.join(' · ')}
-        </Text>
+        {subtitleParts.length > 0 ? (
+          <Text variant="caption" numberOfLines={1}>
+            {subtitleParts.join(' · ')}
+          </Text>
+        ) : null}
       </View>
 
       <View className="items-end gap-0.5">
         <AmountText
           paise={Math.abs(row.amountPaise)}
           round
-          size="sm"
           sign={isPositive ? 'plus' : isNegative ? 'minus' : 'none'}
           tone={isPositive ? 'income' : isNegative ? 'destructive' : 'muted'}
         />
-        <Text
-          variant="caption"
-          tabular
-          className={row.runningBalanceAfterPaise < 0 ? 'text-destructive' : undefined}
-        >
-          {`Bal ${formatPaise(row.runningBalanceAfterPaise, { round: true })}`}
-        </Text>
+        {timeLabel ? (
+          <Text variant="caption" tabular>
+            {timeLabel}
+          </Text>
+        ) : null}
       </View>
     </View>
   );

@@ -668,8 +668,18 @@ service cloud.firestore {
           )
         )
         && (
+          !('entryAt' in data)
+          || data.entryAt == null
+          || (data.entryAt is string && data.entryAt.size() >= 10 && data.entryAt.size() <= 40)
+        )
+        && (
           data.note == null
           || (data.note is string && data.note.size() <= 240)
+        )
+        && (
+          !('description' in data)
+          || data.description == null
+          || (data.description is string && data.description.size() <= 240)
         );
     }
 
