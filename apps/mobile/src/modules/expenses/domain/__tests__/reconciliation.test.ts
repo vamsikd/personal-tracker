@@ -1,3 +1,4 @@
+import { getFullMonthLabel, getFullMonthName } from '../analytics';
 import {
   buildClosedCurrentMonthSnapshot,
   buildCloseMonthEntries,
@@ -12,6 +13,7 @@ import {
   computePendingReceivablesAsOfPaise,
   CURRENT_MONTH_SAVINGS_BUCKET_ID,
   hasCurrentMonthSavingsActivity,
+  isMonthSettlementWindowOpen,
   resolveLedgerTransactionDeltaPaise,
   selectTopAccounts,
   selectTopAllocations,
@@ -1795,6 +1797,26 @@ describe('reconciliation & account ledger engine (BOW-14)', () => {
       });
       expect(allTimeLedger.openingPaise).toBe(1_000_000);
       expect(allTimeLedger.closingPaise).toBe(2_100_000); // 2,350k - 250k
+    });
+  });
+
+  describe('getFullMonthName, getFullMonthLabel, and isMonthSettlementWindowOpen', () => {
+    it('formats full month names and labels safely', () => {
+      expect(getFullMonthName(1)).toBe('January');
+      expect(getFullMonthName(12)).toBe('December');
+      expect(getFullMonthName(0)).toBe('January');
+      expect(getFullMonthName(13)).toBe('January');
+      expect(getFullMonthLabel({ month: 12, year: 2026 })).toBe('December 2026');
+      expect(getFullMonthLabel({ month: 1, year: 2027 })).toBe('January 2027');
+    });
+
+    it('opens settlement on the last day of the month and keeps it open afterward', () => {
+      const monthEnd = '2026-12-31';
+      expect(isMonthSettlementWindowOpen(monthEnd, '2026-12-15')).toBe(false);
+      expect(isMonthSettlementWindowOpen(monthEnd, '2026-12-30')).toBe(false);
+      expect(isMonthSettlementWindowOpen(monthEnd, '2026-12-31')).toBe(true);
+      expect(isMonthSettlementWindowOpen(monthEnd, '2027-01-01')).toBe(true);
+      expect(isMonthSettlementWindowOpen('2026-11-30', '2026-12-15')).toBe(true);
     });
   });
 });

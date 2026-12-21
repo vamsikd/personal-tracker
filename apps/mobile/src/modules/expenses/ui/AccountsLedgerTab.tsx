@@ -31,6 +31,8 @@ import {
   type AccountStatement,
   type AccountStatementEntry,
   type ExpenseCategory,
+  getFullMonthLabel,
+  getFullMonthName,
   type MonthWindow,
 } from '../domain';
 
@@ -206,6 +208,8 @@ export function AccountsLedgerTab({
   onOpenCloseMonth,
 }: AccountsLedgerTabProps) {
   const { palette } = useTheme();
+  const selectedMonthName = getFullMonthName(selectedMonth.month);
+  const selectedMonthFullLabel = getFullMonthLabel(selectedMonth);
 
   const selectedAccountStatement: AccountStatement | null = useMemo(() => {
     if (!selectedLedgerAccountId || selectedLedgerAccountId === 'src_other') {
@@ -266,7 +270,7 @@ export function AccountsLedgerTab({
                       selectedAccountStatement?.lastFourDigits
                         ? `•••• ${selectedAccountStatement.lastFourDigits}`
                         : null,
-                      selectedMonth.fullLabel,
+                      selectedMonthFullLabel,
                     ]
                       .filter(Boolean)
                       .join(' · ')}
@@ -406,7 +410,7 @@ export function AccountsLedgerTab({
           {!isViewingOther && selectedAccountStatement ? (
             <View className="flex-row items-center justify-between border-b border-border py-2">
               <Text variant="caption" className="font-medium">
-                {`Opening Balance (${selectedMonth.shortLabel})`}
+                {`Opening Balance (${selectedMonthName})`}
               </Text>
               <AmountText
                 paise={selectedAccountStatement.openingBalancePaise}
@@ -419,7 +423,7 @@ export function AccountsLedgerTab({
 
           {entries.length === 0 ? (
             <Text variant="caption" className="py-3">
-              {`No transactions recorded for this source in ${selectedMonth.fullLabel}.`}
+              {`No transactions recorded for this source in ${selectedMonthFullLabel}.`}
             </Text>
           ) : (
             <View>
@@ -667,7 +671,7 @@ export function AccountsLedgerTab({
 
           {canWrite && onOpenCloseMonth && nextMonthShortLabel ? (
             <Button
-              label={`${isMonthClosed ? 'Re-settle' : 'Settle'} ${selectedMonth.shortLabel}`}
+              label={`${isMonthClosed ? 'Re-settle' : 'Settle'} ${selectedMonthName}`}
               variant="secondary"
               leftIcon={<CalendarCheck2 size={16} color={palette.foreground} />}
               onPress={onOpenCloseMonth}

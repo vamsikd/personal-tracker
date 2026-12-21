@@ -13,7 +13,7 @@ import {
   Toggle,
 } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { formatPaise } from '@/core/utils';
+import { formatDisplayDate, formatPaise } from '@/core/utils';
 
 import {
   type AccountLedgersReport,
@@ -23,7 +23,11 @@ import {
   buildClosedCurrentMonthSnapshot,
   buildCloseMonthEntries,
   buildNextMonthCarryForwardSnapshot,
+  formatLocalDateIso,
   getAllocationBucketCategoryIds,
+  getFullMonthLabel,
+  getFullMonthName,
+  isMonthSettlementWindowOpen,
   type MonthlyBalanceSnapshot,
   type MonthReconciliation,
   type MonthWindow,
@@ -84,7 +88,20 @@ function CloseMonthCarryForwardForm({
   onClose,
 }: CloseMonthCarryForwardSheetProps) {
   const { palette } = useTheme();
+  const currentMonthName = getFullMonthName(currentMonth.month);
+  const nextMonthName = getFullMonthName(nextMonth.month);
+  const currentMonthFullLabel = getFullMonthLabel(currentMonth);
+  const nextMonthFullLabel = getFullMonthLabel(nextMonth);
+  const todayIso = formatLocalDateIso(new Date());
+  const isSettlementOpen = isMonthSettlementWindowOpen(currentMonth.endDate, todayIso);
   const netSavingsPaise = allocationReport.currentMonthSavings.netSavingsPaise;
+  const sortedSweepItems = useMemo(
+    () =>
+      [...allocationReport.items].sort((a, b) =>
+        a.bucket.name.localeCompare(b.bucket.name, undefined, { sensitivity: 'base' }),
+      ),
+    [allocationReport.items],
+  );
   const defaultBufferTargetId =
     allocationReport.items.find(
       (i) =>
@@ -111,7 +128,7 @@ function CloseMonthCarryForwardForm({
       buildCloseMonthEntries({
         monthKey: currentMonth.monthKey,
         monthEndDate: currentMonth.endDate,
-        monthShortLabel: currentMonth.shortLabel,
+        monthShortLabel: currentMonthName,
         allocationReport,
         savingsSweepTargetBucketId: selectedSweepBucket ? selectedSweepBucket.id : null,
         closingSweepTargetBucketId: null,
@@ -123,7 +140,7 @@ function CloseMonthCarryForwardForm({
       allocationReport,
       currentMonth.endDate,
       currentMonth.monthKey,
-      currentMonth.shortLabel,
+      currentMonthName,
       existingMonthEntries,
       selectedSweepBucket,
       userUid,
@@ -146,12 +163,19 @@ function CloseMonthCarryForwardForm({
         Object.values(existingNextSnapshot.allocationOpeningsPaise).some((v) => v !== 0)),
   );
   const needsOverwriteConfirm = isReclosing || hasNextOpenings;
-  const canConfirm = !isSaving && (!needsOverwriteConfirm || confirmedOverwrite);
+  const canConfirm =
+    isSettlementOpen && !isSaving && (!needsOverwriteConfirm || confirmedOverwrite);
 
   const handleConfirm = async () => {
     setError(null);
+    if (!isSettlementOpen) {
+      setError(
+        `Settlement opens on ${formatDisplayDate(currentMonth.endDate)} (last day of ${currentMonthName}).`,
+      );
+      return;
+    }
     if (needsOverwriteConfirm && !confirmedOverwrite) {
-      setError(`Confirm updating ${nextMonth.fullLabel} opening balances first.`);
+      setError(`Confirm updating ${nextMonthFullLabel} opening balances first.`);
       return;
     }
 
@@ -159,7 +183,7 @@ function CloseMonthCarryForwardForm({
     const closePlan = buildCloseMonthEntries({
       monthKey: currentMonth.monthKey,
       monthEndDate: currentMonth.endDate,
-      monthShortLabel: currentMonth.shortLabel,
+      monthShortLabel: currentMonthName,
       allocationReport,
       savingsSweepTargetBucketId: selectedSweepBucket ? selectedSweepBucket.id : null,
       closingSweepTargetBucketId: null,
@@ -194,7 +218,7 @@ function CloseMonthCarryForwardForm({
       onClose();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : `Unable to settle ${currentMonth.fullLabel}.`,
+        err instanceof Error ? err.message : `Unable to settle ${currentMonthFullLabel}.`,
       );
     }
   };
@@ -214,8 +238,8 @@ function CloseMonthCarryForwardForm({
     const gapLabel = formatPaise(Math.abs(reconciliation.gapPaise), { round: true });
     warningMessages.push(
       reconciliation.status === 'unallocated'
-        ? `Reconciliation has ${gapLabel} unallocated. You can still edit ${currentMonth.shortLabel} after settling.`
-        : `Allocations exceed real net position by ${gapLabel}. You can still edit ${currentMonth.shortLabel} after settling.`,
+        ? `Reconciliation has ${gapLabel} unallocated. You can still edit ${currentMonthName} after settling.`
+        : `Allocations exceed real net position by ${gapLabel}. You can still edit ${currentMonthName} after settling.`,
     );
   }
 
@@ -223,15 +247,15 @@ function CloseMonthCarryForwardForm({
     <BottomSheet
       visible={visible}
       onClose={onClose}
-      title={`${isReclosing ? 'Re-settle' : 'Settle'} ${currentMonth.fullLabel}`}
+      title={`${isReclosing ? 'Re-settle' : 'Settle'} ${currentMonthFullLabel}`}
       footer={
         <Button
           label={
             isSaving
               ? 'Settling...'
               : needsOverwriteConfirm
-                ? `Re-settle ${currentMonth.shortLabel}`
-                : `Settle ${currentMonth.shortLabel}`
+                ? `Re-settle ${currentMonthName}`
+                : `Settle ${currentMonthName}`
           }
           loading={isSaving}
           disabled={!canConfirm}
@@ -243,8 +267,19 @@ function CloseMonthCarryForwardForm({
       {error ? <ErrorBanner message={error} /> : null}
 
       <Text variant="caption">
-        {`Posts ${currentMonth.shortLabel} closing entries for each bucket and sets ${nextMonth.fullLabel} opening balances.`}
+        {`Posts ${currentMonthName} closing entries for each bucket and sets ${nextMonthFullLabel} opening balances.`}
       </Text>
+
+      {!isSettlementOpen ? (
+        <View className="flex-row items-start gap-2 rounded-xl border border-border bg-muted/60 px-3 py-2.5">
+          <View className="mt-0.5">
+            <CalendarCheck2 size={14} color={palette.mutedForeground} />
+          </View>
+          <Text variant="caption" className="flex-1 text-foreground">
+            {`Settlement opens on ${formatDisplayDate(currentMonth.endDate)} (last day of ${currentMonthName}) and stays open until settled.`}
+          </Text>
+        </View>
+      ) : null}
 
       {warningMessages.length > 0 ? (
         <View className="gap-1.5 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2.5">
@@ -265,7 +300,7 @@ function CloseMonthCarryForwardForm({
         <Card className="gap-2 bg-muted/60 px-3 py-2.5">
           <View className="flex-row items-center justify-between gap-2">
             <Text variant="caption" className="font-semibold uppercase tracking-wide">
-              {`${currentMonth.shortLabel} Savings → Buffer`}
+              {`${currentMonthName} Savings → Buffer`}
             </Text>
             <AmountText
               paise={netSavingsPaise}
@@ -303,7 +338,7 @@ function CloseMonthCarryForwardForm({
           </Pressable>
           {sweepDropdownOpen ? (
             <View className="overflow-hidden rounded-xl border border-border bg-background">
-              {allocationReport.items.map((item, idx) => (
+              {sortedSweepItems.map((item, idx) => (
                 <React.Fragment key={item.bucket.id}>
                   {idx > 0 ? <Separator /> : null}
                   <Pressable
@@ -355,7 +390,7 @@ function CloseMonthCarryForwardForm({
 
       <Card className="gap-2 bg-muted/60 px-3 py-2.5">
         <Text variant="caption" className="font-semibold uppercase tracking-wide">
-          {`Buckets → ${nextMonth.shortLabel} Opening`}
+          {`Buckets → ${nextMonthName} Opening`}
         </Text>
         {allocationReport.items.length === 0 ? (
           <Text variant="caption">No virtual allocation buckets configured.</Text>
@@ -399,9 +434,18 @@ function CloseMonthCarryForwardForm({
 
                     {/* Line 2: Opening | Monthly change (Opening + Change === Line 1) */}
                     <View className="flex-row items-center justify-between gap-2 pl-9">
-                      <Text variant="caption" tabular className="text-[11px] leading-4">
-                        {`Opening: ${formatPaise(item.openingPaise, { round: true })}`}
-                      </Text>
+                      <View className="flex-row items-center gap-1">
+                        <Text variant="caption" className="text-[13px] leading-5">
+                          Opening:
+                        </Text>
+                        <AmountText
+                          paise={item.openingPaise}
+                          round
+                          size="sm"
+                          sign="auto"
+                          tone={item.openingPaise < 0 ? 'destructive' : 'muted'}
+                        />
+                      </View>
                       <AmountText
                         paise={Math.abs(changePaise)}
                         round
@@ -469,13 +513,13 @@ function CloseMonthCarryForwardForm({
       <Card className="gap-2 bg-muted/60 px-3 py-2.5">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Toggle accounts opening balances for ${nextMonth.shortLabel}`}
+          accessibilityLabel={`Toggle accounts opening balances for ${nextMonthName}`}
           onPress={() => setAccountsExpanded((prev) => !prev)}
           className="flex-row items-center justify-between gap-2 py-0.5 active:opacity-75"
         >
           <View className="flex-1">
             <Text variant="caption" className="font-semibold uppercase tracking-wide">
-              {`Accounts → ${nextMonth.shortLabel} Opening`}
+              {`Accounts → ${nextMonthName} Opening`}
             </Text>
           </View>
           <View className="flex-row items-center gap-1.5">
@@ -542,16 +586,16 @@ function CloseMonthCarryForwardForm({
         <View className="flex-row items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2.5">
           <View className="flex-1 gap-0.5">
             <Text variant="caption" className="font-semibold text-foreground">
-              {`Confirm updating ${nextMonth.fullLabel} openings`}
+              {`Confirm updating ${nextMonthFullLabel} openings`}
             </Text>
             <Text variant="caption">
               {isReclosing
-                ? `${currentMonth.fullLabel} was already settled. Previous closing entries will be updated in place.`
-                : `${nextMonth.fullLabel} already has opening balances. Existing overrides are preserved.`}
+                ? `${currentMonthFullLabel} was already settled. Previous closing entries will be updated in place.`
+                : `${nextMonthFullLabel} already has opening balances. Existing overrides are preserved.`}
             </Text>
           </View>
           <Toggle
-            accessibilityLabel={`Confirm updating ${nextMonth.fullLabel} opening balances`}
+            accessibilityLabel={`Confirm updating ${nextMonthFullLabel} opening balances`}
             value={confirmedOverwrite}
             onValueChange={setConfirmedOverwrite}
           />

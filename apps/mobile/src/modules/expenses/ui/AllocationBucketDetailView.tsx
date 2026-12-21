@@ -37,6 +37,8 @@ import {
   type Expense,
   type ExpenseCategory,
   getAllocationBucketCategoryIds,
+  getFullMonthLabel,
+  getFullMonthName,
   type MonthlyBalanceSnapshot,
   type MonthWindow,
 } from '../domain';
@@ -157,6 +159,8 @@ export function AllocationBucketDetailView({
   onSelectTransaction,
 }: AllocationBucketDetailViewProps) {
   const { palette } = useTheme();
+  const selectedMonthName = getFullMonthName(selectedMonth.month);
+  const selectedMonthFullLabel = getFullMonthLabel(selectedMonth);
   const { bucket } = item;
   const hasLinkedTransactions =
     getAllocationBucketCategoryIds(bucket).length > 0 || bucketIncludesInvestments(bucket);
@@ -174,11 +178,11 @@ export function AllocationBucketDetailView({
         allEntries,
         allSnapshots,
         monthKey: selectedMonth.monthKey,
-        monthShortLabel: selectedMonth.shortLabel,
+        monthShortLabel: selectedMonthName,
         scope: ledgerScope,
         isMonthClosed,
       }),
-    [allEntries, allSnapshots, isMonthClosed, item, ledgerScope, selectedMonth.monthKey, selectedMonth.shortLabel],
+    [allEntries, allSnapshots, isMonthClosed, item, ledgerScope, selectedMonth.monthKey, selectedMonthName],
   );
 
   const filteredLedgerRows = useMemo(() => {
@@ -250,7 +254,7 @@ export function AllocationBucketDetailView({
               ) : null}
             </View>
             <Text variant="caption" numberOfLines={1}>
-              {`${formatBucketScopeLabel(bucket, categoryById)} · ${selectedMonth.fullLabel}`}
+              {`${formatBucketScopeLabel(bucket, categoryById)} · ${selectedMonthFullLabel}`}
             </Text>
           </View>
         </View>
@@ -402,7 +406,7 @@ export function AllocationBucketDetailView({
                 <Text variant="caption" className="font-medium text-foreground">
                   {ledgerScope === 'all_time' && ledger.openingMonthKey
                     ? `Starting Balance (${ledger.openingMonthKey})`
-                    : `Opening Balance (${selectedMonth.shortLabel})`}
+                    : `Opening Balance (${selectedMonthName})`}
                 </Text>
               </View>
               <AmountText
@@ -452,7 +456,7 @@ export function AllocationBucketDetailView({
           <View className="flex-row items-center justify-between border-b border-border py-2">
             <View className="flex-1 pr-2">
               <Text variant="caption" className="font-medium text-foreground">
-                {`Opening + Allocated (${selectedMonth.shortLabel})`}
+                {`Opening + Allocated (${selectedMonthName})`}
               </Text>
               <Text variant="caption" tabular>
                 {`${formatPaise(item.openingPaise, { round: true })} + ${formatPaise(item.contributionPaise, { round: true })}`}
@@ -470,7 +474,7 @@ export function AllocationBucketDetailView({
           {transactionEntries.length === 0 ? (
             <EmptyState
               icon={<Receipt size={20} color={palette.primary} />}
-              title={`No transactions in ${selectedMonth.shortLabel}`}
+              title={`No transactions in ${selectedMonthName}`}
               description={`No expenses, refunds, or investments recorded under ${bucket.name} this month.`}
             />
           ) : (

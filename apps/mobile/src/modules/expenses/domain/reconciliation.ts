@@ -1138,6 +1138,14 @@ export function computeBucketLedgerEntries(
   };
 }
 
+/**
+ * Returns `true` when `todayIso` (`YYYY-MM-DD`) is on or after `monthEndDate`,
+ * so settlement opens on the last day of the month and stays open afterward.
+ */
+export function isMonthSettlementWindowOpen(monthEndDate: string, todayIso: string): boolean {
+  return todayIso >= monthEndDate;
+}
+
 export interface BuildCloseMonthEntriesInput {
   monthKey: string;
   monthEndDate: string;
