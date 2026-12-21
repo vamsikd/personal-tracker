@@ -297,17 +297,12 @@ export function AllocationBucketDetailView({
         </View>
 
         {canWrite ? (
-          <View className="flex-row flex-wrap gap-2 pt-1">
+          <View className="flex-row gap-2 pt-1">
             <Button
               label={isNegative ? 'Refill' : 'Transfer'}
-              variant={isNegative ? 'primary' : 'secondary'}
+              variant="primary"
               size="sm"
-              leftIcon={
-                <ArrowLeftRight
-                  size={14}
-                  color={isNegative ? palette.primaryForeground : palette.foreground}
-                />
-              }
+              leftIcon={<ArrowLeftRight size={14} color={palette.primaryForeground} />}
               onPress={() => onTransferForBucket(item)}
               className="flex-1"
             />
@@ -321,7 +316,7 @@ export function AllocationBucketDetailView({
             />
             {hasLinkedTransactions ? (
               <Button
-                label="Add Missing"
+                label="Add"
                 variant="secondary"
                 size="sm"
                 leftIcon={<Plus size={14} color={palette.foreground} />}
