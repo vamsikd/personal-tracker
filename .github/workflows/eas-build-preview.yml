@@ -1,10 +1,18 @@
 name: EAS Preview APK Build
 
 on:
-  push:
-    tags:
-      - "mobile/v*.*.*"
-      - "mobile/v*.*.*-*"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: EAS build profile
+        required: true
+        default: preview
+        type: choice
+        options:
+          - preview
+          - development
 
 concurrency:
   group: eas-build-${{ github.ref }}
@@ -12,7 +20,8 @@ concurrency:
 
 jobs:
   build-preview-apk:
-    name: Build Standalone Android Preview APK
+    name: Build Android APK (${{ inputs.profile || 'preview' }})
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'mobile/v')
     runs-on: ubuntu-latest
 
     steps:
@@ -55,7 +64,9 @@ jobs:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
 
-      - name: Trigger EAS Preview Android APK Build
+      - name: Trigger EAS Android APK Build
+        env:
+          EAS_PROFILE: ${{ inputs.profile || 'preview' }}
         run: |
           cd apps/mobile
-          eas build --platform android --profile preview --non-interactive
+          eas build --platform android --profile "$EAS_PROFILE" --non-interactive
