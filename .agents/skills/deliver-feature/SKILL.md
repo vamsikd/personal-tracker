@@ -130,7 +130,7 @@ Reason about each finding with the user before creating an issue—never log eve
    git push origin mobile/vX.Y.Z
    ```
 3. **Explicit Confirmation Gate (EAS Build Quota):** Only when the user wants to build an APK and conserve the ₹0 EAS monthly quota, confirm before publishing a GitHub Release or dispatching the workflow:
-   - **Recommended (keeps release notes in sync):** `gh release create mobile/vX.Y.Z --generate-notes` (triggers `.github/workflows/eas-build-preview.yml` with `profile: preview`).
+   - **Recommended (keeps release notes clean & triggers preview APK):** Draft concise high-level `### Highlights` notes per [github-cli.md](../../rules/github-cli.md) (exact tag as `--title`, never `--generate-notes`) and publish via `gh release create mobile/vX.Y.Z --title "mobile/vX.Y.Z" --notes $notes` (triggers `.github/workflows/eas-build-preview.yml` with `profile: preview`).
    - **Manual escape hatch:** `gh workflow run eas-build-preview.yml --ref mobile/vX.Y.Z -f profile=preview` (or `development`).
 4. Monitor the triggered GitHub Actions run (`gh run list --workflow eas-build-preview.yml`, then `gh run watch <run-id>`) and share the resulting EAS APK build link.
 5. Remind the user to sideload via `adb install -r` per [apk-build-sideload.md](../../../docs/runbooks/apk-build-sideload.md) and smoke-test cold start + core flows on their own phone first before sharing with family devices.
