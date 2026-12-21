@@ -11,6 +11,8 @@ export const expenseQueryKeys = {
   budgets: (spaceOwnerUid: string) => ['expenses', spaceOwnerUid, 'budgets'] as const,
   allocationBuckets: (spaceOwnerUid: string) =>
     ['expenses', spaceOwnerUid, 'allocationBuckets'] as const,
+  allocationEntries: (spaceOwnerUid: string) =>
+    ['expenses', spaceOwnerUid, 'allocationEntries'] as const,
   monthlySnapshots: (spaceOwnerUid: string) =>
     ['expenses', spaceOwnerUid, 'monthlySnapshots'] as const,
   monthlySnapshot: (spaceOwnerUid: string, monthKey: string) =>

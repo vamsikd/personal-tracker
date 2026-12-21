@@ -2,7 +2,13 @@ import { RepositoryError } from '@/core/domain';
 
 import {
   type AllocationBucket,
+  type AllocationEntry,
   type BudgetConfig,
+  buildClosingSweepGroupId,
+  buildClosingSweepInEntryId,
+  buildClosingSweepOutEntryId,
+  buildMonthlyClosingEntryId,
+  buildSavingsSweepEntryId,
   buildTransaction,
   type BuildTransactionInput,
   EXPENSE_SCHEMA_VERSION,
@@ -752,6 +758,186 @@ export function runExpensesRepositoryContractTests(
         expect(await repo.listAllocationBuckets(otherOwnerUid)).toEqual([]);
         expect(await repo.listMonthlySnapshots(otherOwnerUid)).toEqual([]);
         expect(await repo.getMonthlySnapshot(otherOwnerUid, '2026-12')).toBeNull();
+      }
+    });
+
+    it('manages stateful allocationEntries, atomic transfer pairs, and atomic closing posts (BOW-15)', async () => {
+      const makeEntry = (overrides: Partial<AllocationEntry> & { id: string }): AllocationEntry => ({
+        bucketId: 'bucket_edu',
+        monthKey: '2026-12',
+        entryDate: '2026-12-15',
+        entryKind: 'adjustment',
+        amountPaise: 50_000,
+        transferGroupId: null,
+        counterpartyBucketId: null,
+        counterpartyBucketName: null,
+        note: null,
+        createdByUid: ownerUid,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+        ...overrides,
+      });
+
+      // Single manual adjustment
+      const adj = makeEntry({ id: 'adj_1', note: 'Initial bonus' });
+      await repo.upsertAllocationEntry(ownerUid, adj);
+      expect((await repo.listAllocationEntries(ownerUid)).map((e) => e.id)).toEqual(['adj_1']);
+
+      // Reject saving paired kind via single upsert
+      await expect(
+        repo.upsertAllocationEntry(
+          ownerUid,
+          makeEntry({
+            id: 'bad_leg',
+            entryKind: 'transfer_out',
+            amountPaise: -10_000,
+            transferGroupId: 'grp_bad',
+            counterpartyBucketId: 'bucket_buffer',
+            counterpartyBucketName: 'Buffer',
+          }),
+        ),
+      ).rejects.toMatchObject({ kind: 'validation' });
+
+      // Atomic paired transfer
+      const outLeg = makeEntry({
+        id: 'tx_out_1',
+        bucketId: 'bucket_buffer',
+        entryDate: '2026-12-20',
+        entryKind: 'transfer_out',
+        amountPaise: -200_000,
+        transferGroupId: 'grp_1',
+        counterpartyBucketId: 'bucket_edu',
+        counterpartyBucketName: 'Education',
+        note: 'Refill education',
+      });
+      const inLeg = makeEntry({
+        id: 'tx_in_1',
+        bucketId: 'bucket_edu',
+        entryDate: '2026-12-20',
+        entryKind: 'transfer_in',
+        amountPaise: 200_000,
+        transferGroupId: 'grp_1',
+        counterpartyBucketId: 'bucket_buffer',
+        counterpartyBucketName: 'Buffer',
+        note: 'Refill education',
+      });
+      await expect(
+        repo.saveAllocationTransferPair(ownerUid, outLeg, { ...inLeg, amountPaise: 150_000 }),
+      ).rejects.toMatchObject({ kind: 'validation' });
+
+      await repo.saveAllocationTransferPair(ownerUid, outLeg, inLeg);
+      expect(
+        (await repo.listAllocationEntries(ownerUid, { bucketId: 'bucket_edu' })).map((e) => e.id),
+      ).toEqual(['tx_in_1', 'adj_1']);
+
+      // Reject removing paired leg via single remove
+      await expect(repo.removeAllocationEntry(ownerUid, 'tx_out_1', LATER)).rejects.toMatchObject({
+        kind: 'validation',
+      });
+
+      // Atomic remove both legs
+      await repo.removeAllocationTransferPair(ownerUid, 'tx_out_1', 'tx_in_1', LATER);
+      expect((await repo.listAllocationEntries(ownerUid)).map((e) => e.id)).toEqual(['adj_1']);
+      expect(
+        (await repo.listAllocationEntries(ownerUid, { includeDeleted: true })).map((e) => e.id),
+      ).toHaveLength(3);
+
+      // Soft-delete single adjustment
+      await repo.removeAllocationEntry(ownerUid, 'adj_1', LATER);
+      expect(await repo.listAllocationEntries(ownerUid)).toEqual([]);
+
+      // Close month with deterministic closing + paired sweep + savings sweep, then Re-close
+      const closedDec: MonthlyBalanceSnapshot = {
+        id: '2026-12',
+        monthKey: '2026-12',
+        accountOpeningsPaise: {},
+        allocationOpeningsPaise: { bucket_edu: 1_000_000 },
+        allocationContributionOverridesPaise: {},
+        allocationAdjustmentsPaise: {},
+        closedAt: NOW,
+        closedByUid: ownerUid,
+        createdByUid: ownerUid,
+        createdAt: NOW,
+        updatedAt: NOW,
+        deletedAt: null,
+        schemaVersion: EXPENSE_SCHEMA_VERSION,
+      };
+      const janSnapshot: MonthlyBalanceSnapshot = {
+        ...closedDec,
+        id: '2027-01',
+        monthKey: '2027-01',
+        closedAt: null,
+        closedByUid: null,
+      };
+      const closingEdu = makeEntry({
+        id: buildMonthlyClosingEntryId('2026-12', 'bucket_edu'),
+        entryDate: '2026-12-31',
+        entryKind: 'monthly_closing',
+        amountPaise: 500_000,
+      });
+      const sweepGroup = buildClosingSweepGroupId('2026-12', 'bucket_food');
+      const sweepOut = makeEntry({
+        id: buildClosingSweepOutEntryId('2026-12', 'bucket_food'),
+        bucketId: 'bucket_food',
+        entryDate: '2026-12-31',
+        entryKind: 'closing_sweep_out',
+        amountPaise: -100_000,
+        transferGroupId: sweepGroup,
+        counterpartyBucketId: 'bucket_buffer',
+        counterpartyBucketName: 'Buffer',
+      });
+      const sweepIn = makeEntry({
+        id: buildClosingSweepInEntryId('2026-12', 'bucket_food'),
+        bucketId: 'bucket_buffer',
+        entryDate: '2026-12-31',
+        entryKind: 'closing_sweep_in',
+        amountPaise: 100_000,
+        transferGroupId: sweepGroup,
+        counterpartyBucketId: 'bucket_food',
+        counterpartyBucketName: 'Food',
+      });
+      const savingsSweep = makeEntry({
+        id: buildSavingsSweepEntryId('2026-12'),
+        bucketId: 'bucket_buffer',
+        entryDate: '2026-12-31',
+        entryKind: 'savings_sweep',
+        amountPaise: 300_000,
+      });
+
+      await repo.closeMonthAndCarryForward(ownerUid, closedDec, janSnapshot, {
+        upsertEntries: [closingEdu, sweepOut, sweepIn, savingsSweep],
+      });
+      expect(
+        (await repo.listAllocationEntries(ownerUid, { monthKey: '2026-12' })).length,
+      ).toBe(4);
+
+      // Re-close updates closingEdu preserving original createdByUid/createdAt and cleans obsolete sweeps
+      const editorUid = 'editor-uid-99';
+      await repo.closeMonthAndCarryForward(
+        ownerUid,
+        { ...closedDec, closedAt: LATER, closedByUid: editorUid, updatedAt: LATER },
+        { ...janSnapshot, updatedAt: LATER },
+        {
+          upsertEntries: [
+            { ...closingEdu, amountPaise: 450_000, createdByUid: editorUid, createdAt: LATER, updatedAt: LATER },
+          ],
+          obsoleteEntryIds: [sweepOut.id, sweepIn.id, savingsSweep.id],
+        },
+      );
+      const afterReclose = await repo.listAllocationEntries(ownerUid, { monthKey: '2026-12' });
+      expect(afterReclose).toHaveLength(1);
+      expect(afterReclose[0]).toMatchObject({
+        id: closingEdu.id,
+        amountPaise: 450_000,
+        createdByUid: ownerUid,
+        createdAt: NOW,
+        updatedAt: LATER,
+      });
+
+      if (otherOwnerUid) {
+        expect(await repo.listAllocationEntries(otherOwnerUid)).toEqual([]);
       }
     });
   });

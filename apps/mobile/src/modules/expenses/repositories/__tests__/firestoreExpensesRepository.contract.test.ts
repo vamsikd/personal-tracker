@@ -1,6 +1,11 @@
 import { RepositoryError } from '@/core/domain';
 
-import { EXPENSE_SCHEMA_VERSION, type MonthlyBalanceSnapshot } from '../../domain';
+import {
+  type AllocationEntry,
+  buildMonthlyClosingEntryId,
+  EXPENSE_SCHEMA_VERSION,
+  type MonthlyBalanceSnapshot,
+} from '../../domain';
 import { runExpensesRepositoryContractTests } from '../expenses.repository.contract';
 import { firestoreExpensesRepository } from '../firestoreExpensesRepository';
 
@@ -247,5 +252,93 @@ describe('FirestoreExpensesRepository BOW-14 batching & error mapping', () => {
       name: 'RepositoryError',
       kind: 'unauthorized',
     } satisfies Partial<RepositoryError>);
+  });
+
+  it('commits saveAllocationTransferPair and closeMonthAndCarryForward with closing entries in single writeBatches (BOW-15)', async () => {
+    const now = '2026-12-21T10:00:00.000Z';
+    const outLeg: AllocationEntry = {
+      id: 'tx_out_1',
+      bucketId: 'bkt_buffer',
+      monthKey: '2026-12',
+      entryDate: '2026-12-21',
+      entryKind: 'transfer_out',
+      amountPaise: -100_000,
+      transferGroupId: 'grp_1',
+      counterpartyBucketId: 'bkt_edu',
+      counterpartyBucketName: 'Education',
+      note: 'Refill',
+      createdByUid: 'owner-uid-1',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+    };
+    const inLeg: AllocationEntry = {
+      ...outLeg,
+      id: 'tx_in_1',
+      bucketId: 'bkt_edu',
+      entryKind: 'transfer_in',
+      amountPaise: 100_000,
+      counterpartyBucketId: 'bkt_buffer',
+      counterpartyBucketName: 'Buffer',
+    };
+
+    await firestoreExpensesRepository.saveAllocationTransferPair('owner-uid-1', outLeg, inLeg);
+    expect(mockBatchCommits).toHaveLength(1);
+    expect(mockBatchCommits[0]?.ops).toEqual([
+      { type: 'set', path: 'users/owner-uid-1/allocationEntries/tx_out_1' },
+      { type: 'set', path: 'users/owner-uid-1/allocationEntries/tx_in_1' },
+    ]);
+
+    mockBatchCommits.length = 0;
+    const current: MonthlyBalanceSnapshot = {
+      id: '2026-12',
+      monthKey: '2026-12',
+      accountOpeningsPaise: {},
+      allocationOpeningsPaise: { bkt_edu: 500_000 },
+      allocationContributionOverridesPaise: {},
+      allocationAdjustmentsPaise: {},
+      closedAt: now,
+      closedByUid: 'owner-uid-1',
+      createdByUid: 'owner-uid-1',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+    };
+    const next: MonthlyBalanceSnapshot = {
+      ...current,
+      id: '2027-01',
+      monthKey: '2027-01',
+      closedAt: null,
+      closedByUid: null,
+    };
+    const closeEntry: AllocationEntry = {
+      id: buildMonthlyClosingEntryId('2026-12', 'bkt_edu'),
+      bucketId: 'bkt_edu',
+      monthKey: '2026-12',
+      entryDate: '2026-12-31',
+      entryKind: 'monthly_closing',
+      amountPaise: 200_000,
+      transferGroupId: null,
+      counterpartyBucketId: null,
+      counterpartyBucketName: null,
+      note: null,
+      createdByUid: 'owner-uid-1',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+    };
+
+    await firestoreExpensesRepository.closeMonthAndCarryForward('owner-uid-1', current, next, {
+      upsertEntries: [closeEntry],
+    });
+    expect(mockBatchCommits).toHaveLength(1);
+    expect(mockBatchCommits[0]?.ops).toEqual([
+      { type: 'set', path: 'users/owner-uid-1/monthlySnapshots/2026-12' },
+      { type: 'set', path: 'users/owner-uid-1/monthlySnapshots/2027-01' },
+      { type: 'set', path: `users/owner-uid-1/allocationEntries/${closeEntry.id}` },
+    ]);
   });
 });

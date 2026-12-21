@@ -3,6 +3,7 @@ import { RepositoryError } from '@/core/domain';
 import {
   type AllocationBucket,
   allocationBucketSchema,
+  type AllocationEntry,
   applyReceivableWriteOff,
   type BudgetConfig,
   budgetConfigSchema,
@@ -14,6 +15,7 @@ import {
   expenseSchema,
   getLinkedTransactionId,
   getNextMonthKey,
+  isPairedAllocationEntryKind,
   isReceivableParentTransaction,
   type MerchantAlias,
   merchantAliasSchema,
@@ -27,7 +29,19 @@ import {
   smsDraftSchema,
 } from '../domain';
 
-import type { ExpenseListFilter, ExpensesRepository } from './expensesRepository';
+import {
+  compareAllocationEntriesDesc,
+  preserveExistingBaseAudit,
+  validateCloseMonthEntries,
+  validateManualSingleAllocationEntry,
+  validateTransferPair,
+} from './allocationEntryHelpers';
+import type {
+  AllocationEntryListFilter,
+  CloseMonthCarryForwardOptions,
+  ExpenseListFilter,
+  ExpensesRepository,
+} from './expensesRepository';
 
 interface SpaceStore {
   expenses: Map<string, Expense>;
@@ -38,6 +52,7 @@ interface SpaceStore {
   aliases: Map<string, MerchantAlias>;
   budgets: BudgetConfig | null;
   allocationBuckets: Map<string, AllocationBucket>;
+  allocationEntries: Map<string, AllocationEntry>;
   monthlySnapshots: Map<string, MonthlyBalanceSnapshot>;
 }
 
@@ -81,6 +96,7 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
         aliases: new Map(),
         budgets: null,
         allocationBuckets: new Map(),
+        allocationEntries: new Map(),
         monthlySnapshots: new Map(),
       };
       spaces.set(uid, store);
@@ -453,6 +469,105 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
       return { ...valid };
     },
 
+    async listAllocationEntries(
+      spaceOwnerUid: string,
+      filter: AllocationEntryListFilter = {},
+    ): Promise<AllocationEntry[]> {
+      if (filter.monthKey && !MONTH_KEY_REGEX.test(filter.monthKey)) {
+        throw new RepositoryError('validation', 'Month key must be YYYY-MM.');
+      }
+      return Array.from(getSpace(spaceOwnerUid).allocationEntries.values())
+        .filter((item) => {
+          if (!filter.includeDeleted && item.deletedAt !== null) {
+            return false;
+          }
+          if (filter.monthKey && item.monthKey !== filter.monthKey) {
+            return false;
+          }
+          if (filter.bucketId && item.bucketId !== filter.bucketId) {
+            return false;
+          }
+          return true;
+        })
+        .sort(compareAllocationEntriesDesc)
+        .map((item) => ({ ...item }));
+    },
+
+    async upsertAllocationEntry(
+      spaceOwnerUid: string,
+      entry: AllocationEntry,
+    ): Promise<AllocationEntry> {
+      const valid = validateManualSingleAllocationEntry(entry);
+      const store = getSpace(spaceOwnerUid);
+      const saved = preserveExistingBaseAudit(valid, store.allocationEntries.get(valid.id));
+      store.allocationEntries.set(saved.id, { ...saved });
+      return { ...saved };
+    },
+
+    async removeAllocationEntry(
+      spaceOwnerUid: string,
+      id: string,
+      updatedAt: string,
+    ): Promise<void> {
+      const store = getSpace(spaceOwnerUid);
+      const existing = store.allocationEntries.get(id);
+      if (!existing) {
+        throw new RepositoryError('not_found', 'Allocation entry not found.');
+      }
+      if (isPairedAllocationEntryKind(existing.entryKind)) {
+        throw new RepositoryError(
+          'validation',
+          'Paired transfer entries must be removed with removeAllocationTransferPair.',
+        );
+      }
+      store.allocationEntries.set(id, { ...existing, deletedAt: updatedAt, updatedAt });
+    },
+
+    async saveAllocationTransferPair(
+      spaceOwnerUid: string,
+      outEntry: AllocationEntry,
+      inEntry: AllocationEntry,
+    ): Promise<{ out: AllocationEntry; in: AllocationEntry }> {
+      const { out: outValid, in: inValid } = validateTransferPair(outEntry, inEntry);
+      const store = getSpace(spaceOwnerUid);
+      const outSaved = preserveExistingBaseAudit(
+        outValid,
+        store.allocationEntries.get(outValid.id),
+      );
+      const inSaved = preserveExistingBaseAudit(inValid, store.allocationEntries.get(inValid.id));
+      store.allocationEntries.set(outSaved.id, { ...outSaved });
+      store.allocationEntries.set(inSaved.id, { ...inSaved });
+      return { out: { ...outSaved }, in: { ...inSaved } };
+    },
+
+    async removeAllocationTransferPair(
+      spaceOwnerUid: string,
+      outId: string,
+      inId: string,
+      updatedAt: string,
+    ): Promise<void> {
+      const store = getSpace(spaceOwnerUid);
+      if (outId === inId) {
+        throw new RepositoryError('validation', 'Transfer legs must have distinct entry IDs.');
+      }
+      const outExisting = store.allocationEntries.get(outId);
+      const inExisting = store.allocationEntries.get(inId);
+      if (!outExisting || !inExisting) {
+        throw new RepositoryError('not_found', 'Transfer leg not found.');
+      }
+      if (
+        !outExisting.transferGroupId ||
+        outExisting.transferGroupId !== inExisting.transferGroupId
+      ) {
+        throw new RepositoryError(
+          'validation',
+          'Transfer legs must belong to the same transferGroupId.',
+        );
+      }
+      store.allocationEntries.set(outId, { ...outExisting, deletedAt: updatedAt, updatedAt });
+      store.allocationEntries.set(inId, { ...inExisting, deletedAt: updatedAt, updatedAt });
+    },
+
     async getMonthlySnapshot(
       spaceOwnerUid: string,
       monthKey: string,
@@ -484,6 +599,7 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
       spaceOwnerUid: string,
       currentMonthSnapshot: MonthlyBalanceSnapshot,
       nextMonthSnapshot: MonthlyBalanceSnapshot,
+      options?: CloseMonthCarryForwardOptions,
     ): Promise<{ current: MonthlyBalanceSnapshot; next: MonthlyBalanceSnapshot }> {
       const current = validateOrThrow(
         monthlyBalanceSnapshotSchema,
@@ -507,9 +623,33 @@ export function createInMemoryExpensesRepository(): ExpensesRepository {
           'Next month snapshot must immediately follow current month.',
         );
       }
+      const upsertEntries = options?.upsertEntries
+        ? validateCloseMonthEntries(current.monthKey, options.upsertEntries)
+        : [];
       const store = getSpace(spaceOwnerUid);
+      const persistedUpserts = upsertEntries.map((entry) =>
+        preserveExistingBaseAudit(entry, store.allocationEntries.get(entry.id)),
+      );
+      const upsertIdSet = new Set(persistedUpserts.map((e) => e.id));
+      const obsoleteIds = Array.from(new Set(options?.obsoleteEntryIds ?? [])).filter(
+        (id) => !upsertIdSet.has(id),
+      );
+
       store.monthlySnapshots.set(current.monthKey, cloneSnapshot(current));
       store.monthlySnapshots.set(next.monthKey, cloneSnapshot(next));
+      for (const entry of persistedUpserts) {
+        store.allocationEntries.set(entry.id, { ...entry });
+      }
+      for (const obsoleteId of obsoleteIds) {
+        const existing = store.allocationEntries.get(obsoleteId);
+        if (existing && existing.deletedAt === null) {
+          store.allocationEntries.set(obsoleteId, {
+            ...existing,
+            deletedAt: current.updatedAt,
+            updatedAt: current.updatedAt,
+          });
+        }
+      }
       return { current: cloneSnapshot(current), next: cloneSnapshot(next) };
     },
   };
