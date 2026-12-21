@@ -356,6 +356,7 @@ export interface AllocationEntry extends BaseEntity {
   bucketId: string;
   monthKey: string; // YYYY-MM accounting month
   entryDate: string; // YYYY-MM-DD local calendar date (must match monthKey)
+  entryAt?: string | null; // Optional ISO timestamp for exact ordering & time display
   entryKind: AllocationEntryKind;
   /** Non-zero integer paise representing the exact signed delta applied to `bucketId`. */
   amountPaise: number;
@@ -363,6 +364,7 @@ export interface AllocationEntry extends BaseEntity {
   counterpartyBucketId: string | null;
   counterpartyBucketName: string | null;
   note: string | null;
+  description?: string | null; // Optional multiline context/memo
 }
 
 export function isPairedAllocationEntryKind(kind: AllocationEntryKind): boolean {
@@ -761,6 +763,7 @@ export const allocationEntrySchema = baseEntitySchema
     bucketId: z.string().trim().min(1, 'Bucket ID is required').max(64),
     monthKey: z.string().regex(MONTH_KEY_REGEX, 'Month key must be YYYY-MM'),
     entryDate: z.string().regex(DATE_ONLY_REGEX, 'Entry date must be YYYY-MM-DD'),
+    entryAt: z.string().min(10).max(40).nullable().optional(),
     entryKind: z.enum(ALLOCATION_ENTRY_KINDS),
     amountPaise: z
       .number()
@@ -770,6 +773,7 @@ export const allocationEntrySchema = baseEntitySchema
     counterpartyBucketId: z.string().trim().min(1).max(64).nullable(),
     counterpartyBucketName: z.string().trim().min(1).max(40).nullable(),
     note: z.string().trim().max(240).nullable(),
+    description: z.string().trim().max(240).nullable().optional(),
   })
   .superRefine((val, ctx) => {
     if (val.entryDate.slice(0, 7) !== val.monthKey) {

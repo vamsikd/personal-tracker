@@ -36,6 +36,7 @@ import {
   computeBucketLedgerEntries,
   type Expense,
   type ExpenseCategory,
+  formatLocalDateIso,
   getAllocationBucketCategoryIds,
   getFullMonthLabel,
   getFullMonthName,
@@ -51,6 +52,27 @@ import {
 import { CategoryBadge } from './categoryVisuals';
 
 type BucketDetailTab = 'ledger' | 'transactions';
+
+function formatSectionDateHeader(dateIso: string): string {
+  const todayIso = formatLocalDateIso(new Date());
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayIso = formatLocalDateIso(yesterday);
+
+  if (dateIso === todayIso) {
+    return `Today, ${formatDisplayDate(dateIso)}`;
+  }
+  if (dateIso === yesterdayIso) {
+    return `Yesterday, ${formatDisplayDate(dateIso)}`;
+  }
+  return formatDisplayDate(dateIso);
+}
+
+interface LedgerDateGroup {
+  date: string;
+  netDeltaPaise: number;
+  rows: BucketLedgerRow[];
+}
 
 export interface AllocationBucketDetailViewProps {
   selectedMonth: MonthWindow;
@@ -181,6 +203,7 @@ export function AllocationBucketDetailView({
         monthShortLabel: selectedMonthName,
         scope: ledgerScope,
         isMonthClosed,
+        includePendingPreview: false,
       }),
     [allEntries, allSnapshots, isMonthClosed, item, ledgerScope, selectedMonth.monthKey, selectedMonthName],
   );
@@ -209,6 +232,25 @@ export function AllocationBucketDetailView({
 
   const activeFilterCount =
     (ledgerScope !== 'month' ? 1 : 0) + (entryFilter !== 'all' ? 1 : 0);
+
+  const groupedLedgerByDate = useMemo<LedgerDateGroup[]>(() => {
+    const map = new Map<string, BucketLedgerRow[]>();
+    for (const row of filteredLedgerRows) {
+      const existing = map.get(row.entryDate);
+      if (existing) {
+        existing.push(row);
+      } else {
+        map.set(row.entryDate, [row]);
+      }
+    }
+    return [...map.entries()]
+      .sort(([dateA], [dateB]) => dateB.localeCompare(dateA))
+      .map(([date, rows]) => {
+        const reversed = [...rows].reverse();
+        const netDeltaPaise = rows.reduce((sum, r) => sum + r.amountPaise, 0);
+        return { date, netDeltaPaise, rows: reversed };
+      });
+  }, [filteredLedgerRows]);
 
   const transactionEntries = useMemo(
     () =>
@@ -330,15 +372,7 @@ export function AllocationBucketDetailView({
         </View>
 
         {canWrite ? (
-          <View className="flex-row gap-2 pt-1">
-            <Button
-              label={isNegative ? 'Refill' : 'Transfer'}
-              variant="primary"
-              size="sm"
-              leftIcon={<ArrowLeftRight size={14} color={palette.primaryForeground} />}
-              onPress={() => onTransferForBucket(item)}
-              className="flex-1"
-            />
+          <View className="flex-row gap-2.5 pt-1">
             <Button
               label="Edit"
               variant="secondary"
@@ -347,16 +381,25 @@ export function AllocationBucketDetailView({
               onPress={() => onEditBucket(bucket)}
               className="flex-1"
             />
-            {hasLinkedTransactions ? (
+            {hasLinkedTransactions && detailTab === 'transactions' ? (
               <Button
                 label="Add"
-                variant="secondary"
+                variant="primary"
                 size="sm"
-                leftIcon={<Plus size={14} color={palette.foreground} />}
+                leftIcon={<Plus size={14} color={palette.primaryForeground} />}
                 onPress={() => onAddMissingForBucket(bucket)}
                 className="flex-1"
               />
-            ) : null}
+            ) : (
+              <Button
+                label={isNegative ? 'Refill' : 'Transfer'}
+                variant="primary"
+                size="sm"
+                leftIcon={<ArrowLeftRight size={14} color={palette.primaryForeground} />}
+                onPress={() => onTransferForBucket(item)}
+                className="flex-1"
+              />
+            )}
           </View>
         ) : null}
       </Card>
@@ -374,11 +417,15 @@ export function AllocationBucketDetailView({
       ) : null}
 
       {detailTab === 'ledger' || !hasLinkedTransactions ? (
-        <SectionCard
-          title="Allocation Ledger"
-          icon={<History size={16} color={palette.primary} />}
-          count={filteredLedgerRows.length}
-          rightSlot={
+        <View className="gap-2.5">
+          <View className="flex-row items-center justify-between px-1">
+            <View className="flex-row items-center gap-2">
+              <History size={16} color={palette.primary} />
+              <Text variant="body" className="text-[15px] font-semibold">
+                Allocation Ledger
+              </Text>
+              <Badge label={String(filteredLedgerRows.length)} variant="default" />
+            </View>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Filter allocation ledger"
@@ -397,28 +444,27 @@ export function AllocationBucketDetailView({
                 color={activeFilterCount > 0 ? palette.primary : palette.mutedForeground}
               />
             </Pressable>
-          }
-          compact
-        >
-          <View className="gap-1.5 pt-1">
-            <View className="flex-row items-center justify-between border-b border-border py-2">
-              <View className="flex-1 pr-2">
-                <Text variant="caption" className="font-medium text-foreground">
-                  {ledgerScope === 'all_time' && ledger.openingMonthKey
-                    ? `Starting Balance (${ledger.openingMonthKey})`
-                    : `Opening Balance (${selectedMonthName})`}
-                </Text>
-              </View>
-              <AmountText
-                paise={ledger.openingPaise}
-                round
-                size="sm"
-                sign="auto"
-                tone={ledger.openingPaise < 0 ? 'destructive' : 'muted'}
-              />
-            </View>
+          </View>
 
-            {filteredLedgerRows.length === 0 ? (
+          <Card className="flex-row items-center justify-between bg-muted/60 px-3 py-2.5">
+            <View className="flex-1 pr-2">
+              <Text variant="caption" className="font-medium text-foreground">
+                {ledgerScope === 'all_time' && ledger.openingMonthKey
+                  ? `Starting Balance (${ledger.openingMonthKey})`
+                  : `Opening Balance (${selectedMonthName})`}
+              </Text>
+            </View>
+            <AmountText
+              paise={ledger.openingPaise}
+              round
+              size="sm"
+              sign="auto"
+              tone={ledger.openingPaise < 0 ? 'destructive' : 'muted'}
+            />
+          </Card>
+
+          {groupedLedgerByDate.length === 0 ? (
+            <Card>
               <EmptyState
                 icon={<History size={20} color={palette.primary} />}
                 title={
@@ -430,22 +476,43 @@ export function AllocationBucketDetailView({
                     : 'Transfers, manual adjustments, and month-end closing entries will appear here.'
                 }
               />
-            ) : (
-              <View>
-                {filteredLedgerRows.map((row, idx) => (
-                  <React.Fragment key={row.id}>
-                    {idx > 0 ? <Separator /> : null}
-                    <AllocationLedgerEntryRow
-                      row={row}
-                      canWrite={canWrite}
-                      onPress={handleRowPress}
-                    />
-                  </React.Fragment>
-                ))}
-              </View>
-            )}
-          </View>
-        </SectionCard>
+            </Card>
+          ) : (
+            <View className="gap-3">
+              {groupedLedgerByDate.map((group) => (
+                <View key={group.date} className="gap-1.5">
+                  <View className="flex-row items-center justify-between px-1">
+                    <Text variant="caption" className="font-semibold text-muted-foreground">
+                      {formatSectionDateHeader(group.date)}
+                    </Text>
+                    {group.netDeltaPaise !== 0 ? (
+                      <AmountText
+                        paise={group.netDeltaPaise}
+                        round
+                        size="sm"
+                        sign={group.netDeltaPaise > 0 ? 'plus' : 'auto'}
+                        tone={group.netDeltaPaise > 0 ? 'income' : 'muted'}
+                      />
+                    ) : null}
+                  </View>
+
+                  <Card className="px-3 py-1">
+                    {group.rows.map((row, idx) => (
+                      <React.Fragment key={row.id}>
+                        {idx > 0 ? <Separator /> : null}
+                        <AllocationLedgerEntryRow
+                          row={row}
+                          canWrite={canWrite}
+                          onPress={handleRowPress}
+                        />
+                      </React.Fragment>
+                    ))}
+                  </Card>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
       ) : (
         <SectionCard
           title="Transactions"

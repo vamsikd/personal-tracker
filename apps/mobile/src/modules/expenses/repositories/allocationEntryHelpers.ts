@@ -12,6 +12,10 @@ export function compareAllocationEntriesDesc(a: AllocationEntry, b: AllocationEn
   if (byDate !== 0) {
     return byDate;
   }
+  const byEntryAt = (b.entryAt ?? b.createdAt).localeCompare(a.entryAt ?? a.createdAt);
+  if (byEntryAt !== 0) {
+    return byEntryAt;
+  }
   const byCreated = b.createdAt.localeCompare(a.createdAt);
   if (byCreated !== 0) {
     return byCreated;

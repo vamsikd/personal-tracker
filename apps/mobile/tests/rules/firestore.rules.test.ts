@@ -1756,6 +1756,16 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
       }),
     );
 
+    // Owner can create entry with optional entryAt and description
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationEntries', 'tx_with_meta'), {
+        ...outLeg,
+        id: 'tx_with_meta',
+        entryAt: '2026-12-21T14:30:00.000Z',
+        description: 'Top-up before month end',
+      }),
+    );
+
     // Invalid payloads denied
     const badEntries = [
       { ...outLeg, id: 'bad_zero', amountPaise: 0 },
@@ -1771,6 +1781,8 @@ describe('firestore.rules (ADR-0004 decoupled invites & peer-to-peer module shar
       },
       { ...outLeg, id: 'bad_kind', entryKind: 'unknown_kind' },
       { ...outLeg, id: 'bad_note', note: 'n'.repeat(241) },
+      { ...outLeg, id: 'bad_desc', description: 'd'.repeat(241) },
+      { ...outLeg, id: 'bad_entry_at', entryAt: '2026-12' },
     ];
     for (const bad of badEntries) {
       await assertFails(setDoc(doc(ownerDb, 'users', OWNER_UID, 'allocationEntries', bad.id), bad));
