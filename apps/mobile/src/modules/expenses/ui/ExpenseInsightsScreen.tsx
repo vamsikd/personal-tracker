@@ -931,12 +931,22 @@ export function ExpenseInsightsScreen() {
             reconciliation={reconciliation}
             existingCurrentSnapshot={snapshotQuery.data ?? null}
             existingNextSnapshot={nextMonthSnapshotQuery.data ?? null}
+            existingMonthEntries={(allocationEntriesQuery.data ?? []).filter(
+              (entry) => entry.monthKey === selectedMonth.monthKey,
+            )}
             userUid={userUid}
             isSaving={closeMonthMutation.isPending}
-            onConfirmClose={async (currentMonthSnapshot, nextMonthSnapshot) => {
+            onConfirmClose={async ({
+              currentSnapshot,
+              nextSnapshot,
+              upsertEntries,
+              obsoleteEntryIds,
+            }) => {
               await closeMonthMutation.mutateAsync({
-                currentMonthSnapshot,
-                nextMonthSnapshot,
+                currentMonthSnapshot: currentSnapshot,
+                nextMonthSnapshot: nextSnapshot,
+                upsertEntries,
+                obsoleteEntryIds,
               });
             }}
             onClose={() => setCloseSheetOpen(false)}
