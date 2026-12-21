@@ -42,6 +42,7 @@ import {
 } from '../domain';
 import {
   useAllocationBuckets,
+  useAllocationEntries,
   useBudgetConfig,
   useExpenseCategories,
   useExpenseSpace,
@@ -75,6 +76,7 @@ export function ExpenseHomeScreen() {
   const allExpensesQuery = useExpensesRange();
   const snapshotQuery = useMonthlySnapshot(selectedMonth.monthKey);
   const bucketsQuery = useAllocationBuckets();
+  const allocationEntriesQuery = useAllocationEntries();
   const { categories } = useExpenseCategories();
   const { paymentSources } = usePaymentSources();
   const budgetsQuery = useBudgetConfig();
@@ -128,8 +130,18 @@ export function ExpenseHomeScreen() {
         budgetConfig: budgetsQuery.data ?? null,
         snapshot: snapshotQuery.data ?? null,
         categories,
+        allocationEntries: allocationEntriesQuery.data ?? [],
+        monthKey: selectedMonth.monthKey,
       }),
-    [bucketsQuery.data, budgetsQuery.data, categories, expensesQuery.data, snapshotQuery.data],
+    [
+      allocationEntriesQuery.data,
+      bucketsQuery.data,
+      budgetsQuery.data,
+      categories,
+      expensesQuery.data,
+      selectedMonth.monthKey,
+      snapshotQuery.data,
+    ],
   );
 
   const recentTransactions = useMemo(
@@ -212,6 +224,7 @@ export function ExpenseHomeScreen() {
               expensesQuery.isRefetching ||
               snapshotQuery.isRefetching ||
               bucketsQuery.isRefetching ||
+              allocationEntriesQuery.isRefetching ||
               smsQueue.isRefetching
             }
             onRefresh={() => {
@@ -219,6 +232,7 @@ export function ExpenseHomeScreen() {
               void allExpensesQuery.refetch();
               void snapshotQuery.refetch();
               void bucketsQuery.refetch();
+              void allocationEntriesQuery.refetch();
               void budgetsQuery.refetch();
               void smsQueue.refetch();
               void refreshAccess();

@@ -1,11 +1,10 @@
 import {
   AlertTriangle,
+  ArrowLeftRight,
   CalendarCheck2,
   ChevronLeft,
   ChevronRight,
-  Pencil,
   PiggyBank,
-  Plus,
   Receipt,
   Settings2,
   Sparkles,
@@ -29,26 +28,29 @@ import { formatDisplayDate, formatPaise } from '@/core/utils';
 
 import {
   type AllocationBucket,
-  type AllocationBucketEntry,
+  type AllocationBucketReportItem,
+  type AllocationEntry,
   type AllocationReport,
-  bucketIncludesInvestments,
-  computeAllocationBucketEntries,
   computeCurrentMonthSavingsEntries,
   CURRENT_MONTH_SAVINGS_BUCKET_ID,
   type CurrentMonthSavingsEntry,
   type Expense,
   type ExpenseCategory,
-  getAllocationBucketCategoryIds,
+  getAllocationBucketMonthEndPolicy,
+  type MonthlyBalanceSnapshot,
   type MonthReconciliation,
   type MonthWindow,
 } from '../domain';
 
+import { AllocationBucketDetailView } from './AllocationBucketDetailView';
 import { CategoryBadge } from './categoryVisuals';
 
 export interface AllocationsTabProps {
   selectedMonth: MonthWindow;
   allocationReport: AllocationReport;
   reconciliation: MonthReconciliation;
+  allAllocationEntries: readonly AllocationEntry[];
+  allSnapshots: readonly MonthlyBalanceSnapshot[];
   monthExpenses: readonly Expense[];
   categoryById: ReadonlyMap<string, ExpenseCategory>;
   canWrite: boolean;
@@ -56,6 +58,9 @@ export interface AllocationsTabProps {
   selectedAllocationBucketId: string | null;
   onSelectAllocationBucket: (bucketId: string | null) => void;
   onEditBucket: (bucket: AllocationBucket) => void;
+  onOpenTransfer: () => void;
+  onTransferForBucket: (item: AllocationBucketReportItem) => void;
+  onEditLedgerEntry: (entry: AllocationEntry) => void;
   onAddMissingForBucket: (bucket: AllocationBucket) => void;
   onSelectTransaction: (expenseId: string) => void;
   onOpenManageBuckets: (initialMode: 'list' | 'create') => void;
@@ -77,24 +82,6 @@ function getReconciliationBadge(reconciliation: MonthReconciliation): {
     case 'over_allocated':
       return { label: 'Over-allocated', variant: 'destructive' };
   }
-}
-
-function formatBucketScopeLabel(
-  bucket: AllocationBucket,
-  categoryById: ReadonlyMap<string, ExpenseCategory>,
-): string {
-  const catNames = getAllocationBucketCategoryIds(bucket).map(
-    (id) => categoryById.get(id)?.name ?? id,
-  );
-  const includesInv = bucketIncludesInvestments(bucket);
-  const units = includesInv ? ['Investments', ...catNames] : catNames;
-  if (units.length === 0) {
-    return 'Standalone';
-  }
-  if (units.length <= 2) {
-    return units.join(', ');
-  }
-  return `${units[0]}, ${units[1]} +${units.length - 2}`;
 }
 
 function SavingsEntryRow({
@@ -147,65 +134,12 @@ function SavingsEntryRow({
   );
 }
 
-function AllocationEntryRow({
-  entry,
-  category,
-  onPress,
-}: {
-  entry: AllocationBucketEntry;
-  category?: ExpenseCategory;
-  onPress: () => void;
-}) {
-  const tx = entry.transaction;
-  const title = tx.merchant?.trim() || tx.notes?.trim() || tx.categoryName;
-  const dateLabel = formatDisplayDate(tx.transactionDate);
-  const sourceLabel = tx.paymentSourceName || 'Other';
-  const isInflow = entry.signedDeltaPaise > 0;
-  const isOutflow = entry.signedDeltaPaise < 0;
-  const isSharedSplit =
-    entry.personalSharePaise !== null && entry.personalSharePaise !== tx.amountPaise;
-  const subtitle = isSharedSplit
-    ? `${dateLabel} · Personal ${formatPaise(entry.personalSharePaise ?? 0, { round: true })} of ${formatPaise(tx.amountPaise, { round: true })}`
-    : `${dateLabel} · ${sourceLabel}`;
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Open ${title} transaction`}
-      onPress={onPress}
-      className="min-h-[54px] flex-row items-center gap-3 py-2 active:opacity-75"
-    >
-      <CategoryBadge
-        icon={category?.icon ?? 'tag'}
-        colorToken={category?.colorToken ?? 'blue'}
-        size="md"
-      />
-      <View className="flex-1 gap-0.5">
-        <Text variant="body" numberOfLines={1} className="font-medium uppercase">
-          {title}
-        </Text>
-        <Text variant="caption" numberOfLines={1} tabular>
-          {subtitle}
-        </Text>
-      </View>
-      <View className="items-end gap-0.5">
-        <AmountText
-          paise={Math.abs(entry.signedDeltaPaise)}
-          sign={isInflow ? 'plus' : isOutflow ? 'minus' : 'none'}
-          tone={isInflow ? 'income' : isOutflow ? 'expense' : 'muted'}
-        />
-        <Text variant="caption" tabular>
-          {`Bal ${formatPaise(entry.runningBalanceAfterPaise)}`}
-        </Text>
-      </View>
-    </Pressable>
-  );
-}
-
 export function AllocationsTab({
   selectedMonth,
   allocationReport,
   reconciliation,
+  allAllocationEntries,
+  allSnapshots,
   monthExpenses,
   categoryById,
   canWrite,
@@ -213,6 +147,9 @@ export function AllocationsTab({
   selectedAllocationBucketId,
   onSelectAllocationBucket,
   onEditBucket,
+  onOpenTransfer,
+  onTransferForBucket,
+  onEditLedgerEntry,
   onAddMissingForBucket,
   onSelectTransaction,
   onOpenManageBuckets,
@@ -226,6 +163,9 @@ export function AllocationsTab({
 
   const isViewingSavings = selectedAllocationBucketId === CURRENT_MONTH_SAVINGS_BUCKET_ID;
   const cms = allocationReport.currentMonthSavings;
+  const isSavingsSwept =
+    allocationReport.postedSavingsSweepPaise !== 0 && allocationReport.unsweptSavingsPaise === 0;
+  const displayedSavingsPaise = allocationReport.unsweptSavingsPaise;
 
   const selectedItem = useMemo(
     () =>
@@ -233,11 +173,6 @@ export function AllocationsTab({
         ? (allocationReport.items.find((i) => i.bucket.id === selectedAllocationBucketId) ?? null)
         : null,
     [allocationReport.items, isViewingSavings, selectedAllocationBucketId],
-  );
-
-  const selectedEntries = useMemo(
-    () => (selectedItem ? computeAllocationBucketEntries(selectedItem, monthExpenses) : []),
-    [monthExpenses, selectedItem],
   );
 
   const savingsEntries = useMemo(
@@ -412,213 +347,25 @@ export function AllocationsTab({
     );
   }
 
-  // Drill-down: Allocation bucket statement view (mirrors Insights -> Accounts statement UX)
+  // Drill-down: Stateful allocation bucket detail view (Ledger | Transactions sub-tabs)
   if (selectedItem) {
-    const { bucket } = selectedItem;
-    const canAddMissing =
-      canWrite &&
-      (getAllocationBucketCategoryIds(bucket).length > 0 || bucketIncludesInvestments(bucket));
-    const openingPlusAllocatedPaise = selectedItem.openingPaise + selectedItem.contributionPaise;
-
     return (
-      <View className="gap-3">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Back to allocations"
-          onPress={() => onSelectAllocationBucket(null)}
-          className="min-h-[40px] flex-row items-center gap-1 self-start rounded-lg py-1 pr-2 active:opacity-75"
-        >
-          <ChevronLeft size={16} color={palette.primary} />
-          <Text variant="caption" className="font-semibold text-primary">
-            Back to Allocations
-          </Text>
-        </Pressable>
-
-        <Card className="gap-3">
-          <View className="flex-row items-center gap-3">
-            <CategoryBadge icon={bucket.icon} colorToken={bucket.colorToken} size="md" />
-            <View className="flex-1 gap-0.5">
-              <View className="flex-row items-center gap-1.5">
-                <Text variant="body" numberOfLines={1} className="shrink font-semibold">
-                  {bucket.name}
-                </Text>
-                {!bucket.isActive ? <Badge label="Inactive" variant="default" /> : null}
-                {selectedItem.contributionSource === 'override' ? (
-                  <Badge label="Override" variant="primary" />
-                ) : null}
-              </View>
-              <Text variant="caption" numberOfLines={1}>
-                {`${formatBucketScopeLabel(bucket, categoryById)} · ${selectedMonth.fullLabel}`}
-              </Text>
-            </View>
-          </View>
-
-          <View className="flex-row items-end justify-between gap-2">
-            <View className="gap-0.5">
-              <Text variant="caption">Closing Balance</Text>
-              <AmountText
-                paise={selectedItem.closingPaise}
-                round
-                size="hero"
-                sign="auto"
-                tone={selectedItem.closingPaise < 0 ? 'destructive' : 'default'}
-              />
-            </View>
-            <View className="items-end gap-0.5">
-              <Text variant="caption">Opening</Text>
-              <AmountText
-                paise={selectedItem.openingPaise}
-                round
-                size="sm"
-                sign="auto"
-                tone="muted"
-              />
-            </View>
-          </View>
-
-          <View className="flex-row items-center rounded-xl border border-border bg-muted/60 px-2.5 py-2">
-            <View className="flex-1 items-center gap-0.5">
-              <Text variant="caption">Allocated</Text>
-              <AmountText
-                paise={selectedItem.contributionPaise}
-                round
-                size="sm"
-                sign={selectedItem.contributionPaise > 0 ? 'plus' : 'none'}
-                tone={selectedItem.contributionPaise > 0 ? 'income' : 'muted'}
-              />
-            </View>
-            <View className="mx-2 h-7 w-px bg-border" />
-            <View className="flex-1 items-center gap-0.5">
-              <Text variant="caption">Used</Text>
-              <AmountText
-                paise={Math.abs(selectedItem.actualUsedPaise)}
-                round
-                size="sm"
-                sign={
-                  selectedItem.actualUsedPaise > 0
-                    ? 'minus'
-                    : selectedItem.actualUsedPaise < 0
-                      ? 'plus'
-                      : 'none'
-                }
-                tone={
-                  selectedItem.actualUsedPaise > 0
-                    ? 'destructive'
-                    : selectedItem.actualUsedPaise < 0
-                      ? 'income'
-                      : 'muted'
-                }
-              />
-            </View>
-            <View className="mx-2 h-7 w-px bg-border" />
-            <View className="flex-1 items-center gap-0.5">
-              <Text variant="caption">Adj.</Text>
-              <AmountText
-                paise={selectedItem.adjustmentPaise}
-                round
-                size="sm"
-                sign="auto"
-                tone={
-                  selectedItem.adjustmentPaise > 0
-                    ? 'income'
-                    : selectedItem.adjustmentPaise < 0
-                      ? 'destructive'
-                      : 'muted'
-                }
-              />
-            </View>
-          </View>
-
-          {canWrite ? (
-            <View className="flex-row gap-2.5 pt-1">
-              <Button
-                label="Edit Bucket"
-                variant="secondary"
-                size="sm"
-                leftIcon={<Pencil size={14} color={palette.foreground} />}
-                onPress={() => onEditBucket(bucket)}
-                className="flex-1"
-              />
-              {canAddMissing ? (
-                <Button
-                  label="Add Missing"
-                  variant="primary"
-                  size="sm"
-                  leftIcon={<Plus size={14} color={palette.primaryForeground} />}
-                  onPress={() => onAddMissingForBucket(bucket)}
-                  className="flex-1"
-                />
-              ) : null}
-            </View>
-          ) : null}
-        </Card>
-
-        <SectionCard
-          title="Bucket Entries"
-          icon={<Receipt size={16} color={palette.primary} />}
-          count={selectedEntries.length}
-          compact
-        >
-          <View className="flex-row items-center justify-between border-b border-border py-2">
-            <View className="flex-1 pr-2">
-              <Text variant="caption" className="font-medium text-foreground">
-                {`Opening + Allocated (${selectedMonth.shortLabel})`}
-              </Text>
-              <Text variant="caption" tabular>
-                {`${formatPaise(selectedItem.openingPaise, { round: true })} + ${formatPaise(selectedItem.contributionPaise, { round: true })}`}
-              </Text>
-            </View>
-            <AmountText
-              paise={openingPlusAllocatedPaise}
-              round
-              size="sm"
-              sign="auto"
-              tone="muted"
-            />
-          </View>
-
-          {selectedEntries.length === 0 ? (
-            <Text variant="caption" className="py-3">
-              {bucket.kind === 'standalone'
-                ? 'Standalone buckets do not track direct transactions. Tap Edit Bucket above to update opening balance or monthly contribution.'
-                : `No transactions recorded under ${bucket.name} in ${selectedMonth.fullLabel}.`}
-            </Text>
-          ) : (
-            <View>
-              {selectedEntries.map((entry, idx) => (
-                <React.Fragment key={entry.transaction.id}>
-                  {idx > 0 ? <Separator /> : null}
-                  <AllocationEntryRow
-                    entry={entry}
-                    category={categoryById.get(entry.transaction.categoryId)}
-                    onPress={() => onSelectTransaction(entry.transaction.id)}
-                  />
-                </React.Fragment>
-              ))}
-            </View>
-          )}
-
-          {selectedItem.adjustmentPaise !== 0 ? (
-            <View className="flex-row items-center justify-between border-t border-border pt-2.5">
-              <View className="flex-1 pr-2">
-                <Text variant="caption" className="font-medium text-foreground">
-                  Manual Adjustment
-                </Text>
-                <Text variant="caption" tabular>
-                  {`Final ${formatPaise(selectedItem.closingPaise, { round: true })}`}
-                </Text>
-              </View>
-              <AmountText
-                paise={selectedItem.adjustmentPaise}
-                round
-                size="sm"
-                sign="auto"
-                tone={selectedItem.adjustmentPaise > 0 ? 'income' : 'destructive'}
-              />
-            </View>
-          ) : null}
-        </SectionCard>
-      </View>
+      <AllocationBucketDetailView
+        selectedMonth={selectedMonth}
+        isMonthClosed={isMonthClosed}
+        item={selectedItem}
+        allEntries={allAllocationEntries}
+        allSnapshots={allSnapshots}
+        monthExpenses={monthExpenses}
+        categoryById={categoryById}
+        canWrite={canWrite}
+        onBack={() => onSelectAllocationBucket(null)}
+        onEditBucket={onEditBucket}
+        onTransferForBucket={onTransferForBucket}
+        onEditLedgerEntry={onEditLedgerEntry}
+        onAddMissingForBucket={onAddMissingForBucket}
+        onSelectTransaction={onSelectTransaction}
+      />
     );
   }
 
@@ -719,6 +466,24 @@ export function AllocationsTab({
             </Text>
           </View>
         ) : null}
+
+        {allocationReport.hasStaleClose ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Re-close month to sync closing entries"
+            disabled={!canWrite || !onOpenCloseMonth}
+            onPress={() => onOpenCloseMonth?.()}
+            className="flex-row items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 active:opacity-80"
+          >
+            <AlertTriangle size={15} color={palette.warning} />
+            <Text variant="caption" className="flex-1 text-foreground">
+              {`${selectedMonth.shortLabel} activity changed after close. ${canWrite ? 'Tap to re-close & sync entries.' : 'Re-close to sync closing entries.'}`}
+            </Text>
+            {canWrite && onOpenCloseMonth ? (
+              <ChevronRight size={15} color={palette.warning} />
+            ) : null}
+          </Pressable>
+        ) : null}
       </Card>
 
       <SectionCard
@@ -727,17 +492,32 @@ export function AllocationsTab({
         count={allocationReport.items.length}
         rightSlot={
           canWrite ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Manage allocation buckets"
-              onPress={() => onOpenManageBuckets('list')}
-              className="flex-row items-center gap-1 rounded-lg py-1 pl-2 active:opacity-75"
-            >
-              <Settings2 size={14} color={palette.primary} />
-              <Text variant="caption" className="font-semibold text-primary">
-                Manage
-              </Text>
-            </Pressable>
+            <View className="flex-row items-center gap-3">
+              {allocationReport.items.length >= 1 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Transfer between allocation buckets"
+                  onPress={onOpenTransfer}
+                  className="flex-row items-center gap-1 rounded-lg py-1 active:opacity-75"
+                >
+                  <ArrowLeftRight size={14} color={palette.primary} />
+                  <Text variant="caption" className="font-semibold text-primary">
+                    Transfer
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Manage allocation buckets"
+                onPress={() => onOpenManageBuckets('list')}
+                className="flex-row items-center gap-1 rounded-lg py-1 active:opacity-75"
+              >
+                <Settings2 size={14} color={palette.primary} />
+                <Text variant="caption" className="font-semibold text-primary">
+                  Manage
+                </Text>
+              </Pressable>
+            </View>
           ) : undefined
         }
         compact
@@ -768,18 +548,25 @@ export function AllocationsTab({
         ) : (
           <View className="pt-1">
             {allocationReport.items.map((item, idx) => {
+              const netMovesPaise =
+                item.transfersNetPaise +
+                item.adjustmentPaise +
+                item.closingSweepNetPaise +
+                item.savingsSweepPaise;
               const breakdownParts = [
                 `Open ${formatPaise(item.openingPaise, { round: true })}`,
                 `+${formatPaise(item.contributionPaise, { round: true })}`,
                 item.actualUsedPaise < 0
                   ? `+${formatPaise(Math.abs(item.actualUsedPaise), { round: true })}`
                   : `−${formatPaise(item.actualUsedPaise, { round: true })}`,
-                ...(item.adjustmentPaise !== 0
+                ...(netMovesPaise !== 0
                   ? [
-                      `${item.adjustmentPaise > 0 ? '+' : '−'}${formatPaise(Math.abs(item.adjustmentPaise), { round: true })} adj`,
+                      `${netMovesPaise > 0 ? '+' : '−'}${formatPaise(Math.abs(netMovesPaise), { round: true })} moves`,
                     ]
                   : []),
               ];
+              const isSweepPolicy =
+                getAllocationBucketMonthEndPolicy(item.bucket) === 'sweep_to_buffer';
 
               return (
                 <React.Fragment key={item.bucket.id}>
@@ -801,6 +588,7 @@ export function AllocationsTab({
                           {item.bucket.name}
                         </Text>
                         {!item.bucket.isActive ? <Badge label="Inactive" variant="default" /> : null}
+                        {isSweepPolicy ? <Badge label="Sweep" variant="warning" /> : null}
                         {item.contributionSource === 'override' ? (
                           <Badge label="Override" variant="primary" />
                         ) : null}
@@ -838,40 +626,45 @@ export function AllocationsTab({
                       <Text variant="body" numberOfLines={1} className="shrink font-medium">
                         Savings
                       </Text>
-                      <Badge label="Auto" variant="primary" />
+                      <Badge
+                        label={isSavingsSwept ? 'Swept' : 'Auto'}
+                        variant={isSavingsSwept ? 'success' : 'primary'}
+                      />
                     </View>
                     <Text variant="caption" tabular numberOfLines={1}>
-                      {[
-                        `Inc ${formatPaise(cms.incomePaise, { round: true })}`,
-                        ...(cms.expensesBudgetPaise > 0
-                          ? [
-                              `−Exp ${formatPaise(cms.expensesBudgetPaise, { round: true })}`,
-                            ]
-                          : []),
-                        ...(cms.investmentsBudgetPaise > 0
-                          ? [
-                              `−Inv ${formatPaise(cms.investmentsBudgetPaise, { round: true })}`,
-                            ]
-                          : []),
-                        ...(cms.oneTimeExpensePaise > 0
-                          ? [
-                              `−OT ${formatPaise(cms.oneTimeExpensePaise, { round: true })}`,
-                            ]
-                          : []),
-                      ].join(' · ')}
+                      {isSavingsSwept
+                        ? `Swept ${formatPaise(allocationReport.postedSavingsSweepPaise, { round: true })} into bucket`
+                        : [
+                            `Inc ${formatPaise(cms.incomePaise, { round: true })}`,
+                            ...(cms.expensesBudgetPaise > 0
+                              ? [
+                                  `−Exp ${formatPaise(cms.expensesBudgetPaise, { round: true })}`,
+                                ]
+                              : []),
+                            ...(cms.investmentsBudgetPaise > 0
+                              ? [
+                                  `−Inv ${formatPaise(cms.investmentsBudgetPaise, { round: true })}`,
+                                ]
+                              : []),
+                            ...(cms.oneTimeExpensePaise > 0
+                              ? [
+                                  `−OT ${formatPaise(cms.oneTimeExpensePaise, { round: true })}`,
+                                ]
+                              : []),
+                          ].join(' · ')}
                     </Text>
                   </View>
                   <View className="flex-row items-center gap-1">
                     <AmountText
-                      paise={cms.netSavingsPaise}
+                      paise={displayedSavingsPaise}
                       round
                       sign="auto"
                       tone={
-                        cms.netSavingsPaise < 0
+                        displayedSavingsPaise < 0
                           ? 'destructive'
-                          : cms.netSavingsPaise > 0
+                          : displayedSavingsPaise > 0
                             ? 'income'
-                            : 'default'
+                            : 'muted'
                       }
                     />
                     <ChevronRight size={16} color={palette.mutedForeground} />
