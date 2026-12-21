@@ -5,6 +5,7 @@ import {
   Pencil,
   Plus,
   Receipt,
+  SlidersHorizontal,
 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
@@ -16,8 +17,8 @@ import {
   Button,
   Card,
   SectionCard,
-  SegmentedControl,
   Separator,
+  TabBar,
   Text,
 } from '@/components/ui';
 import { useTheme } from '@/core/theme';
@@ -42,6 +43,10 @@ import {
 } from '../domain';
 
 import { AllocationLedgerEntryRow } from './AllocationLedgerEntryRow';
+import {
+  AllocationLedgerFilterSheet,
+  type AllocationLedgerTypeFilter,
+} from './AllocationLedgerFilterSheet';
 import { CategoryBadge } from './categoryVisuals';
 
 type BucketDetailTab = 'ledger' | 'transactions';
@@ -161,6 +166,8 @@ export function AllocationBucketDetailView({
 
   const [detailTab, setDetailTab] = useState<BucketDetailTab>('ledger');
   const [ledgerScope, setLedgerScope] = useState<BucketLedgerScope>('month');
+  const [entryFilter, setEntryFilter] = useState<AllocationLedgerTypeFilter>('all');
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
 
   const ledger = useMemo(
     () =>
@@ -175,6 +182,31 @@ export function AllocationBucketDetailView({
       }),
     [allEntries, allSnapshots, isMonthClosed, item, ledgerScope, selectedMonth.monthKey, selectedMonth.shortLabel],
   );
+
+  const filteredLedgerRows = useMemo(() => {
+    if (entryFilter === 'all') {
+      return ledger.rows;
+    }
+    if (entryFilter === 'transfers') {
+      return ledger.rows.filter(
+        (row) =>
+          row.entryKind === 'transfer_out' ||
+          row.entryKind === 'transfer_in' ||
+          row.entryKind === 'closing_sweep_out' ||
+          row.entryKind === 'closing_sweep_in',
+      );
+    }
+    return ledger.rows.filter(
+      (row) =>
+        row.entryKind === 'monthly_closing' ||
+        row.entryKind === 'savings_sweep' ||
+        row.entryKind === 'closing_sweep_out' ||
+        row.entryKind === 'closing_sweep_in',
+    );
+  }, [entryFilter, ledger.rows]);
+
+  const activeFilterCount =
+    (ledgerScope !== 'month' ? 1 : 0) + (entryFilter !== 'all' ? 1 : 0);
 
   const transactionEntries = useMemo(
     () =>
@@ -329,31 +361,13 @@ export function AllocationBucketDetailView({
       </Card>
 
       {hasLinkedTransactions ? (
-        <SegmentedControl<BucketDetailTab>
+        <TabBar<BucketDetailTab>
           accessibilityLabel="Bucket detail view"
           value={detailTab}
           onChange={setDetailTab}
           options={[
-            {
-              value: 'ledger',
-              label: 'Ledger',
-              renderIcon: (selected) => (
-                <History
-                  size={13}
-                  color={selected ? palette.primary : palette.mutedForeground}
-                />
-              ),
-            },
-            {
-              value: 'transactions',
-              label: 'Transactions',
-              renderIcon: (selected) => (
-                <Receipt
-                  size={13}
-                  color={selected ? palette.primary : palette.mutedForeground}
-                />
-              ),
-            },
+            { value: 'ledger', label: 'Ledger', Icon: History },
+            { value: 'transactions', label: 'Transactions', Icon: Receipt },
           ]}
         />
       ) : null}
@@ -362,20 +376,30 @@ export function AllocationBucketDetailView({
         <SectionCard
           title="Allocation Ledger"
           icon={<History size={16} color={palette.primary} />}
-          count={ledger.rows.length}
+          count={filteredLedgerRows.length}
+          rightSlot={
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Filter allocation ledger"
+              onPress={() => setFilterSheetOpen(true)}
+              className="min-h-[36px] flex-row items-center gap-1.5 rounded-lg px-2 py-1 active:opacity-75"
+            >
+              {activeFilterCount > 0 ? (
+                <Text variant="caption" className="font-semibold text-primary">
+                  {ledgerScope === 'all_time' && entryFilter === 'all'
+                    ? 'All Time'
+                    : `${activeFilterCount} filter${activeFilterCount === 1 ? '' : 's'}`}
+                </Text>
+              ) : null}
+              <SlidersHorizontal
+                size={15}
+                color={activeFilterCount > 0 ? palette.primary : palette.mutedForeground}
+              />
+            </Pressable>
+          }
           compact
         >
-          <View className="gap-2.5 pt-1">
-            <SegmentedControl<BucketLedgerScope>
-              accessibilityLabel="Ledger period scope"
-              value={ledgerScope}
-              onChange={setLedgerScope}
-              options={[
-                { value: 'month', label: 'This Month' },
-                { value: 'all_time', label: 'All Time' },
-              ]}
-            />
-
+          <View className="gap-1.5 pt-1">
             <View className="flex-row items-center justify-between border-b border-border py-2">
               <View className="flex-1 pr-2">
                 <Text variant="caption" className="font-medium text-foreground">
@@ -393,15 +417,21 @@ export function AllocationBucketDetailView({
               />
             </View>
 
-            {ledger.rows.length === 0 ? (
+            {filteredLedgerRows.length === 0 ? (
               <EmptyState
                 icon={<History size={20} color={palette.primary} />}
-                title="No ledger entries yet"
-                description="Transfers, manual adjustments, and month-end closing entries will appear here."
+                title={
+                  activeFilterCount > 0 ? 'No matching entries' : 'No ledger entries yet'
+                }
+                description={
+                  activeFilterCount > 0
+                    ? 'Adjust or reset your ledger filters to see more entries.'
+                    : 'Transfers, manual adjustments, and month-end closing entries will appear here.'
+                }
               />
             ) : (
               <View>
-                {ledger.rows.map((row, idx) => (
+                {filteredLedgerRows.map((row, idx) => (
                   <React.Fragment key={row.id}>
                     {idx > 0 ? <Separator /> : null}
                     <AllocationLedgerEntryRow
@@ -462,6 +492,19 @@ export function AllocationBucketDetailView({
           )}
         </SectionCard>
       )}
+
+      <AllocationLedgerFilterSheet
+        visible={filterSheetOpen}
+        scope={ledgerScope}
+        typeFilter={entryFilter}
+        onChangeScope={setLedgerScope}
+        onChangeTypeFilter={setEntryFilter}
+        onReset={() => {
+          setLedgerScope('month');
+          setEntryFilter('all');
+        }}
+        onClose={() => setFilterSheetOpen(false)}
+      />
     </View>
   );
 }
