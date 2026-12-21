@@ -30,7 +30,6 @@ import { formatPaise, generateId, rupeesToPaise } from '@/core/utils';
 import {
   type AllocationBucket,
   type AllocationBucketKind,
-  type AllocationMonthEndPolicy,
   bucketIncludesInvestments,
   type BudgetConfig,
   CATEGORY_ICON_KEYS,
@@ -39,7 +38,6 @@ import {
   EXPENSE_SCHEMA_VERSION,
   type ExpenseCategory,
   getAllocationBucketCategoryIds,
-  getAllocationBucketMonthEndPolicy,
   type MonthlyBalanceSnapshot,
   resolveBucketFallbackContribution,
 } from '../domain';
@@ -169,7 +167,6 @@ function buildEditFormDefaults(
         : '',
     iconInput: bucket.icon,
     colorInput: bucket.colorToken,
-    monthEndPolicy: getAllocationBucketMonthEndPolicy(bucket),
   };
 }
 
@@ -215,9 +212,6 @@ function ManageAllocationBucketsInner({
   );
   const [colorInput, setColorInput] = useState<CategoryColorToken>(
     initialEditDefaults?.colorInput ?? 'blue',
-  );
-  const [monthEndPolicy, setMonthEndPolicy] = useState<AllocationMonthEndPolicy>(
-    initialEditDefaults?.monthEndPolicy ?? 'rollover',
   );
   const [error, setError] = useState<string | null>(null);
 
@@ -294,7 +288,6 @@ function ManageAllocationBucketsInner({
     setHasManuallyEditedContribution(false);
     setIconInput('wallet');
     setColorInput('blue');
-    setMonthEndPolicy('rollover');
     setError(null);
     setView('form');
   };
@@ -313,7 +306,6 @@ function ManageAllocationBucketsInner({
     setDefaultAllocInput(defaults.defaultAllocInput);
     setIconInput(defaults.iconInput);
     setColorInput(defaults.colorInput);
-    setMonthEndPolicy(defaults.monthEndPolicy);
     setError(null);
     setView('form');
   };
@@ -362,7 +354,6 @@ function ManageAllocationBucketsInner({
       setTxType('savings');
       setScope('group');
       setSelectedCategoryIds([]);
-      setMonthEndPolicy('rollover');
       syncAutoContribution('savings', [], hasManuallyEditedContribution);
       return;
     }
@@ -501,7 +492,7 @@ function ManageAllocationBucketsInner({
             ? (editing?.includesInvestments ?? false)
             : false,
       defaultMonthlyAllocationPaise,
-      monthEndPolicy: derivedKind === 'standalone' ? 'rollover' : monthEndPolicy,
+      monthEndPolicy: 'rollover',
       icon: iconInput,
       colorToken: colorInput,
       isActive: editing?.isActive ?? true,
@@ -877,28 +868,6 @@ function ManageAllocationBucketsInner({
               </Text>
             )}
           </View>
-
-          {txType === 'expenses' || txType === 'investments' ? (
-            <View className="gap-1.5">
-              <Text variant="caption" className="font-medium">
-                Month-End Behavior
-              </Text>
-              <SegmentedControl<AllocationMonthEndPolicy>
-                accessibilityLabel="Month-end behavior"
-                value={monthEndPolicy}
-                onChange={setMonthEndPolicy}
-                options={[
-                  { value: 'rollover', label: 'Rollover' },
-                  { value: 'sweep_to_buffer', label: 'Sweep to Buffer' },
-                ]}
-              />
-              <Text variant="caption" className="text-[11px] leading-4 text-muted-foreground/80">
-                {monthEndPolicy === 'rollover'
-                  ? 'Posts Allocated − Used as closing entry and carries the balance forward.'
-                  : 'Sweeps the full closing balance (excess or deficit) into Buffer, resetting next month to ₹0.'}
-              </Text>
-            </View>
-          ) : null}
 
           <View className="gap-2">
             <Text variant="caption" className="font-medium">

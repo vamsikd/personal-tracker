@@ -624,7 +624,7 @@ export function InsightsOverviewTab({
 
       {canWrite && onOpenCloseMonth && nextMonthShortLabel ? (
         <Button
-          label={`${isMonthClosed ? 'Re-close' : 'Close'} ${selectedMonth.shortLabel} → Carry to ${nextMonthShortLabel}`}
+          label={`${isMonthClosed ? 'Re-settle' : 'Settle'} ${selectedMonth.shortLabel}`}
           variant="secondary"
           leftIcon={<CalendarCheck2 size={16} color={palette.foreground} />}
           onPress={onOpenCloseMonth}

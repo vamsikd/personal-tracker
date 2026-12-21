@@ -37,7 +37,6 @@ import {
   type Expense,
   type ExpenseCategory,
   getAllocationBucketCategoryIds,
-  getAllocationBucketMonthEndPolicy,
   type MonthlyBalanceSnapshot,
   type MonthWindow,
 } from '../domain';
@@ -161,7 +160,6 @@ export function AllocationBucketDetailView({
   const { bucket } = item;
   const hasLinkedTransactions =
     getAllocationBucketCategoryIds(bucket).length > 0 || bucketIncludesInvestments(bucket);
-  const isSweepPolicy = getAllocationBucketMonthEndPolicy(bucket) === 'sweep_to_buffer';
   const isNegative = item.closingPaise < 0;
 
   const [detailTab, setDetailTab] = useState<BucketDetailTab>('ledger');
@@ -250,7 +248,6 @@ export function AllocationBucketDetailView({
               {item.contributionSource === 'override' ? (
                 <Badge label="Override" variant="primary" />
               ) : null}
-              {isSweepPolicy ? <Badge label="Sweep" variant="warning" /> : null}
             </View>
             <Text variant="caption" numberOfLines={1}>
               {`${formatBucketScopeLabel(bucket, categoryById)} · ${selectedMonth.fullLabel}`}
