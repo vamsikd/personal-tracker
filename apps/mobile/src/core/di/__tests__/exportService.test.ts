@@ -1,5 +1,6 @@
 import {
   type AllocationBucket,
+  type AllocationEntry,
   buildTransaction,
   EXPENSE_SCHEMA_VERSION,
   type MonthlyBalanceSnapshot,
@@ -97,16 +98,36 @@ describe('exportService (BOW-14 JSON & CSV backup)', () => {
 
     await mockRepo.upsertPaymentSource(ownerUid, card);
     await mockRepo.upsertAllocationBucket(ownerUid, bucket);
+    const ledgerEntry: AllocationEntry = {
+      id: 'ae_export_1',
+      bucketId: 'bkt_buffer',
+      monthKey: '2026-12',
+      entryDate: '2026-12-20',
+      entryKind: 'adjustment',
+      amountPaise: 25_000,
+      transferGroupId: null,
+      counterpartyBucketId: null,
+      counterpartyBucketName: null,
+      note: 'Manual top-up',
+      createdByUid: ownerUid,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      schemaVersion: EXPENSE_SCHEMA_VERSION,
+    };
+    await mockRepo.upsertAllocationEntry(ownerUid, ledgerEntry);
     await mockRepo.saveMonthlySnapshot(ownerUid, snapshot);
     await mockRepo.createExpense(ownerUid, expense);
 
     const bundle = await loadExpensesExportBundle(ownerUid);
     expect(bundle.allocationBuckets).toEqual([bucket]);
+    expect(bundle.allocationEntries).toEqual([ledgerEntry]);
     expect(bundle.monthlySnapshots).toEqual([snapshot]);
     expect(bundle.paymentSources[0]?.creditLimitPaise).toBe(25_000_000);
 
     const parsedJson = JSON.parse(formatExpensesBundleAsJson(bundle)) as typeof bundle;
     expect(parsedJson.allocationBuckets).toEqual([bucket]);
+    expect(parsedJson.allocationEntries).toEqual([ledgerEntry]);
     expect(parsedJson.monthlySnapshots).toEqual([snapshot]);
     expect(parsedJson.expenses.map((e) => e.id)).toEqual(['exp-1']);
 

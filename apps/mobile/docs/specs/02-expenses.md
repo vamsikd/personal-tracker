@@ -170,7 +170,7 @@ export interface ExpensesRepository {
   // Virtual Allocations, Stateful Ledger & Monthly Balance Snapshots (BOW-14, BOW-15)
   listAllocationBuckets(spaceOwnerUid: string): Promise<AllocationBucket[]>;
   upsertAllocationBucket(spaceOwnerUid: string, bucket: AllocationBucket): Promise<AllocationBucket>;
-  listAllocationEntries(spaceOwnerUid: string): Promise<AllocationEntry[]>;
+  listAllocationEntries(spaceOwnerUid: string, filter?: AllocationEntryListFilter): Promise<AllocationEntry[]>;
   upsertAllocationEntry(spaceOwnerUid: string, entry: AllocationEntry): Promise<AllocationEntry>;
   removeAllocationEntry(spaceOwnerUid: string, id: string, updatedAt: string): Promise<void>;
   saveAllocationTransferPair(
@@ -180,8 +180,8 @@ export interface ExpensesRepository {
   ): Promise<{ out: AllocationEntry; in: AllocationEntry }>;
   removeAllocationTransferPair(
     spaceOwnerUid: string,
-    transferGroupId: string,
-    entryIds: readonly string[],
+    outId: string,
+    inId: string,
     updatedAt: string,
   ): Promise<void>;
   getMonthlySnapshot(spaceOwnerUid: string, monthKey: string): Promise<MonthlyBalanceSnapshot | null>;
@@ -191,8 +191,7 @@ export interface ExpensesRepository {
     spaceOwnerUid: string,
     currentMonthSnapshot: MonthlyBalanceSnapshot,
     nextMonthSnapshot: MonthlyBalanceSnapshot,
-    closingEntries?: readonly AllocationEntry[],
-    obsoleteEntryIds?: readonly string[],
+    options?: CloseMonthCarryForwardOptions,
   ): Promise<{ current: MonthlyBalanceSnapshot; next: MonthlyBalanceSnapshot }>;
 }
 ```

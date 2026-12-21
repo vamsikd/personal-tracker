@@ -1,5 +1,5 @@
 import { AlertTriangle, CalendarCheck2, Check, ChevronDown, ChevronUp } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { ErrorBanner } from '@/components/feedback';
@@ -17,11 +17,14 @@ import { formatPaise } from '@/core/utils';
 
 import {
   type AccountLedgersReport,
+  type AllocationEntry,
   type AllocationReport,
   bucketIncludesInvestments,
   buildClosedCurrentMonthSnapshot,
+  buildCloseMonthEntries,
   buildNextMonthCarryForwardSnapshot,
   getAllocationBucketCategoryIds,
+  getAllocationBucketMonthEndPolicy,
   type MonthlyBalanceSnapshot,
   type MonthReconciliation,
   type MonthWindow,
@@ -29,6 +32,14 @@ import {
 
 import { BankBadge } from './BankBadge';
 import { CategoryBadge } from './categoryVisuals';
+import { CloseMonthActionsPreviewCard } from './CloseMonthActionsPreviewCard';
+
+export interface CloseMonthConfirmPayload {
+  currentSnapshot: MonthlyBalanceSnapshot;
+  nextSnapshot: MonthlyBalanceSnapshot;
+  upsertEntries: AllocationEntry[];
+  obsoleteEntryIds: string[];
+}
 
 export interface CloseMonthCarryForwardSheetProps {
   visible: boolean;
@@ -39,12 +50,10 @@ export interface CloseMonthCarryForwardSheetProps {
   reconciliation: MonthReconciliation;
   existingCurrentSnapshot: MonthlyBalanceSnapshot | null;
   existingNextSnapshot: MonthlyBalanceSnapshot | null;
+  existingMonthEntries: readonly AllocationEntry[];
   userUid: string;
   isSaving: boolean;
-  onConfirmClose: (
-    currentSnapshot: MonthlyBalanceSnapshot,
-    nextSnapshot: MonthlyBalanceSnapshot,
-  ) => Promise<void>;
+  onConfirmClose: (payload: CloseMonthConfirmPayload) => Promise<void>;
   onClose: () => void;
 }
 
@@ -70,6 +79,7 @@ function CloseMonthCarryForwardForm({
   reconciliation,
   existingCurrentSnapshot,
   existingNextSnapshot,
+  existingMonthEntries,
   userUid,
   isSaving,
   onConfirmClose,
@@ -77,28 +87,77 @@ function CloseMonthCarryForwardForm({
 }: CloseMonthCarryForwardSheetProps) {
   const { palette } = useTheme();
   const netSavingsPaise = allocationReport.currentMonthSavings.netSavingsPaise;
-  const defaultSweepTargetId =
-    netSavingsPaise !== 0 && allocationReport.items.length > 0
-      ? (allocationReport.items.find(
-          (i) =>
-            i.bucket.isActive &&
-            getAllocationBucketCategoryIds(i.bucket).length === 0 &&
-            !bucketIncludesInvestments(i.bucket),
-        )?.bucket.id ?? null)
-      : null;
+  const defaultBufferTargetId =
+    allocationReport.items.find(
+      (i) =>
+        i.bucket.isActive &&
+        getAllocationBucketCategoryIds(i.bucket).length === 0 &&
+        !bucketIncludesInvestments(i.bucket),
+    )?.bucket.id ?? null;
+
+  const hasSweepPolicyBuckets = allocationReport.items.some(
+    (i) => getAllocationBucketMonthEndPolicy(i.bucket) === 'sweep_to_buffer',
+  );
 
   const [sweepTargetBucketId, setSweepTargetBucketId] = useState<string | null>(
-    defaultSweepTargetId,
+    netSavingsPaise !== 0 ? defaultBufferTargetId : null,
+  );
+  const [closingSweepTargetBucketId, setClosingSweepTargetBucketId] = useState<string | null>(
+    hasSweepPolicyBuckets ? defaultBufferTargetId : null,
   );
   const [sweepDropdownOpen, setSweepDropdownOpen] = useState(false);
+  const [closingTargetDropdownOpen, setClosingTargetDropdownOpen] = useState(false);
   const [confirmedOverwrite, setConfirmedOverwrite] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const bucketNameById = useMemo(
+    () => new Map(allocationReport.items.map((i) => [i.bucket.id, i.bucket.name])),
+    [allocationReport.items],
+  );
+
   const selectedSweepBucket = sweepTargetBucketId
-    ? allocationReport.items.find((i) => i.bucket.id === sweepTargetBucketId)?.bucket ?? null
+    ? (allocationReport.items.find((i) => i.bucket.id === sweepTargetBucketId)?.bucket ?? null)
     : null;
-  const carriedTotalPaise =
-    allocationReport.totalClosingPaise + (selectedSweepBucket ? netSavingsPaise : 0);
+  const selectedClosingSweepBucket = closingSweepTargetBucketId
+    ? (allocationReport.items.find((i) => i.bucket.id === closingSweepTargetBucketId)?.bucket ??
+      null)
+    : null;
+
+  const closePreview = useMemo(
+    () =>
+      buildCloseMonthEntries({
+        monthKey: currentMonth.monthKey,
+        monthEndDate: currentMonth.endDate,
+        monthShortLabel: currentMonth.shortLabel,
+        allocationReport,
+        savingsSweepTargetBucketId: selectedSweepBucket ? selectedSweepBucket.id : null,
+        closingSweepTargetBucketId: selectedClosingSweepBucket
+          ? selectedClosingSweepBucket.id
+          : null,
+        existingMonthEntries,
+        actorUid: userUid,
+        nowIso: currentMonth.endDate + 'T23:59:59.000Z',
+      }),
+    [
+      allocationReport,
+      currentMonth.endDate,
+      currentMonth.monthKey,
+      currentMonth.shortLabel,
+      existingMonthEntries,
+      selectedClosingSweepBucket,
+      selectedSweepBucket,
+      userUid,
+    ],
+  );
+
+  const carriedTotalPaise = useMemo(
+    () =>
+      Object.values(closePreview.postCloseAllocationOpeningsPaise).reduce(
+        (sum, val) => sum + val,
+        0,
+      ),
+    [closePreview.postCloseAllocationOpeningsPaise],
+  );
 
   const isReclosing = Boolean(existingCurrentSnapshot?.closedAt);
   const hasNextOpenings = Boolean(
@@ -117,6 +176,19 @@ function CloseMonthCarryForwardForm({
     }
 
     const nowIso = new Date().toISOString();
+    const closePlan = buildCloseMonthEntries({
+      monthKey: currentMonth.monthKey,
+      monthEndDate: currentMonth.endDate,
+      monthShortLabel: currentMonth.shortLabel,
+      allocationReport,
+      savingsSweepTargetBucketId: selectedSweepBucket ? selectedSweepBucket.id : null,
+      closingSweepTargetBucketId: selectedClosingSweepBucket
+        ? selectedClosingSweepBucket.id
+        : null,
+      existingMonthEntries,
+      actorUid: userUid,
+      nowIso,
+    });
     const currentSnapshot = buildClosedCurrentMonthSnapshot({
       monthKey: currentMonth.monthKey,
       existingSnapshot: existingCurrentSnapshot,
@@ -129,12 +201,18 @@ function CloseMonthCarryForwardForm({
       allocationReport,
       existingNextSnapshot,
       savingsSweepTargetBucketId: selectedSweepBucket ? selectedSweepBucket.id : null,
+      postCloseAllocationOpeningsPaise: closePlan.postCloseAllocationOpeningsPaise,
       actorUid: userUid,
       nowIso,
     });
 
     try {
-      await onConfirmClose(currentSnapshot, nextSnapshot);
+      await onConfirmClose({
+        currentSnapshot,
+        nextSnapshot,
+        upsertEntries: closePlan.upsertEntries,
+        obsoleteEntryIds: closePlan.obsoleteEntryIds,
+      });
       onClose();
     } catch (err) {
       setError(
@@ -352,13 +430,77 @@ function CloseMonthCarryForwardForm({
         <Text variant="caption" className="font-semibold uppercase tracking-wide">
           {`Allocations → ${nextMonth.shortLabel} Opening`}
         </Text>
+        {hasSweepPolicyBuckets && allocationReport.items.length > 1 ? (
+          <View className="gap-1.5 pb-1">
+            <Text variant="caption">Sweep-to-Buffer target bucket</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Select closing sweep target bucket"
+              onPress={() => setClosingTargetDropdownOpen((prev) => !prev)}
+              className="min-h-[44px] flex-row items-center justify-between gap-2 rounded-xl border border-input bg-background px-3 py-2 active:opacity-80"
+            >
+              <Text
+                variant="body"
+                numberOfLines={1}
+                className={
+                  selectedClosingSweepBucket
+                    ? 'flex-1 text-[14px] font-medium'
+                    : 'flex-1 text-[14px] text-muted-foreground'
+                }
+              >
+                {selectedClosingSweepBucket ? selectedClosingSweepBucket.name : "Don't sweep"}
+              </Text>
+              {closingTargetDropdownOpen ? (
+                <ChevronUp size={16} color={palette.mutedForeground} />
+              ) : (
+                <ChevronDown size={16} color={palette.mutedForeground} />
+              )}
+            </Pressable>
+            {closingTargetDropdownOpen ? (
+              <View className="overflow-hidden rounded-xl border border-border bg-background">
+                {allocationReport.items.map((item, idx) => (
+                  <React.Fragment key={item.bucket.id}>
+                    {idx > 0 ? <Separator /> : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setClosingSweepTargetBucketId(item.bucket.id);
+                        setClosingTargetDropdownOpen(false);
+                      }}
+                      className="min-h-[42px] flex-row items-center justify-between gap-2 px-3 py-2 active:opacity-75"
+                    >
+                      <View className="flex-1 flex-row items-center gap-2">
+                        <CategoryBadge
+                          icon={item.bucket.icon}
+                          colorToken={item.bucket.colorToken}
+                          size="sm"
+                        />
+                        <Text variant="body" numberOfLines={1} className="flex-1 text-[14px]">
+                          {item.bucket.name}
+                        </Text>
+                      </View>
+                      {closingSweepTargetBucketId === item.bucket.id ? (
+                        <Check size={15} color={palette.primary} />
+                      ) : null}
+                    </Pressable>
+                  </React.Fragment>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
         {allocationReport.items.length === 0 ? (
           <Text variant="caption">No virtual allocation buckets configured.</Text>
         ) : (
           <View className="gap-1.5">
             {allocationReport.items.map((item, idx) => {
               const isSweepTarget = selectedSweepBucket?.id === item.bucket.id;
-              const carriedPaise = item.closingPaise + (isSweepTarget ? netSavingsPaise : 0);
+              const isClosingSwept =
+                getAllocationBucketMonthEndPolicy(item.bucket) === 'sweep_to_buffer' &&
+                selectedClosingSweepBucket !== null &&
+                selectedClosingSweepBucket.id !== item.bucket.id;
+              const carriedPaise =
+                closePreview.postCloseAllocationOpeningsPaise[item.bucket.id] ?? item.closingPaise;
               return (
                 <React.Fragment key={item.bucket.id}>
                   {idx > 0 ? <Separator /> : null}
@@ -373,9 +515,13 @@ function CloseMonthCarryForwardForm({
                         <Text variant="body" numberOfLines={1} className="text-[14px]">
                           {item.bucket.name}
                         </Text>
-                        {isSweepTarget ? (
+                        {isSweepTarget && netSavingsPaise !== 0 ? (
                           <Text variant="caption" tabular className="text-[11px] leading-4">
                             {`Includes ${netSavingsPaise > 0 ? '+' : '−'}${formatPaise(Math.abs(netSavingsPaise), { round: true })} ${currentMonth.shortLabel} savings`}
+                          </Text>
+                        ) : isClosingSwept ? (
+                          <Text variant="caption" className="text-[11px] leading-4">
+                            {`Swept to ${selectedClosingSweepBucket?.name}`}
                           </Text>
                         ) : null}
                       </View>
@@ -407,6 +553,13 @@ function CloseMonthCarryForwardForm({
           </View>
         )}
       </Card>
+
+      <CloseMonthActionsPreviewCard
+        monthShortLabel={currentMonth.shortLabel}
+        entries={closePreview.upsertEntries}
+        obsoleteCount={closePreview.obsoleteEntryIds.length}
+        bucketNameById={bucketNameById}
+      />
 
       {needsOverwriteConfirm ? (
         <View className="flex-row items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2.5">

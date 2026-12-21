@@ -1,6 +1,7 @@
 import { buildCsvDocument, buildJsonBackup } from '@/core/export';
 import type {
   AllocationBucket,
+  AllocationEntry,
   BudgetConfig,
   Expense,
   ExpenseCategory,
@@ -21,6 +22,7 @@ export interface ExpensesExportBundle {
   merchantAliases: MerchantAlias[];
   budgets: BudgetConfig | null;
   allocationBuckets: AllocationBucket[];
+  allocationEntries: AllocationEntry[];
   monthlySnapshots: MonthlyBalanceSnapshot[];
 }
 
@@ -34,6 +36,7 @@ export async function loadExpensesExportBundle(
     merchantAliases,
     budgets,
     allocationBuckets,
+    allocationEntries,
     monthlySnapshots,
   ] = await Promise.all([
     repositories.expenses.listExpenses(spaceOwnerUid),
@@ -42,6 +45,7 @@ export async function loadExpensesExportBundle(
     repositories.expenses.listMerchantAliases(spaceOwnerUid),
     repositories.expenses.getBudgetConfig(spaceOwnerUid),
     repositories.expenses.listAllocationBuckets(spaceOwnerUid),
+    repositories.expenses.listAllocationEntries(spaceOwnerUid),
     repositories.expenses.listMonthlySnapshots(spaceOwnerUid),
   ]);
 
@@ -55,6 +59,7 @@ export async function loadExpensesExportBundle(
     merchantAliases,
     budgets,
     allocationBuckets,
+    allocationEntries,
     monthlySnapshots,
   };
 }
