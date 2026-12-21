@@ -1,10 +1,8 @@
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import {
-  ArrowLeftRight,
   Calendar,
   Minus,
   Plus,
-  SlidersHorizontal,
   Trash2,
 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
@@ -146,7 +144,7 @@ function AllocationTransferForm({
   const defaultSecondId =
     items.find((i) => i.bucket.id !== defaultBufferId)?.bucket.id ?? null;
 
-  const [mode, setMode] = useState<AllocationTransferSheetMode>(() => {
+  const [mode] = useState<AllocationTransferSheetMode>(() => {
     if (initialEditEntry) {
       return isEditingTransfer ? 'transfer' : 'adjustment';
     }
@@ -455,40 +453,6 @@ function AllocationTransferForm({
         }
       >
         {error ? <ErrorBanner message={error} /> : null}
-
-        {!isEditing ? (
-          <SegmentedControl<AllocationTransferSheetMode>
-            accessibilityLabel="Allocation entry mode"
-            value={mode}
-            onChange={(nextMode) => {
-              setError(null);
-              setOpenPicker(null);
-              setMode(nextMode);
-            }}
-            options={[
-              {
-                value: 'transfer',
-                label: 'Transfer',
-                renderIcon: (selected) => (
-                  <ArrowLeftRight
-                    size={13}
-                    color={selected ? palette.primary : palette.mutedForeground}
-                  />
-                ),
-              },
-              {
-                value: 'adjustment',
-                label: 'Adjustment',
-                renderIcon: (selected) => (
-                  <SlidersHorizontal
-                    size={13}
-                    color={selected ? palette.primary : palette.mutedForeground}
-                  />
-                ),
-              },
-            ]}
-          />
-        ) : null}
 
         {mode === 'transfer' ? (
           <View className="gap-3">

@@ -36,7 +36,6 @@ import {
   type CurrentMonthSavingsEntry,
   type Expense,
   type ExpenseCategory,
-  getAllocationBucketMonthEndPolicy,
   type MonthlyBalanceSnapshot,
   type MonthReconciliation,
   type MonthWindow,
@@ -470,14 +469,14 @@ export function AllocationsTab({
         {allocationReport.hasStaleClose ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Re-close month to sync closing entries"
+            accessibilityLabel="Re-settle month to sync closing entries"
             disabled={!canWrite || !onOpenCloseMonth}
             onPress={() => onOpenCloseMonth?.()}
             className="flex-row items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 active:opacity-80"
           >
             <AlertTriangle size={15} color={palette.warning} />
             <Text variant="caption" className="flex-1 text-foreground">
-              {`${selectedMonth.shortLabel} activity changed after close. ${canWrite ? 'Tap to re-close & sync entries.' : 'Re-close to sync closing entries.'}`}
+              {`${selectedMonth.shortLabel} activity changed after settlement. ${canWrite ? 'Tap to re-settle & sync entries.' : 'Re-settle to sync closing entries.'}`}
             </Text>
             {canWrite && onOpenCloseMonth ? (
               <ChevronRight size={15} color={palette.warning} />
@@ -565,9 +564,6 @@ export function AllocationsTab({
                     ]
                   : []),
               ];
-              const isSweepPolicy =
-                getAllocationBucketMonthEndPolicy(item.bucket) === 'sweep_to_buffer';
-
               return (
                 <React.Fragment key={item.bucket.id}>
                   {idx > 0 ? <Separator /> : null}
@@ -588,7 +584,6 @@ export function AllocationsTab({
                           {item.bucket.name}
                         </Text>
                         {!item.bucket.isActive ? <Badge label="Inactive" variant="default" /> : null}
-                        {isSweepPolicy ? <Badge label="Sweep" variant="warning" /> : null}
                         {item.contributionSource === 'override' ? (
                           <Badge label="Override" variant="primary" />
                         ) : null}
@@ -692,7 +687,7 @@ export function AllocationsTab({
 
       {canWrite && onOpenCloseMonth && nextMonthShortLabel ? (
         <Button
-          label={`${isMonthClosed ? 'Re-close' : 'Close'} ${selectedMonth.shortLabel} → Carry to ${nextMonthShortLabel}`}
+          label={`${isMonthClosed ? 'Re-settle' : 'Settle'} ${selectedMonth.shortLabel}`}
           variant="secondary"
           leftIcon={<CalendarCheck2 size={16} color={palette.foreground} />}
           onPress={onOpenCloseMonth}
