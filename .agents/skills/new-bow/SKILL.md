@@ -33,7 +33,7 @@ Follow this procedure whenever sequencing a new Feature (`BOW-NN`), starting a n
    - Create initial `type:story` Sub-issues under the Feature as needed.
 4. **Update `docs/book-of-work.md`:**
    - Preserve the `<!-- AI MAINTENANCE CONTRACT (DO NOT REMOVE): ... -->` comment block verbatim.
-   - Add or update the row in **Active & Planned Workboard** using only allowed Status (`In Progress | Blocked | Planned | Backlog | Done`) and Priority (`P0 | P1 | P2`) values, linking the GitHub Feature (`#N`) and Spec (if any), with today's `Last Updated` date (`YYYY-MM-DD`).
+   - Add or update the row in **Active & Planned Workboard** using only allowed Status (`In Progress | Blocked | Planned | Backlog | Done`) and Priority (`P0 | P1 | P2 | P3`) values, linking the GitHub Feature (`#N`) and Spec (if any), with today's `Last Updated` date (`YYYY-MM-DD`).
    - When an item reaches `Done`, move its row from **Active & Planned Workboard** to **Completed Work** and close the GitHub Feature Issue.
 5. **Verify:**
    - Confirm all relative file links and GitHub issue links in `docs/book-of-work.md` resolve cleanly.

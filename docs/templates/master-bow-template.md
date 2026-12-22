@@ -4,7 +4,7 @@
 AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 1. Only ONE item may have Status = "In Progress" at any time unless explicitly overridden by the user.
 2. Allowed Status values ONLY: In Progress | Blocked | Planned | Backlog | Done.
-3. Allowed Priority values ONLY: P0 | P1 | P2.
+3. Allowed Priority values ONLY: P0 | P1 | P2 | P3.
 4. ID format: BOW-NN (zero-padded sequential, e.g., BOW-00, BOW-01). Never reuse IDs.
 5. Keep table column order and Markdown formatting intact.
 6. Order of work & executive status live here; detailed Epics, Features, Stories, Bugs, and checklists live in GitHub Issues (linked via the GitHub column).
@@ -37,4 +37,4 @@ AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 - **Planned:** Spec approved; queued next.
 - **Backlog:** Logged idea; no spec yet.
 - **Done:** Verified end-to-end and moved to Completed Work.
-- **Priorities:** `P0` (Critical / MVP), `P1` (Next milestone), `P2` (Future enhancement).
+- **Priorities:** `P0` (Critical / MVP), `P1` (Next milestone), `P2` (Future enhancement), `P3` (Nice-to-have / low-priority backlog).

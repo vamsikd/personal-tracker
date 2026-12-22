@@ -4,7 +4,7 @@
 AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 1. Only ONE item may have Status = "In Progress" at any time unless explicitly overridden by the user.
 2. Allowed Status values ONLY: In Progress | Blocked | Planned | Backlog | Done.
-3. Allowed Priority values ONLY: P0 | P1 | P2.
+3. Allowed Priority values ONLY: P0 | P1 | P2 | P3.
 4. ID format: BOW-NN (zero-padded sequential, e.g., BOW-00, BOW-01). Never reuse IDs.
 5. Keep table column order and Markdown formatting intact.
 6. Order of work & executive status live here; detailed Epics, Features, Stories, Bugs, and checklists live in GitHub Issues (linked via the GitHub column). Historical Markdown trackers (`BOW-00..09`) remain archived in `docs/bow/` and `apps/<app-name>/docs/bow/`.
@@ -30,6 +30,7 @@ AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 | `BOW-03` | `.NET` Web API (Cloud Run) + Neon Postgres Foundation (Phase 2)                                     | `apps/api`    | P1       | Backlog     | —                                                         | [#16](https://github.com/vamsikd/personal-tracker/issues/16) (Epic [#13](https://github.com/vamsikd/personal-tracker/issues/13)) | —                                                                                             | 2026-12-08   |
 | `BOW-04` | Expense Tracker Adapter Swap & Firestore → Neon Migration                                           | Repo-wide     | P1       | Backlog     | —                                                         | [#11](https://github.com/vamsikd/personal-tracker/issues/11) (Epic [#13](https://github.com/vamsikd/personal-tracker/issues/13)) | —                                                                                             | 2026-12-08   |
 | `BOW-05` | Extended Modules (Mutual Funds, Gmail, Calendar & Gemini)                                           | Repo-wide     | P2       | Backlog     | —                                                         | [#12](https://github.com/vamsikd/personal-tracker/issues/12) (Epic [#14](https://github.com/vamsikd/personal-tracker/issues/14)) | —                                                                                             | 2026-12-08   |
+| `BOW-16` | Automated Advance ↔ Receivables Bucket Allocation Transfers                                         | `apps/mobile` | P3       | Backlog     | [02-expenses.md](../apps/mobile/docs/specs/02-expenses.md) | [#127](https://github.com/vamsikd/personal-tracker/issues/127) (Epic [#9](https://github.com/vamsikd/personal-tracker/issues/9)) | —                                                                                             | 2026-12-22   |
 
 ## Completed Work
 
@@ -55,4 +56,4 @@ AI MAINTENANCE CONTRACT (DO NOT REMOVE):
 - **Planned:** Spec approved; queued next.
 - **Backlog:** Logged idea; no spec yet.
 - **Done:** Verified end-to-end and moved to Completed Work.
-- **Priorities:** `P0` (Critical / MVP), `P1` (Next milestone), `P2` (Future enhancement).
+- **Priorities:** `P0` (Critical / MVP), `P1` (Next milestone), `P2` (Future enhancement), `P3` (Nice-to-have / low-priority backlog).
