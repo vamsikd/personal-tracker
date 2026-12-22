@@ -26,6 +26,7 @@ body:
         - P0 (Critical / MVP)
         - P1 (Next milestone)
         - P2 (Future enhancement)
+        - P3 (Nice-to-have / low-priority backlog)
     validations:
       required: true
 

@@ -60,7 +60,7 @@ Translate the locked-in Feature into a dependency-ordered blueprint before creat
 
 1. **Feature Metadata:**
    - **Parent Module Epic:** Existing `#E` from `docs/book-of-work.md` (or propose creating a new `type:epic` if starting a new module).
-   - **Feature ID & Title:** Next sequential `BOW-NN: <Title>`, Priority (`P0` | `P1` | `P2`), and Scope (`apps/mobile`, `apps/api`, `Repo-wide`).
+   - **Feature ID & Title:** Next sequential `BOW-NN: <Title>`, Priority (`P0` | `P1` | `P2` | `P3`), and Scope (`apps/mobile`, `apps/api`, `Repo-wide`).
    - **Durable Docs Impact:** Whether a Feature Spec (`apps/<app>/docs/specs/...` per [spec-template.md](../../../docs/templates/spec-template.md) / [new-module](../new-module/SKILL.md)) or ADR (`docs/adr/...` per [new-adr](../new-adr/SKILL.md)) should be created or updated.
    - **Native Footprint:** Explicitly declare `Native Footprint: None`, **or** extract **all** cross-feature native changes upfront into **Story #1 (`[Story] Native foundation: ...`)** so the Dev Client rebuild gate happens once before JS stories start.
 2. **Dependency-Ordered Technical Story Sub-issues (`type:story`):**
