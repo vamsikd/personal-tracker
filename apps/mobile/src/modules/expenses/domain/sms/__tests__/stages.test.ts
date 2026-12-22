@@ -13,6 +13,7 @@ import { parseSmsDateIso } from '../date';
 import { parseSmsDirection } from '../direction';
 import { isTransactionalSms, normalizeSmsForHash } from '../filter';
 import {
+  isUnassignedPaymentSource,
   matchPaymentSourceFromSms,
   parseSmsAccountSuffix,
   parseSmsMatchPatternsInput,
@@ -586,5 +587,22 @@ describe('SMS Transfer Detection: Tier 1 single-SMS & Tier 2 batch pairing', () 
     expect(paired[0]?.categoryId).toBe('cat_transfer');
     expect(paired[0]?.transferDirection).toBe('in');
     expect(paired[0]?.transferDirectionLabel).toBe('ICICI Savings → HDFC Regalia');
+  });
+});
+
+describe('isUnassignedPaymentSource', () => {
+  it('flags null, undefined, empty string, src_other, and sourceType other', () => {
+    expect(isUnassignedPaymentSource(null)).toBe(true);
+    expect(isUnassignedPaymentSource(undefined)).toBe(true);
+    expect(isUnassignedPaymentSource('')).toBe(true);
+    expect(isUnassignedPaymentSource('src_other')).toBe(true);
+    expect(isUnassignedPaymentSource('custom_1', 'other')).toBe(true);
+  });
+
+  it('accepts Cash and configured credit card or bank account sources', () => {
+    expect(isUnassignedPaymentSource('src_cash', 'cash')).toBe(false);
+    expect(isUnassignedPaymentSource('hdfc_cc', 'credit_card')).toBe(false);
+    expect(isUnassignedPaymentSource('icici_bank', 'bank_account')).toBe(false);
+    expect(isUnassignedPaymentSource('hdfc_cc')).toBe(false);
   });
 });

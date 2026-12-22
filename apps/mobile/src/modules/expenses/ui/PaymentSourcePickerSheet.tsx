@@ -4,7 +4,11 @@ import React, { useMemo } from 'react';
 import { BottomSheet, ListRow, Separator } from '@/components/ui';
 import { useTheme } from '@/core/theme';
 
-import { formatPaymentSourceTypeLabel, type PaymentSource } from '../domain';
+import {
+  formatPaymentSourceTypeLabel,
+  isUnassignedPaymentSource,
+  type PaymentSource,
+} from '../domain';
 
 import { BankBadge } from './BankBadge';
 
@@ -13,6 +17,7 @@ export interface PaymentSourcePickerSheetProps {
   sources: readonly PaymentSource[];
   selectedSourceId?: string | null;
   showLastFourInTitle?: boolean;
+  excludeOther?: boolean;
   onSelect: (source: PaymentSource) => void;
   onClose: () => void;
 }
@@ -22,14 +27,21 @@ export function PaymentSourcePickerSheet({
   sources,
   selectedSourceId,
   showLastFourInTitle = true,
+  excludeOther = false,
   onSelect,
   onClose,
 }: PaymentSourcePickerSheetProps) {
   const { palette } = useTheme();
 
   const activeSources = useMemo(
-    () => sources.filter((s) => s.isActive && s.deletedAt === null),
-    [sources],
+    () =>
+      sources.filter(
+        (s) =>
+          s.isActive &&
+          s.deletedAt === null &&
+          (!excludeOther || !isUnassignedPaymentSource(s.id, s.sourceType)),
+      ),
+    [excludeOther, sources],
   );
 
   return (

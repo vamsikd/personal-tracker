@@ -247,3 +247,15 @@ export function matchPaymentSourceFromSms(
     matchedLastFour: accountSuffix && accountSuffix.length === 4 ? accountSuffix : null,
   };
 }
+
+/**
+ * Returns true when a transaction/draft has no valid configured payment source
+ * (null/empty, built-in `src_other`, or `sourceType === 'other'`).
+ * Used to block SMS draft approval until the user picks a real card, bank account, or Cash.
+ */
+export function isUnassignedPaymentSource(
+  paymentSourceId: string | null | undefined,
+  sourceType?: PaymentSourceType | null,
+): boolean {
+  return !paymentSourceId || paymentSourceId === 'src_other' || sourceType === 'other';
+}

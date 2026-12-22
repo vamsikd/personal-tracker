@@ -54,6 +54,7 @@ import {
   formatLocalDateIso,
   groupExpensesByDate,
   isReceivableParentTransaction,
+  isUnassignedPaymentSource,
   matchesTransactionSearch,
   type MonthRange,
   parseSmsCashFlowDirection,
@@ -310,6 +311,11 @@ export function ExpenseTransactionsScreen() {
 
   const handleApproveDraft = async (draft: SmsDraft) => {
     if (!canWrite) {
+      return;
+    }
+    if (isUnassignedPaymentSource(draft.paymentSourceId, draft.sourceType)) {
+      setReviewError('Select a valid payment source before approving this draft.');
+      setSourcePickerDraft(draft);
       return;
     }
     setReviewError(null);
@@ -860,6 +866,7 @@ export function ExpenseTransactionsScreen() {
                             categoryName: cat?.name ?? draft.categoryName ?? null,
                             paymentSourceId: draft.paymentSourceId,
                             paymentSourceName: draft.paymentSourceName,
+                            sourceType: draft.sourceType,
                             cardLastFour: draft.cardLastFour,
                             investmentDirection: draft.investmentDirection ?? null,
                             transferDirection: draft.transferDirection ?? null,
@@ -1071,6 +1078,7 @@ export function ExpenseTransactionsScreen() {
         visible={sourcePickerDraft !== null}
         sources={paymentSources}
         selectedSourceId={sourcePickerDraft?.paymentSourceId}
+        excludeOther
         onClose={() => setSourcePickerDraft(null)}
         onSelect={(src) => {
           if (sourcePickerDraft) {

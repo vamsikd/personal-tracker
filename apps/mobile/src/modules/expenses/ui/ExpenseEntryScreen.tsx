@@ -88,6 +88,7 @@ import {
   type InvestmentDirection,
   isOneTimeCategory,
   isReceivableParentTransaction,
+  isUnassignedPaymentSource,
   normalizeAliasKey,
   type ParsedSmsTransaction,
   parseFinancialSms,
@@ -517,6 +518,10 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     paymentSources.find((s) => s.id === paymentSourceId) ??
     paymentSources.find((s) => s.id === 'src_other') ??
     paymentSources[0];
+  const hasUnassignedSource = isUnassignedPaymentSource(
+    selectedSource?.id,
+    selectedSource?.sourceType,
+  );
 
   const allTransactions = useMemo(() => allExpensesQuery.data ?? [], [allExpensesQuery.data]);
   const recentCounterparties = useMemo(
@@ -722,6 +727,11 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
         : selectedCategory;
     if (!resolvedCategory) {
       setFormError('Select a category.');
+      return;
+    }
+    if (isReviewingDraft && hasUnassignedSource) {
+      setFormError('Select a valid payment source (Other is not allowed when approving).');
+      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
 
@@ -962,6 +972,12 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
       return;
     }
     setFormError(null);
+    if (isUnassignedPaymentSource(parsedPaste.paymentSourceId, parsedPaste.sourceType)) {
+      setFormError('Select a valid payment source before approving.');
+      setPickerTarget('paste');
+      setShowSourcePicker(true);
+      return;
+    }
 
     try {
       const hash =
@@ -1907,7 +1923,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
 
                   <View className="gap-1">
                     <Text variant="caption" className="font-medium">
-                      Payment Source (optional)
+                      {isReviewingDraft ? 'Payment Source *' : 'Payment Source (optional)'}
                     </Text>
                     <Pressable
                       accessibilityRole="button"
@@ -1917,7 +1933,11 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         setPickerTarget('manual');
                         setShowSourcePicker(true);
                       }}
-                      className="min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80"
+                      className={
+                        isReviewingDraft && hasUnassignedSource
+                          ? 'min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-warning/60 bg-warning/10 px-3 py-1.5 active:opacity-80'
+                          : 'min-h-[44px] flex-row items-center gap-2.5 rounded-xl border border-input bg-muted px-3 py-1.5 active:opacity-80'
+                      }
                     >
                       <BankBadge
                         name={selectedSource?.friendlyName ?? 'Other'}
@@ -1925,13 +1945,35 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         sourceType={selectedSource?.sourceType}
                         size="sm"
                       />
-                      <Text variant="body" numberOfLines={1} className="flex-1 font-medium">
-                        {selectedSource?.friendlyName ?? 'Other'}
+                      <Text
+                        variant="body"
+                        numberOfLines={1}
+                        className={
+                          isReviewingDraft && hasUnassignedSource
+                            ? 'flex-1 font-medium text-warning'
+                            : 'flex-1 font-medium'
+                        }
+                      >
+                        {isReviewingDraft && hasUnassignedSource
+                          ? 'Select a payment source'
+                          : (selectedSource?.friendlyName ?? 'Other')}
                       </Text>
                       {!readOnly ? (
-                        <ChevronRight size={17} color={palette.mutedForeground} />
+                        <ChevronRight
+                          size={17}
+                          color={
+                            isReviewingDraft && hasUnassignedSource
+                              ? palette.warning
+                              : palette.mutedForeground
+                          }
+                        />
                       ) : null}
                     </Pressable>
+                    {isReviewingDraft && hasUnassignedSource ? (
+                      <Text variant="caption" className="text-warning">
+                        Required before approving — choose a configured card, bank account, or Cash.
+                      </Text>
+                    ) : null}
                   </View>
 
                   <View className="gap-1">
@@ -2276,6 +2318,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                         categoryName: parsedPaste.suggestedCategoryName,
                         paymentSourceId: parsedPaste.paymentSourceId,
                         paymentSourceName: parsedPaste.paymentSourceName,
+                        sourceType: parsedPaste.sourceType,
                         cardLastFour: parsedPaste.cardLastFour,
                         investmentDirection: parsedPaste.investmentDirection ?? null,
                         transferDirection: parsedPaste.transferDirection ?? null,
@@ -2451,6 +2494,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           pickerTarget === 'paste' && parsedPaste ? parsedPaste.paymentSourceId : paymentSourceId
         }
         showLastFourInTitle={false}
+        excludeOther={isReviewingDraft || pickerTarget === 'paste'}
         onClose={() => setShowSourcePicker(false)}
         onSelect={(src) => {
           if (pickerTarget === 'paste') {
@@ -2469,6 +2513,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
             setPaymentSourceId(src.id);
             setCardLastFour(src.lastFourDigits);
           }
+          setFormError(null);
           setShowSourcePicker(false);
         }}
       />
