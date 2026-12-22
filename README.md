@@ -21,7 +21,7 @@ A private, production-grade personal productivity suite built on a zero-cost sta
 
 ## Quickstart
 
-1. Install Node.js LTS, `pnpm`, `gh`, `gitleaks`, `eas-cli`, `firebase-tools` (emulator), a JDK (for the Firestore emulator), and Android Platform-Tools (`adb`).
+1. Follow [docs/runbooks/dev-machine-setup.md](docs/runbooks/dev-machine-setup.md) (or run `.\scripts\bootstrap-windows.ps1` on Windows, then `.\scripts\bootstrap-windows.ps1 -Check`).
 2. Copy `apps/mobile/.env.example` to `apps/mobile/.env` and fill in local credentials; place `google-services.json` in `apps/mobile/` (both git-ignored).
 3. Run `pnpm install` at the repository root, then `pnpm verify`.
 4. See [docs/runbooks/apk-build-sideload.md](docs/runbooks/apk-build-sideload.md) to generate and install the APK.
