@@ -169,6 +169,7 @@ export function CategoriesBreakdownTab({
         }
         transactions={selectedRegularTransactions}
         categoryById={categoryById}
+        showCategory={false}
         emptyTransactionsMessage={`No ${selectedRegularItem.categoryName} spend in ${periodLabel}.`}
         onSelectTransaction={onSelectTransaction}
       />
@@ -309,6 +310,7 @@ export function CategoriesBreakdownTab({
         }
         transactions={selectedInvestmentTransactions}
         categoryById={categoryById}
+        showCategory={!categoryDrilldown.categoryId}
         emptyTransactionsMessage={`No investments recorded in ${periodLabel}.`}
         onSelectTransaction={onSelectTransaction}
       />
@@ -381,6 +383,7 @@ export function CategoriesBreakdownTab({
         }
         transactions={selectedOneTimeTransactions}
         categoryById={categoryById}
+        showCategory={false}
         emptyTransactionsMessage={`No One-Time spend recorded in ${periodLabel}.`}
         onSelectTransaction={onSelectTransaction}
       />

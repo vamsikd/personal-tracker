@@ -213,6 +213,43 @@ export function computeAccountStatement(input: ComputeAccountStatementInput): Ac
   return buildAccountStatementFromMatches(source, matched, openingBalancePaise);
 }
 
+export interface DateGroupedAccountStatementEntries {
+  date: string;
+  closingBalancePaise: number;
+  entries: AccountStatementEntry[];
+}
+
+export function groupAccountStatementEntriesByDateDesc(
+  entries: readonly AccountStatementEntry[],
+): DateGroupedAccountStatementEntries[] {
+  if (entries.length === 0) {
+    return [];
+  }
+
+  const sortedDesc = [...entries].sort((a, b) =>
+    compareTransactionsChronologicallyAsc(b.transaction, a.transaction),
+  );
+
+  const groups: DateGroupedAccountStatementEntries[] = [];
+  for (const entry of sortedDesc) {
+    const date = entry.transaction.transactionDate;
+    const lastGroup = groups[groups.length - 1];
+    if (lastGroup && lastGroup.date === date) {
+      lastGroup.entries.push(entry);
+    } else {
+      groups.push({
+        date,
+        // sortedDesc puts the chronologically latest entry of each day first,
+        // so its runningBalanceAfterPaise is the exact closing balance of that day.
+        closingBalancePaise: entry.runningBalanceAfterPaise,
+        entries: [entry],
+      });
+    }
+  }
+
+  return groups;
+}
+
 export interface OtherSourceLedgerSummary {
   sourceId: 'src_other';
   transactionCount: number;

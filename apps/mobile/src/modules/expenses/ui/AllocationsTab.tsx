@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   ArrowLeftRight,
-  CalendarCheck2,
   ChevronLeft,
   ChevronRight,
   PiggyBank,
@@ -24,7 +23,7 @@ import {
   Text,
 } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { formatDisplayDate, formatPaise } from '@/core/utils';
+import { formatDisplayDate, formatDisplayTime, formatPaise } from '@/core/utils';
 
 import {
   type AllocationBucket,
@@ -36,8 +35,11 @@ import {
   type CurrentMonthSavingsEntry,
   type Expense,
   type ExpenseCategory,
+  formatLocalDateIso,
+  getExpenseTimestamp,
   getFullMonthLabel,
   getFullMonthName,
+  getTransactionInvestmentDirection,
   type MonthlyBalanceSnapshot,
   type MonthReconciliation,
   type MonthWindow,
@@ -67,8 +69,6 @@ export interface AllocationsTabProps {
   onOpenManageBuckets: (initialMode: 'list' | 'create') => void;
   onCreateStarterBuckets: () => void;
   isMonthClosed?: boolean;
-  nextMonthShortLabel?: string;
-  onOpenCloseMonth?: () => void;
 }
 
 function getReconciliationBadge(reconciliation: MonthReconciliation): {
@@ -85,6 +85,21 @@ function getReconciliationBadge(reconciliation: MonthReconciliation): {
   }
 }
 
+function formatSectionDateHeader(dateIso: string): string {
+  const todayIso = formatLocalDateIso(new Date());
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayIso = formatLocalDateIso(yesterday);
+
+  if (dateIso === todayIso) {
+    return `Today, ${formatDisplayDate(dateIso)}`;
+  }
+  if (dateIso === yesterdayIso) {
+    return `Yesterday, ${formatDisplayDate(dateIso)}`;
+  }
+  return formatDisplayDate(dateIso);
+}
+
 function SavingsEntryRow({
   entry,
   category,
@@ -96,15 +111,30 @@ function SavingsEntryRow({
 }) {
   const tx = entry.transaction;
   const title = tx.merchant?.trim() || tx.notes?.trim() || tx.categoryName;
-  const dateLabel = formatDisplayDate(tx.transactionDate);
+  const categoryLabel = category?.name ?? tx.categoryName;
   const sourceLabel = tx.paymentSourceName || 'Other';
   const isInflow = entry.signedDeltaPaise > 0;
   const isOutflow = entry.signedDeltaPaise < 0;
   const isSharedSplit =
     entry.personalSharePaise !== null && entry.personalSharePaise !== tx.amountPaise;
   const subtitle = isSharedSplit
-    ? `${dateLabel} · Personal ${formatPaise(entry.personalSharePaise ?? 0, { round: true })} of ${formatPaise(tx.amountPaise, { round: true })}`
-    : `${dateLabel} · ${sourceLabel}`;
+    ? `${categoryLabel} · Personal ${formatPaise(entry.personalSharePaise ?? 0, { round: true })} of ${formatPaise(tx.amountPaise, { round: true })}`
+    : `${categoryLabel} · ${sourceLabel}`;
+  const expenseTimestamp = getExpenseTimestamp(tx);
+  const timeLabel = formatDisplayTime(expenseTimestamp);
+  const invDir = getTransactionInvestmentDirection(tx);
+  const isInvestment = tx.type === 'investment';
+  const isInvestmentIn = isInvestment && invDir === 'in';
+  const typeTag =
+    tx.type === 'refund'
+      ? 'Refund'
+      : isInvestment
+        ? isInvestmentIn
+          ? 'Redeem'
+          : 'Invest'
+        : null;
+  const secondaryRightLabel =
+    typeTag && timeLabel ? `${typeTag} · ${timeLabel}` : (timeLabel ?? typeTag);
 
   return (
     <Pressable
@@ -122,15 +152,22 @@ function SavingsEntryRow({
         <Text variant="body" numberOfLines={1} className="font-medium uppercase">
           {title}
         </Text>
-        <Text variant="caption" numberOfLines={1} tabular>
+        <Text variant="caption" numberOfLines={1} tabular={isSharedSplit}>
           {subtitle}
         </Text>
       </View>
-      <AmountText
-        paise={Math.abs(entry.signedDeltaPaise)}
-        sign={isInflow ? 'plus' : isOutflow ? 'minus' : 'none'}
-        tone={isInflow ? 'income' : isOutflow ? 'expense' : 'muted'}
-      />
+      <View className="items-end gap-0.5">
+        <AmountText
+          paise={Math.abs(entry.signedDeltaPaise)}
+          sign={isInflow ? 'plus' : isOutflow ? 'minus' : 'none'}
+          tone={isInflow ? 'income' : isOutflow ? 'expense' : 'muted'}
+        />
+        {secondaryRightLabel ? (
+          <Text variant="caption" tabular>
+            {secondaryRightLabel}
+          </Text>
+        ) : null}
+      </View>
     </Pressable>
   );
 }
@@ -156,8 +193,6 @@ export function AllocationsTab({
   onOpenManageBuckets,
   onCreateStarterBuckets,
   isMonthClosed = false,
-  nextMonthShortLabel,
-  onOpenCloseMonth,
 }: AllocationsTabProps) {
   const { palette } = useTheme();
   const selectedMonthName = getFullMonthName(selectedMonth.month);
@@ -182,6 +217,25 @@ export function AllocationsTab({
     () => (isViewingSavings ? computeCurrentMonthSavingsEntries(monthExpenses) : []),
     [isViewingSavings, monthExpenses],
   );
+
+  const groupedSavingsByDate = useMemo(() => {
+    const map = new Map<string, CurrentMonthSavingsEntry[]>();
+    for (const entry of savingsEntries) {
+      const existing = map.get(entry.transaction.transactionDate);
+      if (existing) {
+        existing.push(entry);
+      } else {
+        map.set(entry.transaction.transactionDate, [entry]);
+      }
+    }
+    return [...map.entries()]
+      .sort(([dateA], [dateB]) => dateB.localeCompare(dateA))
+      .map(([date, entries]) => ({
+        date,
+        netDeltaPaise: entries.reduce((sum, e) => sum + e.signedDeltaPaise, 0),
+        entries: [...entries].reverse(),
+      }));
+  }, [savingsEntries]);
 
   const hasSavingsActivity =
     cms.netSavingsPaise !== 0 ||
@@ -319,33 +373,49 @@ export function AllocationsTab({
           </Text>
         </Card>
 
-        <SectionCard
-          title="Income & One-Time Entries"
-          icon={<Receipt size={16} color={palette.primary} />}
-          count={savingsEntries.length}
-          compact
-        >
-          {savingsEntries.length === 0 ? (
-            <View className="py-3">
-              <Text variant="caption">
-                {`No income or One-Time entries recorded in ${selectedMonthFullLabel}.`}
-              </Text>
-            </View>
-          ) : (
-            <View className="pt-1">
-              {savingsEntries.map((entry, idx) => (
-                <React.Fragment key={entry.transaction.id}>
-                  {idx > 0 ? <Separator /> : null}
-                  <SavingsEntryRow
-                    entry={entry}
-                    category={categoryById.get(entry.transaction.categoryId)}
-                    onPress={() => onSelectTransaction(entry.transaction.id)}
-                  />
-                </React.Fragment>
-              ))}
-            </View>
-          )}
-        </SectionCard>
+        {groupedSavingsByDate.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon={<Receipt size={20} color={palette.primary} />}
+              title={`No entries in ${selectedMonthName}`}
+              description={`No income or One-Time entries recorded in ${selectedMonthFullLabel}.`}
+            />
+          </Card>
+        ) : (
+          <View className="gap-3">
+            {groupedSavingsByDate.map((group) => (
+              <View key={group.date} className="gap-1.5">
+                <View className="flex-row items-center justify-between px-1">
+                  <Text variant="caption" className="font-semibold text-muted-foreground">
+                    {formatSectionDateHeader(group.date)}
+                  </Text>
+                  {group.netDeltaPaise !== 0 ? (
+                    <AmountText
+                      paise={group.netDeltaPaise}
+                      round
+                      size="sm"
+                      sign={group.netDeltaPaise > 0 ? 'plus' : 'auto'}
+                      tone={group.netDeltaPaise > 0 ? 'income' : 'muted'}
+                    />
+                  ) : null}
+                </View>
+
+                <Card className="px-3 py-1">
+                  {group.entries.map((entry, idx) => (
+                    <React.Fragment key={entry.transaction.id}>
+                      {idx > 0 ? <Separator /> : null}
+                      <SavingsEntryRow
+                        entry={entry}
+                        category={categoryById.get(entry.transaction.categoryId)}
+                        onPress={() => onSelectTransaction(entry.transaction.id)}
+                      />
+                    </React.Fragment>
+                  ))}
+                </Card>
+              </View>
+            ))}
+          </View>
+        )}
       </View>
     );
   }
@@ -471,21 +541,12 @@ export function AllocationsTab({
         ) : null}
 
         {allocationReport.hasStaleClose ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Re-settle month to sync closing entries"
-            disabled={!canWrite || !onOpenCloseMonth}
-            onPress={() => onOpenCloseMonth?.()}
-            className="flex-row items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 active:opacity-80"
-          >
+          <View className="flex-row items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2">
             <AlertTriangle size={15} color={palette.warning} />
             <Text variant="caption" className="flex-1 text-foreground">
-              {`${selectedMonthName} activity changed after settlement. ${canWrite ? 'Tap to re-settle & sync entries.' : 'Re-settle to sync closing entries.'}`}
+              {`${selectedMonthName} activity changed after settlement. Re-settle from Overview to sync closing entries.`}
             </Text>
-            {canWrite && onOpenCloseMonth ? (
-              <ChevronRight size={15} color={palette.warning} />
-            ) : null}
-          </Pressable>
+          </View>
         ) : null}
       </Card>
 
@@ -688,15 +749,6 @@ export function AllocationsTab({
           </View>
         )}
       </SectionCard>
-
-      {canWrite && onOpenCloseMonth && nextMonthShortLabel ? (
-        <Button
-          label={`${isMonthClosed ? 'Re-settle' : 'Settle'} ${selectedMonthName}`}
-          variant="secondary"
-          leftIcon={<CalendarCheck2 size={16} color={palette.foreground} />}
-          onPress={onOpenCloseMonth}
-        />
-      ) : null}
     </View>
   );
 }

@@ -1,14 +1,35 @@
 import { ChevronLeft, ChevronRight, Receipt } from 'lucide-react-native';
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, View } from 'react-native';
 
-import { AmountText, Card, SectionCard, Separator, Text } from '@/components/ui';
+import { EmptyState } from '@/components/feedback';
+import { AmountText, Card, Separator, Text } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { formatPaise } from '@/core/utils';
+import { formatDisplayDate, formatPaise } from '@/core/utils';
 
-import type { Expense, ExpenseCategory } from '../domain';
+import {
+  type Expense,
+  type ExpenseCategory,
+  formatLocalDateIso,
+  groupExpensesByDate,
+} from '../domain';
 
 import { TransactionRow } from './TransactionRow';
+
+function formatSectionDateHeader(dateIso: string): string {
+  const todayIso = formatLocalDateIso(new Date());
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayIso = formatLocalDateIso(yesterday);
+
+  if (dateIso === todayIso) {
+    return `Today, ${formatDisplayDate(dateIso)}`;
+  }
+  if (dateIso === yesterdayIso) {
+    return `Yesterday, ${formatDisplayDate(dateIso)}`;
+  }
+  return formatDisplayDate(dateIso);
+}
 
 export interface BreakdownMetricProps {
   icon: React.ReactNode;
@@ -270,13 +291,14 @@ export interface BreakdownDrilldownViewProps {
   middleContent?: React.ReactNode;
   transactions: readonly Expense[];
   categoryById: ReadonlyMap<string, ExpenseCategory>;
+  showCategory?: boolean;
   onSelectTransaction: (expenseId: string) => void;
   emptyTransactionsMessage?: string;
 }
 
 /**
- * Shared drill-down view used by Insights Categories and Trends → By Payment Source:
- * Back button + single summary card + optional breakdown card + `Transactions` SectionCard.
+ * Shared drill-down view used by Categories breakdown:
+ * Back button + single summary card + optional breakdown card + date-grouped transaction cards.
  */
 export function BreakdownDrilldownView({
   backLabel,
@@ -285,10 +307,12 @@ export function BreakdownDrilldownView({
   middleContent,
   transactions,
   categoryById,
+  showCategory = true,
   onSelectTransaction,
   emptyTransactionsMessage = 'No transactions recorded in this month.',
 }: BreakdownDrilldownViewProps) {
   const { palette } = useTheme();
+  const groupedByDate = useMemo(() => groupExpensesByDate(transactions), [transactions]);
 
   return (
     <View className="gap-2.5">
@@ -309,30 +333,50 @@ export function BreakdownDrilldownView({
 
         {middleContent}
 
-        <SectionCard
-          title="Transactions"
-          icon={<Receipt size={16} color={palette.primary} />}
-          count={transactions.length}
-          compact
-        >
-          {transactions.length === 0 ? (
-            <Text variant="caption">{emptyTransactionsMessage}</Text>
-          ) : (
-            <View>
-              {transactions.map((item, idx) => (
-                <React.Fragment key={item.id}>
-                  {idx > 0 ? <Separator /> : null}
-                  <TransactionRow
-                    expense={item}
-                    category={categoryById.get(item.categoryId)}
-                    showDate
-                    onPress={() => onSelectTransaction(item.id)}
-                  />
-                </React.Fragment>
-              ))}
-            </View>
-          )}
-        </SectionCard>
+        {groupedByDate.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon={<Receipt size={20} color={palette.primary} />}
+              title="No transactions"
+              description={emptyTransactionsMessage}
+            />
+          </Card>
+        ) : (
+          <View className="gap-3">
+            {groupedByDate.map((group) => (
+              <View key={group.date} className="gap-1.5">
+                <View className="flex-row items-center justify-between px-1">
+                  <Text variant="caption" className="font-semibold text-muted-foreground">
+                    {formatSectionDateHeader(group.date)}
+                  </Text>
+                  {group.netFlowPaise !== 0 ? (
+                    <AmountText
+                      paise={group.netFlowPaise}
+                      round
+                      size="sm"
+                      sign={group.netFlowPaise > 0 ? 'plus' : 'auto'}
+                      tone={group.netFlowPaise > 0 ? 'income' : 'muted'}
+                    />
+                  ) : null}
+                </View>
+
+                <Card className="px-3 py-1">
+                  {group.items.map((item, idx) => (
+                    <React.Fragment key={item.id}>
+                      {idx > 0 ? <Separator /> : null}
+                      <TransactionRow
+                        expense={item}
+                        category={categoryById.get(item.categoryId)}
+                        showCategory={showCategory}
+                        onPress={() => onSelectTransaction(item.id)}
+                      />
+                    </React.Fragment>
+                  ))}
+                </Card>
+              </View>
+            ))}
+          </View>
+        )}
       </View>
     </View>
   );
