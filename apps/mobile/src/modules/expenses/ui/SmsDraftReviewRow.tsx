@@ -19,6 +19,8 @@ import { formatDisplayDateTime } from '@/core/utils';
 import {
   type ExpenseType,
   type InvestmentDirection,
+  isUnassignedPaymentSource,
+  type PaymentSourceType,
   resolveTransactionAmountSign,
   type TransferDirection,
 } from '../domain';
@@ -34,6 +36,7 @@ export interface SmsReviewItem {
   categoryName?: string | null;
   paymentSourceId: string | null;
   paymentSourceName: string;
+  sourceType?: PaymentSourceType | null;
   cardLastFour: string | null;
   /** Optional cash-flow direction (`'out'` | `'in'`) for investment items. */
   investmentDirection?: InvestmentDirection | null;
@@ -79,6 +82,7 @@ export function SmsDraftReviewRow({
   const isTransfer = item.type === 'transfer';
 
   const sourceLabel = item.paymentSourceName || 'Other';
+  const needsPaymentSource = isUnassignedPaymentSource(item.paymentSourceId, item.sourceType);
 
   const headerTitle = item.merchant?.trim() || item.senderFallback || 'Unknown merchant';
 
@@ -163,16 +167,36 @@ export function SmsDraftReviewRow({
             {onPressSource ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Change payment source (${sourceLabel})`}
+                accessibilityLabel={
+                  needsPaymentSource
+                    ? 'Select payment source (required)'
+                    : `Change payment source (${sourceLabel})`
+                }
                 hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
                 onPress={onPressSource}
-                className="max-w-[48%] flex-row items-center gap-1 rounded-lg border border-border bg-muted px-2 py-0.5 active:opacity-75"
+                className={
+                  needsPaymentSource
+                    ? 'max-w-[48%] flex-row items-center gap-1 rounded-lg border border-warning/50 bg-warning/10 px-2 py-0.5 active:opacity-75'
+                    : 'max-w-[48%] flex-row items-center gap-1 rounded-lg border border-border bg-muted px-2 py-0.5 active:opacity-75'
+                }
               >
-                <CreditCard size={11} color={palette.mutedForeground} />
-                <Text variant="caption" numberOfLines={1} className="shrink text-foreground">
-                  {sourceLabel}
+                <CreditCard
+                  size={11}
+                  color={needsPaymentSource ? palette.warning : palette.mutedForeground}
+                />
+                <Text
+                  variant="caption"
+                  numberOfLines={1}
+                  className={
+                    needsPaymentSource ? 'shrink font-medium text-warning' : 'shrink text-foreground'
+                  }
+                >
+                  {needsPaymentSource ? 'Select Source' : sourceLabel}
                 </Text>
-                <ChevronDown size={12} color={palette.mutedForeground} />
+                <ChevronDown
+                  size={12}
+                  color={needsPaymentSource ? palette.warning : palette.mutedForeground}
+                />
               </Pressable>
             ) : null}
           </View>
@@ -214,7 +238,7 @@ export function SmsDraftReviewRow({
           foregroundColor: palette.successForeground,
           icon: <Check size={16} color={palette.successForeground} strokeWidth={2.5} />,
           loading: approving,
-          exitDirection: 'right',
+          exitDirection: needsPaymentSource ? undefined : 'right',
           onPress: onApprove,
         },
       ]}
