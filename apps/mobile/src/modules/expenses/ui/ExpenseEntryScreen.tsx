@@ -412,6 +412,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const [pendingDraftHash, setPendingDraftHash] = useState<string | null>(
     prefill?.draftHash ?? null,
   );
+  const isReviewingDraft = !isEditing && Boolean(pendingDraftHash);
   const [rememberAlias, setRememberAlias] = useState(false);
 
   const [showDatePicker, setShowDatePicker] = useState(false);
@@ -614,10 +615,8 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   const aliasCandidate = (rawSmsAliasSource ?? trimmedNote).slice(0, 50);
   const aliasMerchantTarget = (trimmedNote || rawSmsAliasSource || '').slice(0, 60);
   const aliasCandidateKey = normalizeAliasKey(aliasCandidate);
-  const existingMatchingAlias = useMemo(
-    () => aliases.find((a) => a.normalizedAlias === aliasCandidateKey) ?? null,
-    [aliasCandidateKey, aliases],
-  );
+  const existingMatchingAlias =
+    aliases.find((a) => a.normalizedAlias === aliasCandidateKey) ?? null;
   const canOfferRememberAlias =
     !readOnly &&
     aliasCandidateKey.length >= 2 &&
@@ -692,7 +691,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
     if (readOnly) {
       return;
     }
-    const shouldAddAnother = Boolean(options?.addAnother && !isEditing);
+    const shouldAddAnother = Boolean(options?.addAnother && !isEditing && !isReviewingDraft);
     setFormError(null);
     setSavedBannerMessage(null);
     if (savedBannerTimerRef.current) {
@@ -1031,6 +1030,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
   };
 
   const isSaving =
+    saveIntent !== null ||
     createMutation.isPending ||
     updateMutation.isPending ||
     removeMutation.isPending ||
@@ -1045,8 +1045,8 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
               ? readOnly
                 ? 'Transaction Details'
                 : 'Edit Transaction'
-              : prefill?.draftHash
-                ? 'Review & Save Expense'
+              : isReviewingDraft
+                ? 'Review Expense'
                 : prefill?.type === 'advance'
                   ? prefill.linkedTransactionId
                     ? 'Record Return'
@@ -1057,21 +1057,6 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
           onBack={() => router.back()}
           backLabel="Back"
           bordered={isEditing || Boolean(prefill) || readOnly}
-          rightSlot={
-            !isEditing && mode === 'manual' && !readOnly ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Save transaction"
-                disabled={isSaving}
-                onPress={() => void handleSaveManual()}
-                className="rounded-xl px-2.5 py-1.5 active:opacity-75"
-              >
-                <Text variant="body" className="font-semibold text-primary">
-                  {isSaving ? 'Saving...' : 'Save'}
-                </Text>
-              </Pressable>
-            ) : undefined
-          }
         />
 
         {!isEditing && !prefill && !readOnly ? (
@@ -2327,7 +2312,7 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                 onPress={() => setConfirmDelete(true)}
                 className="flex-1"
               />
-            ) : (
+            ) : !isReviewingDraft ? (
               <Button
                 label="Save & New"
                 variant="secondary"
@@ -2337,13 +2322,15 @@ function ExpenseEntryForm({ existing, prefill, initialMode }: ExpenseEntryFormPr
                 onPress={() => void handleSaveManual({ addAnother: true })}
                 className="flex-1 px-3"
               />
-            )}
+            ) : null}
             <Button
               label={
-                isSaving && saveIntent !== 'add_new'
-                  ? 'Saving...'
-                  : !isEditing && pendingDraftHash
-                    ? 'Save & Approve'
+                isReviewingDraft
+                  ? isSaving
+                    ? 'Approving...'
+                    : 'Approve'
+                  : isSaving && saveIntent !== 'add_new'
+                    ? 'Saving...'
                     : 'Save'
               }
               disabled={isSaving}
