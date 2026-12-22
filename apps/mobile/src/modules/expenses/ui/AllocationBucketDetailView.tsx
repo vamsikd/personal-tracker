@@ -16,13 +16,12 @@ import {
   Badge,
   Button,
   Card,
-  SectionCard,
   Separator,
   TabBar,
   Text,
 } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { formatDisplayDate, formatPaise } from '@/core/utils';
+import { formatDisplayDate, formatDisplayTime, formatPaise } from '@/core/utils';
 
 import {
   type AllocationBucket,
@@ -38,8 +37,10 @@ import {
   type ExpenseCategory,
   formatLocalDateIso,
   getAllocationBucketCategoryIds,
+  getExpenseTimestamp,
   getFullMonthLabel,
   getFullMonthName,
+  getTransactionInvestmentDirection,
   type MonthlyBalanceSnapshot,
   type MonthWindow,
 } from '../domain';
@@ -72,6 +73,12 @@ interface LedgerDateGroup {
   date: string;
   netDeltaPaise: number;
   rows: BucketLedgerRow[];
+}
+
+interface TransactionDateGroup {
+  date: string;
+  netDeltaPaise: number;
+  entries: AllocationBucketEntry[];
 }
 
 export interface AllocationBucketDetailViewProps {
@@ -120,15 +127,30 @@ function BucketTransactionRow({
 }) {
   const tx = entry.transaction;
   const title = tx.merchant?.trim() || tx.notes?.trim() || tx.categoryName;
-  const dateLabel = formatDisplayDate(tx.transactionDate);
+  const categoryLabel = category?.name ?? tx.categoryName;
   const sourceLabel = tx.paymentSourceName || 'Other';
   const isInflow = entry.signedDeltaPaise > 0;
   const isOutflow = entry.signedDeltaPaise < 0;
   const isSharedSplit =
     entry.personalSharePaise !== null && entry.personalSharePaise !== tx.amountPaise;
   const subtitle = isSharedSplit
-    ? `${dateLabel} · Personal ${formatPaise(entry.personalSharePaise ?? 0, { round: true })} of ${formatPaise(tx.amountPaise, { round: true })}`
-    : `${dateLabel} · ${sourceLabel}`;
+    ? `${categoryLabel} · Personal ${formatPaise(entry.personalSharePaise ?? 0, { round: true })} of ${formatPaise(tx.amountPaise, { round: true })}`
+    : `${categoryLabel} · ${sourceLabel}`;
+  const expenseTimestamp = getExpenseTimestamp(tx);
+  const timeLabel = formatDisplayTime(expenseTimestamp);
+  const invDir = getTransactionInvestmentDirection(tx);
+  const isInvestment = tx.type === 'investment';
+  const isInvestmentIn = isInvestment && invDir === 'in';
+  const typeTag =
+    tx.type === 'refund'
+      ? 'Refund'
+      : isInvestment
+        ? isInvestmentIn
+          ? 'Redeem'
+          : 'Invest'
+        : null;
+  const secondaryRightLabel =
+    typeTag && timeLabel ? `${typeTag} · ${timeLabel}` : (timeLabel ?? typeTag);
 
   return (
     <Pressable
@@ -146,7 +168,7 @@ function BucketTransactionRow({
         <Text variant="body" numberOfLines={1} className="font-medium uppercase">
           {title}
         </Text>
-        <Text variant="caption" numberOfLines={1} tabular>
+        <Text variant="caption" numberOfLines={1} tabular={isSharedSplit}>
           {subtitle}
         </Text>
       </View>
@@ -156,9 +178,11 @@ function BucketTransactionRow({
           sign={isInflow ? 'plus' : isOutflow ? 'minus' : 'none'}
           tone={isInflow ? 'income' : isOutflow ? 'expense' : 'muted'}
         />
-        <Text variant="caption" tabular>
-          {`Bal ${formatPaise(entry.runningBalanceAfterPaise, { round: true })}`}
-        </Text>
+        {secondaryRightLabel ? (
+          <Text variant="caption" tabular>
+            {secondaryRightLabel}
+          </Text>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -258,9 +282,27 @@ export function AllocationBucketDetailView({
     [hasLinkedTransactions, item, monthExpenses],
   );
 
+  const groupedTransactionsByDate = useMemo<TransactionDateGroup[]>(() => {
+    const map = new Map<string, AllocationBucketEntry[]>();
+    for (const entry of transactionEntries) {
+      const existing = map.get(entry.transaction.transactionDate);
+      if (existing) {
+        existing.push(entry);
+      } else {
+        map.set(entry.transaction.transactionDate, [entry]);
+      }
+    }
+    return [...map.entries()]
+      .sort(([dateA], [dateB]) => dateB.localeCompare(dateA))
+      .map(([date, entries]) => {
+        const reversed = [...entries].reverse();
+        const netDeltaPaise = entries.reduce((sum, e) => sum + e.signedDeltaPaise, 0);
+        return { date, netDeltaPaise, entries: reversed };
+      });
+  }, [transactionEntries]);
+
   const netTransfersAndAdjPaise =
     item.transfersNetPaise + item.adjustmentPaise + item.closingSweepNetPaise + item.savingsSweepPaise;
-  const openingPlusAllocatedPaise = item.openingPaise + item.contributionPaise;
 
   const handleRowPress = (row: BucketLedgerRow) => {
     if (row.entry) {
@@ -513,52 +555,48 @@ export function AllocationBucketDetailView({
             </View>
           )}
         </View>
+      ) : groupedTransactionsByDate.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={<Receipt size={20} color={palette.primary} />}
+            title={`No transactions in ${selectedMonthName}`}
+            description={`No expenses, refunds, or investments recorded under ${bucket.name} this month.`}
+          />
+        </Card>
       ) : (
-        <SectionCard
-          title="Transactions"
-          icon={<Receipt size={16} color={palette.primary} />}
-          count={transactionEntries.length}
-          compact
-        >
-          <View className="flex-row items-center justify-between border-b border-border py-2">
-            <View className="flex-1 pr-2">
-              <Text variant="caption" className="font-medium text-foreground">
-                {`Opening + Allocated (${selectedMonthName})`}
-              </Text>
-              <Text variant="caption" tabular>
-                {`${formatPaise(item.openingPaise, { round: true })} + ${formatPaise(item.contributionPaise, { round: true })}`}
-              </Text>
-            </View>
-            <AmountText
-              paise={openingPlusAllocatedPaise}
-              round
-              size="sm"
-              sign="auto"
-              tone={openingPlusAllocatedPaise < 0 ? 'destructive' : 'muted'}
-            />
-          </View>
-
-          {transactionEntries.length === 0 ? (
-            <EmptyState
-              icon={<Receipt size={20} color={palette.primary} />}
-              title={`No transactions in ${selectedMonthName}`}
-              description={`No expenses, refunds, or investments recorded under ${bucket.name} this month.`}
-            />
-          ) : (
-            <View>
-              {transactionEntries.map((entry, idx) => (
-                <React.Fragment key={entry.transaction.id}>
-                  {idx > 0 ? <Separator /> : null}
-                  <BucketTransactionRow
-                    entry={entry}
-                    category={categoryById.get(entry.transaction.categoryId)}
-                    onPress={() => onSelectTransaction(entry.transaction.id)}
+        <View className="gap-3">
+          {groupedTransactionsByDate.map((group) => (
+            <View key={group.date} className="gap-1.5">
+              <View className="flex-row items-center justify-between px-1">
+                <Text variant="caption" className="font-semibold text-muted-foreground">
+                  {formatSectionDateHeader(group.date)}
+                </Text>
+                {group.netDeltaPaise !== 0 ? (
+                  <AmountText
+                    paise={group.netDeltaPaise}
+                    round
+                    size="sm"
+                    sign={group.netDeltaPaise > 0 ? 'plus' : 'auto'}
+                    tone={group.netDeltaPaise > 0 ? 'income' : 'muted'}
                   />
-                </React.Fragment>
-              ))}
+                ) : null}
+              </View>
+
+              <Card className="px-3 py-1">
+                {group.entries.map((entry, idx) => (
+                  <React.Fragment key={entry.transaction.id}>
+                    {idx > 0 ? <Separator /> : null}
+                    <BucketTransactionRow
+                      entry={entry}
+                      category={categoryById.get(entry.transaction.categoryId)}
+                      onPress={() => onSelectTransaction(entry.transaction.id)}
+                    />
+                  </React.Fragment>
+                ))}
+              </Card>
             </View>
-          )}
-        </SectionCard>
+          ))}
+        </View>
       )}
 
       <AllocationLedgerFilterSheet

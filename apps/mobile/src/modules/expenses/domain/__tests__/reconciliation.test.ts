@@ -12,6 +12,7 @@ import {
   computeMonthReconciliation,
   computePendingReceivablesAsOfPaise,
   CURRENT_MONTH_SAVINGS_BUCKET_ID,
+  groupAccountStatementEntriesByDateDesc,
   hasCurrentMonthSavingsActivity,
   isMonthSettlementWindowOpen,
   resolveLedgerTransactionDeltaPaise,
@@ -1896,6 +1897,72 @@ describe('reconciliation & account ledger engine (BOW-14)', () => {
         runningBalanceBeforePaise: 1_500_000,
         runningBalanceAfterPaise: 1_300_000,
       });
+    });
+  });
+
+  describe('groupAccountStatementEntriesByDateDesc', () => {
+    it('returns an empty array when given no entries', () => {
+      expect(groupAccountStatementEntriesByDateDesc([])).toEqual([]);
+    });
+
+    it('groups entries by date DESC, orders same-day entries by timestamp DESC, and keeps exact day closing balances', () => {
+      const source = {
+        id: 'bank_1',
+        friendlyName: 'Example Bank',
+        sourceType: 'bank_account' as const,
+        institutionName: 'Example Bank',
+        lastFourDigits: '1234',
+        creditLimitPaise: null,
+        isBuiltIn: false,
+        isActive: true,
+      };
+
+      const statement = computeAccountStatement({
+        source,
+        openingBalancePaise: 1_000_000,
+        transactions: [
+          makeTx({
+            id: 'tx_day1_early',
+            transactionDate: '2026-12-05',
+            createdAt: '2026-12-05T08:00:00.000Z',
+            updatedAt: '2026-12-05T08:00:00.000Z',
+            type: 'expense',
+            amountPaise: 100_000,
+          }),
+          makeTx({
+            id: 'tx_day2_late',
+            transactionDate: '2026-12-08',
+            createdAt: '2026-12-08T18:30:00.000Z',
+            updatedAt: '2026-12-08T18:30:00.000Z',
+            type: 'expense',
+            amountPaise: 200_000,
+          }),
+          makeTx({
+            id: 'tx_day2_early',
+            transactionDate: '2026-12-08',
+            createdAt: '2026-12-08T09:15:00.000Z',
+            updatedAt: '2026-12-08T09:15:00.000Z',
+            type: 'income',
+            amountPaise: 500_000,
+          }),
+        ],
+      });
+
+      const groups = groupAccountStatementEntriesByDateDesc(statement.entries);
+
+      expect(groups.map((g) => g.date)).toEqual(['2026-12-08', '2026-12-05']);
+
+      const dec8 = groups[0]!;
+      expect(dec8.entries.map((e) => e.transaction.id)).toEqual(['tx_day2_late', 'tx_day2_early']);
+      // 1,000,000 - 100,000 = 900,000 (Dec 5) + 500,000 = 1,400,000 (Dec 8 early) - 200,000 = 1,200,000 (Dec 8 late)
+      expect(dec8.closingBalancePaise).toBe(1_200_000);
+      expect(dec8.closingBalancePaise).toBe(dec8.entries[0]!.runningBalanceAfterPaise);
+      expect(dec8.entries[1]!.runningBalanceAfterPaise).toBe(1_400_000);
+
+      const dec5 = groups[1]!;
+      expect(dec5.entries.map((e) => e.transaction.id)).toEqual(['tx_day1_early']);
+      expect(dec5.closingBalancePaise).toBe(900_000);
+      expect(dec5.closingBalancePaise).toBe(dec5.entries[0]!.runningBalanceAfterPaise);
     });
   });
 });

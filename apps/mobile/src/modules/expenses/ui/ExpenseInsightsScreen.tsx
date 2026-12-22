@@ -732,9 +732,6 @@ export function ExpenseInsightsScreen() {
                   onSelectTransaction={(id) =>
                     router.push({ pathname: '/expenses/entry', params: { id } })
                   }
-                  isMonthClosed={isMonthClosed}
-                  nextMonthShortLabel={nextMonth.shortLabel}
-                  onOpenCloseMonth={() => setCloseSheetOpen(true)}
                 />
               </TabContent>
             ) : activeTab === 'spend' ? (
@@ -809,8 +806,6 @@ export function ExpenseInsightsScreen() {
                   }}
                   onCreateStarterBuckets={() => void handleCreateStarterBuckets()}
                   isMonthClosed={isMonthClosed}
-                  nextMonthShortLabel={nextMonth.shortLabel}
-                  onOpenCloseMonth={() => setCloseSheetOpen(true)}
                 />
               </TabContent>
             )}

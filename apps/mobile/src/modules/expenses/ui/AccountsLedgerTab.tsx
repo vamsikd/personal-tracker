@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  CalendarCheck2,
   ChevronLeft,
   ChevronRight,
   CreditCard,
@@ -24,15 +23,19 @@ import {
   Text,
 } from '@/components/ui';
 import { useTheme } from '@/core/theme';
-import { formatDisplayDate, formatPaise } from '@/core/utils';
+import { formatDisplayDate, formatDisplayTime, formatPaise } from '@/core/utils';
 
 import {
   type AccountLedgersReport,
   type AccountStatement,
   type AccountStatementEntry,
   type ExpenseCategory,
+  formatLocalDateIso,
+  getExpenseTimestamp,
   getFullMonthLabel,
   getFullMonthName,
+  getTransactionInvestmentDirection,
+  groupAccountStatementEntriesByDateDesc,
   type MonthWindow,
 } from '../domain';
 
@@ -49,9 +52,6 @@ export interface AccountsLedgerTabProps {
   onOpenOpeningBalances: (focusSourceId?: string | null) => void;
   onAddMissingTransaction: (sourceId: string) => void;
   onSelectTransaction: (expenseId: string) => void;
-  isMonthClosed?: boolean;
-  nextMonthShortLabel?: string;
-  onOpenCloseMonth?: () => void;
 }
 
 function formatTxnCount(count: number): string {
@@ -121,6 +121,21 @@ function CreditLimitBar({
   );
 }
 
+function formatSectionDateHeader(dateIso: string): string {
+  const todayIso = formatLocalDateIso(new Date());
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayIso = formatLocalDateIso(yesterday);
+
+  if (dateIso === todayIso) {
+    return `Today, ${formatDisplayDate(dateIso)}`;
+  }
+  if (dateIso === yesterdayIso) {
+    return `Yesterday, ${formatDisplayDate(dateIso)}`;
+  }
+  return formatDisplayDate(dateIso);
+}
+
 function StatementEntryRow({
   entry,
   category,
@@ -139,10 +154,24 @@ function StatementEntryRow({
     tx.type === 'advance'
       ? tx.receivable?.counterpartyName || tx.merchant?.trim() || tx.notes?.trim() || 'Advance'
       : tx.merchant?.trim() || tx.notes?.trim() || tx.categoryName;
-  const dateLabel = formatDisplayDate(tx.transactionDate);
   const categoryLabel = category?.name ?? tx.categoryName;
   const isInflow = entry.direction === 'inflow';
   const isOutflow = entry.direction === 'outflow';
+  const expenseTimestamp = getExpenseTimestamp(tx);
+  const timeLabel = formatDisplayTime(expenseTimestamp);
+  const invDir = getTransactionInvestmentDirection(tx);
+  const isInvestment = tx.type === 'investment';
+  const isInvestmentIn = isInvestment && invDir === 'in';
+  const typeTag =
+    tx.type === 'refund'
+      ? 'Refund'
+      : isInvestment
+        ? isInvestmentIn
+          ? 'Redeem'
+          : 'Invest'
+        : null;
+  const secondaryRightLabel =
+    typeTag && timeLabel ? `${typeTag} · ${timeLabel}` : (timeLabel ?? typeTag);
 
   return (
     <Pressable
@@ -157,34 +186,41 @@ function StatementEntryRow({
         size="md"
       />
       <View className="flex-1 gap-0.5">
-        <Text
-          variant="body"
-          numberOfLines={1}
-          className={
-            entry.isMissingTransferDirection
-              ? 'font-medium uppercase text-muted-foreground'
-              : 'font-medium uppercase'
-          }
-        >
-          {title}
-        </Text>
-        <View className="flex-row items-center gap-1.5">
-          <Text variant="caption" numberOfLines={1} tabular className="shrink">
-            {`${dateLabel} · ${categoryLabel}`}
+        <View className="flex-row items-center justify-between gap-2">
+          <Text
+            variant="body"
+            numberOfLines={1}
+            className={
+              entry.isMissingTransferDirection
+                ? 'flex-1 font-medium uppercase text-muted-foreground'
+                : 'flex-1 font-medium uppercase'
+            }
+          >
+            {title}
           </Text>
-          {entry.isMissingTransferDirection ? (
-            <Badge label="Set In/Out" variant="warning" />
+          <AmountText
+            paise={tx.amountPaise}
+            sign={isInflow ? 'plus' : isOutflow ? 'minus' : 'none'}
+            tone={isInflow ? 'income' : isOutflow ? 'expense' : 'muted'}
+          />
+        </View>
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+            <Text variant="caption" numberOfLines={1} className="shrink">
+              {categoryLabel}
+            </Text>
+            {entry.isMissingTransferDirection ? (
+              <Badge label="Set In/Out" variant="warning" />
+            ) : null}
+          </View>
+          {secondaryRightLabel ? (
+            <Text variant="caption" tabular>
+              {secondaryRightLabel}
+            </Text>
           ) : null}
         </View>
-      </View>
-      <View className="items-end gap-0.5">
-        <AmountText
-          paise={tx.amountPaise}
-          sign={isInflow ? 'plus' : isOutflow ? 'minus' : 'none'}
-          tone={isInflow ? 'income' : isOutflow ? 'expense' : 'muted'}
-        />
         {showRunningBalance ? (
-          <Text variant="caption" tabular>
+          <Text variant="caption" tabular className="text-foreground/80">
             {formatRunningBalanceCaption(entry.runningBalanceAfterPaise, isCreditCard)}
           </Text>
         ) : null}
@@ -203,9 +239,6 @@ export function AccountsLedgerTab({
   onOpenOpeningBalances,
   onAddMissingTransaction,
   onSelectTransaction,
-  isMonthClosed = false,
-  nextMonthShortLabel,
-  onOpenCloseMonth,
 }: AccountsLedgerTabProps) {
   const { palette } = useTheme();
   const selectedMonthName = getFullMonthName(selectedMonth.month);
@@ -401,14 +434,82 @@ export function AccountsLedgerTab({
           </View>
         ) : null}
 
-        <SectionCard
-          title="Statement Entries"
-          icon={<Receipt size={16} color={palette.primary} />}
-          count={entries.length}
-          compact
-        >
-          {!isViewingOther && selectedAccountStatement ? (
-            <View className="flex-row items-center justify-between border-b border-border py-2">
+        {entries.length === 0 ? (
+          <EmptyState
+            icon={<Receipt size={24} color={palette.primary} />}
+            title="No transactions"
+            description={`No transactions recorded for this source in ${selectedMonthFullLabel}.`}
+          />
+        ) : (
+          <View className="gap-3">
+            {groupAccountStatementEntriesByDateDesc(entries).map((group) => (
+              <View key={group.date} className="gap-1.5">
+                <View className="flex-row items-center justify-between px-1">
+                  <Text variant="caption" className="font-semibold text-muted-foreground">
+                    {formatSectionDateHeader(group.date)}
+                  </Text>
+                  {!isViewingOther ? (
+                    isCreditCard ? (
+                      group.closingBalancePaise < 0 ? (
+                        <View className="flex-row items-center gap-1">
+                          <Text variant="caption" className="font-medium text-muted-foreground">
+                            Due
+                          </Text>
+                          <AmountText
+                            paise={Math.abs(group.closingBalancePaise)}
+                            size="sm"
+                            sign="none"
+                            tone="destructive"
+                          />
+                        </View>
+                      ) : group.closingBalancePaise > 0 ? (
+                        <View className="flex-row items-center gap-1">
+                          <Text variant="caption" className="font-medium text-muted-foreground">
+                            Cr
+                          </Text>
+                          <AmountText
+                            paise={group.closingBalancePaise}
+                            size="sm"
+                            sign="plus"
+                            tone="income"
+                          />
+                        </View>
+                      ) : (
+                        <AmountText paise={0} size="sm" sign="none" tone="muted" />
+                      )
+                    ) : (
+                      <AmountText
+                        paise={group.closingBalancePaise}
+                        size="sm"
+                        sign="auto"
+                        tone={group.closingBalancePaise < 0 ? 'destructive' : 'muted'}
+                      />
+                    )
+                  ) : null}
+                </View>
+
+                <Card className="px-3 py-1">
+                  {group.entries.map((entry, idx) => (
+                    <React.Fragment key={entry.transaction.id}>
+                      {idx > 0 ? <Separator /> : null}
+                      <StatementEntryRow
+                        entry={entry}
+                        category={categoryById.get(entry.transaction.categoryId)}
+                        isCreditCard={isCreditCard}
+                        showRunningBalance={!isViewingOther}
+                        onPress={() => onSelectTransaction(entry.transaction.id)}
+                      />
+                    </React.Fragment>
+                  ))}
+                </Card>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {!isViewingOther && selectedAccountStatement ? (
+          <Card className="px-3 py-2.5">
+            <View className="flex-row items-center justify-between">
               <Text variant="caption" className="font-medium">
                 {`Opening Balance (${selectedMonthName})`}
               </Text>
@@ -419,29 +520,8 @@ export function AccountsLedgerTab({
                 tone="muted"
               />
             </View>
-          ) : null}
-
-          {entries.length === 0 ? (
-            <Text variant="caption" className="py-3">
-              {`No transactions recorded for this source in ${selectedMonthFullLabel}.`}
-            </Text>
-          ) : (
-            <View>
-              {entries.map((entry, idx) => (
-                <React.Fragment key={entry.transaction.id}>
-                  {idx > 0 ? <Separator /> : null}
-                  <StatementEntryRow
-                    entry={entry}
-                    category={categoryById.get(entry.transaction.categoryId)}
-                    isCreditCard={isCreditCard}
-                    showRunningBalance={!isViewingOther}
-                    onPress={() => onSelectTransaction(entry.transaction.id)}
-                  />
-                </React.Fragment>
-              ))}
-            </View>
-          )}
-        </SectionCard>
+          </Card>
+        ) : null}
       </View>
     );
   }
@@ -667,15 +747,6 @@ export function AccountsLedgerTab({
                 })}
               </View>
             </SectionCard>
-          ) : null}
-
-          {canWrite && onOpenCloseMonth && nextMonthShortLabel ? (
-            <Button
-              label={`${isMonthClosed ? 'Re-settle' : 'Settle'} ${selectedMonthName}`}
-              variant="secondary"
-              leftIcon={<CalendarCheck2 size={16} color={palette.foreground} />}
-              onPress={onOpenCloseMonth}
-            />
           ) : null}
     </View>
   );

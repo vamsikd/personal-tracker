@@ -12,11 +12,13 @@ import {
   Text,
 } from '@/components/ui';
 import { useTheme } from '@/core/theme';
+import { formatDisplayDate } from '@/core/utils';
 
 import {
   compareExpensesByRecency,
   type Expense,
   type ExpenseCategory,
+  formatLocalDateIso,
   type PaymentSource,
   type PaymentSourceBreakdownItem,
 } from '../domain';
@@ -37,6 +39,21 @@ export interface SpendBySourceTabProps {
 
 function formatTxnCount(count: number): string {
   return `${count} ${count === 1 ? 'txn' : 'txns'}`;
+}
+
+function formatSectionDateHeader(dateIso: string): string {
+  const todayIso = formatLocalDateIso(new Date());
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayIso = formatLocalDateIso(yesterday);
+
+  if (dateIso === todayIso) {
+    return `Today, ${formatDisplayDate(dateIso)}`;
+  }
+  if (dateIso === yesterdayIso) {
+    return `Yesterday, ${formatDisplayDate(dateIso)}`;
+  }
+  return formatDisplayDate(dateIso);
 }
 
 export function SpendBySourceTab({
@@ -101,6 +118,24 @@ export function SpendBySourceTab({
     [monthExpenses, selectedSpendSourceId],
   );
 
+  const groupedSpendTransactions = useMemo(() => {
+    const groups: { date: string; totalSpendPaise: number; items: Expense[] }[] = [];
+    for (const tx of selectedSpendTransactions) {
+      const lastGroup = groups[groups.length - 1];
+      if (lastGroup && lastGroup.date === tx.transactionDate) {
+        lastGroup.items.push(tx);
+        lastGroup.totalSpendPaise += tx.amountPaise;
+      } else {
+        groups.push({
+          date: tx.transactionDate,
+          totalSpendPaise: tx.amountPaise,
+          items: [tx],
+        });
+      }
+    }
+    return groups;
+  }, [selectedSpendTransactions]);
+
   // Drill-down: Payment source spend details
   if (selectedSpendSummary) {
     const meta = sourceById.get(selectedSpendSummary.paymentSourceId);
@@ -161,32 +196,46 @@ export function SpendBySourceTab({
           </View>
         </Card>
 
-        <SectionCard
-          title="Transactions"
-          icon={<Receipt size={16} color={palette.primary} />}
-          count={selectedSpendTransactions.length}
-          compact
-        >
-          {selectedSpendTransactions.length === 0 ? (
-            <Text variant="caption" className="py-3">
-              {`No transactions recorded for this source in ${periodLabel}.`}
-            </Text>
-          ) : (
-            <View>
-              {selectedSpendTransactions.map((tx, idx) => (
-                <React.Fragment key={tx.id}>
-                  {idx > 0 ? <Separator /> : null}
-                  <TransactionRow
-                    expense={tx}
-                    category={categoryById.get(tx.categoryId)}
-                    showDate
-                    onPress={() => onSelectTransaction(tx.id)}
+        {groupedSpendTransactions.length === 0 ? (
+          <EmptyState
+            icon={<Receipt size={24} color={palette.primary} />}
+            title="No transactions"
+            description={`No transactions recorded for this source in ${periodLabel}.`}
+          />
+        ) : (
+          <View className="gap-3">
+            {groupedSpendTransactions.map((group) => (
+              <View key={group.date} className="gap-1.5">
+                <View className="flex-row items-center justify-between px-1">
+                  <Text variant="caption" className="font-semibold text-muted-foreground">
+                    {formatSectionDateHeader(group.date)}
+                  </Text>
+                  <AmountText
+                    paise={group.totalSpendPaise}
+                    round
+                    size="sm"
+                    sign="minus"
+                    tone="muted"
                   />
-                </React.Fragment>
-              ))}
-            </View>
-          )}
-        </SectionCard>
+                </View>
+
+                <Card className="px-3 py-1">
+                  {group.items.map((tx, idx) => (
+                    <React.Fragment key={tx.id}>
+                      {idx > 0 ? <Separator /> : null}
+                      <TransactionRow
+                        expense={tx}
+                        category={categoryById.get(tx.categoryId)}
+                        showSource={false}
+                        onPress={() => onSelectTransaction(tx.id)}
+                      />
+                    </React.Fragment>
+                  ))}
+                </Card>
+              </View>
+            ))}
+          </View>
+        )}
       </View>
     );
   }

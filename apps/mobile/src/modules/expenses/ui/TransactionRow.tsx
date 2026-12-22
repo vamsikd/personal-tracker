@@ -20,6 +20,8 @@ export interface TransactionRowProps {
   expense: Expense;
   category?: ExpenseCategory;
   showDate?: boolean;
+  showCategory?: boolean;
+  showSource?: boolean;
   isMutedReceivable?: boolean;
   onPress?: () => void;
 }
@@ -28,6 +30,8 @@ export function TransactionRow({
   expense,
   category,
   showDate = false,
+  showCategory = true,
+  showSource = true,
   isMutedReceivable = false,
   onPress,
 }: TransactionRowProps) {
@@ -45,7 +49,12 @@ export function TransactionRow({
     : expense.merchant?.trim() || expense.notes?.trim() || expense.categoryName;
   const sourceLabel = expense.paymentSourceName || 'Other';
   const categoryLabel = category?.name ?? expense.categoryName;
-  const subtitle = `${categoryLabel} · ${sourceLabel}`;
+  const subtitle =
+    showCategory && showSource
+      ? `${categoryLabel} · ${sourceLabel}`
+      : showCategory
+        ? categoryLabel
+        : sourceLabel;
 
   const invDir = getTransactionInvestmentDirection(expense);
   const isInvestment = expense.type === 'investment';
