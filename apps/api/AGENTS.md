@@ -6,16 +6,19 @@ This file extends the repository root `AGENTS.md`, [02-dotnet-api-guidelines.md]
 
 - **Polyglot isolation:** Strictly excluded from `pnpm-workspace.yaml`. Node/pnpm must never touch `apps/api/`.
 - **Shared platform projects:**
-  - `PersonalTracker.Core` — **pure BCL only** (zero ASP.NET, Firestore, or Firebase SDK references).
-  - `PersonalTracker.Core.Web` — **ASP.NET Core framework only** + `PersonalTracker.Core` (zero Infrastructure SDK references).
-  - `PersonalTracker.Infrastructure` — shared platform adapters (`FirestoreDbFactory`, `FirestoreMembershipStore`, Firebase JWT/JWKS + internal OIDC auth handlers).
+  - `PersonalTracker.Core` — **pure BCL only** (generic primitives `Result`/`Error`/`AuditableEntity` + `IEventBus`/`IIntegrationEvent` contracts; zero module, ASP.NET, Firestore, or Firebase SDK references).
+  - `PersonalTracker.Auth.Abstractions` — **pure BCL only** (standalone auth/membership contracts & `PolicyNames`, referenced only by modules that need auth).
+  - `PersonalTracker.Core.Web` — **ASP.NET Core framework only** + `PersonalTracker.Core` + `PersonalTracker.Auth.Abstractions` (`ApiControllerBase`, claims helpers; zero Infrastructure SDK references).
+  - `PersonalTracker.Infrastructure` — shared platform adapters (`FirestoreDbFactory`, `InProcessEventBus`, config helpers).
+  - `PersonalTracker.Auth` — standalone auth implementation (Firebase JWT/JWKS, authorization handlers, `FirestoreMembershipStore`, auth options).
   - `PersonalTracker.Host` — thin composition root mounting modules via `AddApplicationPart(...)`.
-- **Module layout (`src/Modules/<Name>/`):** Every module has 4 inward-only Clean Architecture projects:
-  - `*.Domain` → refs BCL + `PersonalTracker.Core` only.
-  - `*.Application` → refs own `*.Domain` + `PersonalTracker.Core` only.
+- **Module layout (`src/Modules/<Name>/`):** Every module has inward-only Clean Architecture projects (`*.Domain`, `*.Application`, `*.Infrastructure`, `*.Api`, plus optional `*.Contracts` for cross-module DTOs / integration events / dispatch interfaces):
+  - `*.Contracts` (optional) → pure BCL public contracts & integration events (safe for sibling modules to reference).
+  - `*.Domain` → refs BCL + `PersonalTracker.Core` (and own `*.Contracts` if present).
+  - `*.Application` → refs own `*.Domain` + `PersonalTracker.Core` (and `PersonalTracker.Auth.Abstractions` if auth is needed).
   - `*.Infrastructure` → refs own `*.Domain`, own `*.Application`, and shared `PersonalTracker.Infrastructure`.
-  - `*.Api` → refs own `*.Application`, `PersonalTracker.Core`, and `PersonalTracker.Core.Web` (**never** any `*.Infrastructure`).
-- **No cross-module internal references:** Modules communicate in-process exclusively via contracts in `PersonalTracker.Core`, mechanically enforced by `PersonalTracker.Architecture.Tests`.
+  - `*.Api` → refs own `*.Application`, `PersonalTracker.Core`, `PersonalTracker.Core.Web`, and `PersonalTracker.Auth.Abstractions` if needed (**never** any `*.Infrastructure`).
+- **No cross-module internal references:** Modules communicate in-process exclusively via public `*.Contracts` (sync contracts/facades) or `IEventBus` (`IIntegrationEvent` in `*.Contracts`), mechanically enforced by `PersonalTracker.Architecture.Tests`.
 - **Controllers-only:** Use standard ASP.NET Core `[ApiController]` controllers inheriting `ApiControllerBase`—no Minimal API route mappings.
 - **No speculative ceremony:** Keep package versions centrally pinned in `Directory.Packages.props`. Skip MediatR, `IDomainEvent` buses, generic `IRepository<T>`, or unapproved packages without an ADR.
 
