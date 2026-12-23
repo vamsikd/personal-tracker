@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PersonalTracker.Auth.Abstractions/PersonalTracker.Auth.Abstractions.csproj" />
+    <Project Path="src/PersonalTracker.Core.Web/PersonalTracker.Core.Web.csproj" />
+    <Project Path="src/PersonalTracker.Core/PersonalTracker.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PersonalTracker.Core.Tests/PersonalTracker.Core.Tests.csproj" />
+  </Folder>
+</Solution>
