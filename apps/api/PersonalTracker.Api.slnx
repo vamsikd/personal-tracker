@@ -1,2 +1,6 @@
 <Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PersonalTracker.Auth.Abstractions/PersonalTracker.Auth.Abstractions.csproj" />
+    <Project Path="src/PersonalTracker.Core/PersonalTracker.Core.csproj" />
+  </Folder>
 </Solution>
