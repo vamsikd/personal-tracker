@@ -110,10 +110,12 @@ Once published, reply with a concise handoff summary containing:
 - `BOW-NN` ID, GitHub Feature `#<feature-num>`, and Parent Epic `#<epic-num>`
 - Ordered Story Sub-issues (`#<S1>`, `#<S2>`, ...)
 - Native Footprint status (`None` vs. Story `#<S1>`)
-- Exact next command/prompt to start implementation with [deliver-feature](../deliver-feature/SKILL.md) (e.g., `Deliver BOW-NN (#<feature-num>)`).
+- Exact next command/prompt to start implementation:
+  - Autonomous delivery via [deliver-feature](../deliver-feature/SKILL.md) (e.g., `Deliver BOW-NN (#<feature-num>)`)
+  - Collaborative pair/learning delivery via [lets-deliver-feature](../lets-deliver-feature/SKILL.md) (e.g., `Let's deliver BOW-NN (#<feature-num>)`)
 
 ## Guardrails & References
 
-- **Delivery & BoW Skills:** [deliver-feature](../deliver-feature/SKILL.md), [new-bow](../new-bow/SKILL.md), [new-adr](../new-adr/SKILL.md), [new-module](../new-module/SKILL.md).
+- **Delivery & BoW Skills:** [deliver-feature](../deliver-feature/SKILL.md), [lets-deliver-feature](../lets-deliver-feature/SKILL.md), [new-bow](../new-bow/SKILL.md), [new-adr](../new-adr/SKILL.md), [new-module](../new-module/SKILL.md).
 - **Constitution & Rules:** [AGENTS.md](../../../AGENTS.md), [apps/mobile/AGENTS.md](../../../apps/mobile/AGENTS.md), [01-security-model.md](../../../docs/arch/01-security-model.md), [docs-templates.md](../../rules/docs-templates.md), [github-cli.md](../../rules/github-cli.md).
 - **Shell:** Use Windows PowerShell-compatible commands and a GitHub `noreply` commit author email.
